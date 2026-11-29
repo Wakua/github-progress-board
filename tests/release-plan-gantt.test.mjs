@@ -32,6 +32,12 @@ test('複数リリースの日程と関係を表示し、再利用は日程計�
   assert.equal(task(41).earliestStart.date, '2026-11-02');
   const all = releasePlanGantt(snapshot, model, new Set(model.input.milestones.map(item => item.key)));
   assert.ok(all.groups.some(goal => goal.key === key(350)), '関係のない目標も表示する');
+  for (const release of model.result.milestones) {
+    for (const target of release.targetTaskKeys) {
+      const ownTiming = release.tasks.find(task => task.key === target);
+      assert.deepEqual(all.milestone.tasks.find(task => task.key === target), ownTiming);
+    }
+  }
   assert.deepEqual([...all.relations.values()].map(({kind,sourceNumber,receiver,name}) => [kind,sourceNumber,receiver,name]), [
     ['handoff',11,key(21),'採用した演奏'], ['handoff',23,key(32),'採用音源と版'], ['reuse',10,key(41),'伴奏編集・保存機能'],
   ]);
@@ -44,6 +50,25 @@ test('複数リリースの日程と関係を表示し、再利用は日程計�
   delete snapshot.planning.issues.find(issue=>issue.number===41).planRelations;
   validateSnapshot(snapshot);
   assert.equal(releasePlanGantt(snapshot,model,new Set([repositoryUrl + '/milestone/4'])).unobserved,1);
+});
+
+test('終了リリースの未完了作業には表示中の後続が必要とする日程だけを残す', () => {
+  const snapshot = ganttSnapshot('audio-plan-closed');
+  const model = releaseGanttModel(snapshot, {selectedProjectId:'sample-project',baseDate:'2026-11-02'});
+  const composition = repositoryUrl+'/milestone/2';
+  const delivery = repositoryUrl+'/milestone/3';
+  const audio = repositoryUrl+'/issues/23';
+  const audioTask = plan => plan.groups.find(goal => goal.key === repositoryUrl+'/issues/200')
+    .children.find(child => child.key === audio).task;
+  const onlyClosed = releasePlanGantt(snapshot,model,new Set([composition]));
+  assert.ok(onlyClosed.closedWithoutSchedule.has(audio));
+  assert.equal(audioTask(onlyClosed).earliestStart,undefined);
+
+  const withSuccessor = releasePlanGantt(snapshot,model,new Set([composition,delivery]));
+  assert.ok(!withSuccessor.closedWithoutSchedule.has(audio));
+  assert.equal(audioTask(withSuccessor).earliestFinish.date,'2026-11-09');
+  assert.ok(withSuccessor.milestone.taskKeys.includes(audio));
+  assert.ok(!withSuccessor.milestone.tasks.some(task=>task.key===audio),'終了リリースの余裕は他のリリースから引かない');
 });
 
 test('参照先を取れない関係はIssue番号を残し、自己参照と未対応の種類は取り込まない', () => {

@@ -9,14 +9,23 @@ export function releasePlanGantt(snapshot, model, selectedReleases) {
   const targetTaskKeys = [...new Set(selected.flatMap(item => item.tasks.keys))];
   const targets = new Set(targetTaskKeys);
   const closed = new Set(selected.filter(item => item.state === 'closed').flatMap(item => item.tasks.keys));
+  const required = new Set(selectedResults.flatMap(item => item.taskKeys));
+  const closedWithoutSchedule = new Set([...closed].filter(key => !required.has(key)));
+  const releaseTaskTiming = selectedResults.flatMap(release => {
+    const ownTasks = new Set(release.targetTaskKeys);
+    return release.tasks.filter(task => ownTasks.has(task.key));
+  });
   const taskByKey = new Map(result.tasks.map(task => [task.key, task]));
   const tasks = input.issues.filter(issue => targets.has(issue.key))
-    .map(issue => closed.has(issue.key) || !taskByKey.has(issue.key)
-      ? { key: issue.key, completion: issue.completion, closedRelease: closed.has(issue.key) }
+    .map(issue => closedWithoutSchedule.has(issue.key) || !taskByKey.has(issue.key)
+      ? { key: issue.key, completion: issue.completion, closedRelease: closedWithoutSchedule.has(issue.key) }
       : taskByKey.get(issue.key));
   const groups = groupGanttTasks(tasks, input.issues);
 
-  const releases = new Map(input.milestones.flatMap(item => item.tasks.keys.map(key => [key, item.title])));
+  const releases = new Map(selected.flatMap(release => {
+    const title = release.title+(release.state === 'closed' ? '（終了）' : '');
+    return release.tasks.keys.map(key => [key,title]);
+  }));
   const rowReleases = new Map(), taskRows = new Map(), relations = new Map(), byRow = new Map();
   function indexRows(entry, row) {
     if (entry.task) {
@@ -48,12 +57,12 @@ export function releasePlanGantt(snapshot, model, selectedReleases) {
     }
   }
   return {
-    groups, rowReleases, relations, byRow, unobserved,
+    groups, rowReleases, relations, byRow, unobserved, closedWithoutSchedule,
     milestone: {
       key: 'plan', title: '計画全体', state: 'overview', targetTaskKeys, dueDate: null,
-      taskKeys: [...new Set(selectedResults.flatMap(item => item.taskKeys))],
+      taskKeys: [...required],
       diagnosticIds: [...new Set(selectedResults.flatMap(item => item.diagnosticIds))],
-      criticalTaskKeys: [], criticalEdgeIds: [], tasks: [],
+      criticalTaskKeys: [], criticalEdgeIds: [], tasks: releaseTaskTiming,
     },
   };
 }

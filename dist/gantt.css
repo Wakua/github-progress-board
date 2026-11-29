@@ -74,10 +74,14 @@
 .release-plan-picker { margin:0 0 12px; }
 .release-plan-picker summary { cursor:pointer; color:var(--blue); }
 .release-plan-picker > div { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:6px; }
-.release-plan-picker label { display:inline-flex; align-items:baseline; gap:5px; overflow-wrap:anywhere; }
+.release-plan-picker label { display:inline-flex; align-items:center; gap:5px; overflow-wrap:anywhere; }
+.release-plan-picker input[type="checkbox"] { width:auto; flex:none; }
 .gantt .gantt-plan-release { color:#cfdeed; font-size:13px; overflow-wrap:anywhere; }
-.gantt .gantt-plan-relation { position:sticky; left:0; width:100%; max-width:min(100%, 100cqw - 40px); padding:3px 8px; color:#cfdeed; font-size:13px; overflow-wrap:anywhere; }
-.gantt .gantt-plan-relation button { color:#a6d3ff; text-decoration:underline; text-underline-offset:3px; white-space:normal; text-align:left; }
+.gantt .gantt-plan-goal { border-bottom:1px solid #47546a; }
+.gantt .gantt-plan-goal .gantt-goal-row { border-bottom:0; }
+.gantt .gantt-plan-relation { position:sticky; left:0; z-index:1; pointer-events:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; width:100%; max-width:min(100%, 100cqw - 40px); padding:3px 8px; color:#cfdeed; font-size:13px; overflow-wrap:anywhere; }
+.gantt .gantt-plan-relation > span, .gantt .gantt-plan-relation button { background:#1d2533; }
+.gantt .gantt-plan-relation button { pointer-events:auto; color:#a6d3ff; text-decoration:underline; text-underline-offset:3px; white-space:normal; text-align:left; }
 .gantt .gantt-plan-relation .plain-action::after { display:none; }
 
 .release-task-counts { flex-basis:100%; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; font-size:14px; }

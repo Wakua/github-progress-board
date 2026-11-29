@@ -10,7 +10,7 @@ const browser = await chromium.launch({ executablePath:process.env.CHROMIUM_PATH
 const screens = process.env.GANTT_SCREEN_DIR;
 const baseUrl = process.env.QA_BASE_URL || 'http://127.0.0.1:4435/';
 const baseline = process.env.GANTT_BASELINE_URL;
-const page = await browser.newPage({ viewport:{width:800,height:850} });
+const page = await browser.newPage({ viewport:{width:800,height:980} });
 const screenshot = async name => {
   if (screens) await page.screenshot({ path:join(screens,name+'.jpg'), type:'jpeg', quality:72 });
 };
@@ -27,6 +27,15 @@ async function seed(url, snapshot) {
   await page.getByRole('tab',{name:'リリース',exact:true}).click();
 }
 
+async function taskFact(chart, name, label) {
+  const dialog = chart.getByRole('dialog');
+  await chart.getByRole('button',{name}).click();
+  const value = await dialog.locator('dt').filter({hasText:new RegExp('^'+label+'$')}).locator('..').locator('dd').innerText();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  return value;
+}
+
 try {
   if (screens) await mkdir(screens,{recursive:true});
   await page.route('**/api/**',route=>route.fulfill({status:503}));
@@ -41,13 +50,25 @@ try {
   }
   await seed(baseUrl,snapshot);
   await page.getByRole('button',{name:'音源納品の詳細',exact:true}).click();
+  const delivery = page.getByRole('region',{name:'音源納品',exact:true});
+  await delivery.getByRole('button',{name:/ゲーム用ループ音源の納品$/}).click();
+  const releaseSlack = await taskFact(delivery,/出力テストの詳細/,'余裕');
+  assert.equal(releaseSlack,'6日');
   await page.getByRole('button',{name:'計画全体',exact:true}).click();
   const chart = page.getByRole('region',{name:'計画全体',exact:true});
   const relation = chart.getByRole('button',{name:'受け渡し　採用音源と版',exact:true});
   const dialog = chart.getByRole('dialog');
+  const deliveryGoal = chart.locator('.gantt-plan-goal').filter({has:page.getByRole('button',{name:/ゲーム用ループ音源の納品$/})});
+  const guideGoal = chart.locator('.gantt-plan-goal').filter({has:page.getByRole('button',{name:/操作ガイドの整備/})});
+  assert.ok(await deliveryGoal.getByText('#23 採用音源と版を確定する → #32 正式納品',{exact:true}).isVisible());
+  assert.equal(await guideGoal.getByRole('button',{name:'受け渡し　採用音源と版',exact:true}).count(),0);
+  assert.deepEqual(await deliveryGoal.evaluate(group=>[
+    getComputedStyle(group.querySelector('.gantt-goal-row')).borderBottomWidth,
+    getComputedStyle(group).borderBottomWidth,
+  ]),['0px','1px']);
   assert.ok(await chart.getByRole('button',{name:/操作ガイドの整備/}).isVisible());
   assert.ok(await chart.getByRole('button',{name:'受け渡し　採用した演奏',exact:true}).isVisible());
-  await chart.locator('.timeline-toolbar').evaluate(el=>el.scrollIntoView({block:'start'}));
+  await page.locator('.release-gantt-modes').evaluate(el=>el.scrollIntoView({block:'start'}));
   await screenshot('after-01-plan');
   await relation.press('Enter');
   assert.ok(await dialog.getByRole('button',{name:'#23 採用音源と版を確定する',exact:true}).isVisible());
@@ -57,14 +78,9 @@ try {
   await page.keyboard.press('Escape');
   assert.ok(await relation.evaluate(button=>document.activeElement===button));
   await chart.getByRole('button',{name:/ゲーム用ループ音源の納品$/}).click();
-  const start = async name => {
-    await chart.getByRole('button',{name}).click();
-    const period = await dialog.locator('dt').filter({hasText:'期間'}).locator('..').innerText();
-    await page.keyboard.press('Escape');
-    return period;
-  };
-  assert.match(await start(/出力テストの詳細/),/2026\/11\/02/);
-  assert.match(await start(/正式納品の詳細/),/2026\/11\/10/);
+  assert.equal(await taskFact(chart,/出力テストの詳細/,'余裕'),releaseSlack);
+  assert.match(await taskFact(chart,/出力テストの詳細/,'期間'),/2026\/11\/02/);
+  assert.match(await taskFact(chart,/正式納品の詳細/,'期間'),/2026\/11\/10/);
   await chart.getByRole('button',{name:/ゲーム用ループ音源の納品$/}).evaluate(el=>el.scrollIntoView({block:'start'}));
   await screenshot('after-04-parallel-work');
   const reuse = chart.getByRole('button',{name:'再利用　伴奏編集・保存機能',exact:true});
@@ -101,7 +117,47 @@ try {
   const textWidth = await dialog.evaluate(el=>[el.scrollWidth,el.clientWidth]);
   assert.equal(textWidth[0],textWidth[1]);
   await screenshot('after-05-large-text');
-  console.log('共通の時間軸、関係と根拠、正式納品と出力テストの日程、狭い幅、文字200%、選択の復旧、リリース別への復帰を確認した。');
+  await page.setViewportSize({width:320,height:880});
+  await seed(baseUrl,ganttSnapshot('audio-plan-closed',null,'2026-11-02T00:00:00Z'));
+  await page.getByRole('button',{name:'計画全体',exact:true}).click();
+  const releasePicker = page.locator('.release-plan-picker');
+  await releasePicker.locator('summary').click();
+  const composition = releasePicker.getByRole('checkbox',{name:'作曲（終了）',exact:true});
+  const optionLayout = await composition.evaluate(input=>{
+    const text = document.createRange();
+    text.selectNode(input.parentNode.lastChild);
+    return { lines:text.getClientRects().length, width:input.getBoundingClientRect().width };
+  });
+  assert.equal(optionLayout.lines,1);
+  assert.ok(optionLayout.width > 0 && optionLayout.width <= 24);
+  await composition.check();
+  await releasePicker.evaluate(el=>el.scrollIntoView({block:'center'}));
+  await screenshot('after-06-release-picker');
+  await releasePicker.locator('summary').click();
+  await page.setViewportSize({width:800,height:980});
+  const compositionGoal = chart.getByRole('button',{name:/曲の生成・候補採用$/});
+  assert.ok(await chart.getByText('作曲（終了）',{exact:true}).isVisible());
+  await compositionGoal.click();
+  await chart.getByRole('button',{name:/ゲーム用ループ音源の納品$/}).click();
+  const sourceIssue = snapshot.repositoryUrl+'/issues/23';
+  const destinationIssue = snapshot.repositoryUrl+'/issues/32';
+  const sourceBar = chart.locator('[data-bar="'+sourceIssue+'"]');
+  const pairKey = 'pair:'+JSON.stringify([sourceIssue,destinationIssue]);
+  const finishToStart = chart.locator('path[data-pair='+JSON.stringify(pairKey)+']');
+  assert.ok(await sourceBar.isVisible());
+  assert.ok(await finishToStart.isVisible());
+  assert.match(await taskFact(chart,/採用音源と版を確定するの詳細/,'期間'),/2026\/11\/06[\s\S]*2026\/11\/09/);
+  await compositionGoal.evaluate(el=>el.scrollIntoView({block:'start'}));
+  await screenshot('after-07-closed-prerequisite');
+  await releasePicker.locator('summary').click();
+  for (const name of ['伴奏','音源納品','モバイル']) await releasePicker.getByRole('checkbox',{name,exact:true}).uncheck();
+  const closedGoal = chart.locator('.gantt-plan-goal').filter({has:page.getByRole('button',{name:/曲の生成・候補採用$/})});
+  assert.equal(await sourceBar.count(),0);
+  assert.equal(await closedGoal.locator('.gantt-goal-row .unavailable').innerText(),'リリース終了');
+  const sourceRow = closedGoal.locator('.row').filter({has:page.getByRole('button',{name:/採用音源と版を確定するの詳細/})});
+  assert.equal(await sourceRow.locator('.unavailable').innerText(),'リリース終了');
+  assert.equal(await taskFact(chart,/採用音源と版を確定するの詳細/,'期間'),'リリース終了');
+  console.log('計画全体とリリース別、関係の受け手と根拠、余裕の一致、終了したリリースの前提・日程、幅320pxと文字200%を確認した。');
 } finally {
   await browser.close();
 }

@@ -54,6 +54,7 @@ function shortName(key) {
 }
 const diagnosticsById = new Map(result.diagnostics.map(issue => [issue.id, issue]));
 function scheduleGap(key) {
+  if (plan?.closedWithoutSchedule.has(key)) return 'リリース終了';
   const id = task(key)?.diagnosticIds[0];
   const why = diagnosticsById.get(id);
   return why ? shortName(why.key) + ' ' + diagnosticText(why) : shortName(key) + ' 日程情報なし';
@@ -152,7 +153,7 @@ function load() {
   const taskRow = item => {
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const warning = item.iterationOverflow ? '期間外' : '';
-    const unavailable = item.completion.value === 'done' ? '完了' : item.closedRelease ? 'リリース終了' : scheduleGap(item.key);
+    const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
     return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
@@ -160,7 +161,7 @@ function load() {
     return ids.map(id => {
       const relation = plan.relations.get(id);
       const sourceLabel = relation.from ? '#' + relation.from.number + ' ' + relation.from.title : '#' + relation.sourceNumber + '（未取得）';
-      return '<div class="gantt-plan-relation"><span>'+escape(sourceLabel)+' →</span> '+
+      return '<div class="gantt-plan-relation"><span>'+escape(sourceLabel)+' → '+escape(title(relation.receiver))+'</span> '+
         relationButton(id,planRelationLabels[relation.kind]+'　'+relation.name)+'</div>';
     }).join('');
   }
@@ -183,7 +184,10 @@ function load() {
   }
   function renderEntries(entries, depth, insideGoal = false) {
     return entries.map(entry => {
-      if (entry.task) return taskRow(entry.task) + (depth === 0 ? planDetailsForRow(entry.key) : '');
+      if (entry.task) {
+        const row = taskRow(entry.task);
+        return plan && depth === 0 ? '<div class="gantt-plan-goal">'+row+planDetailsForRow(entry.key)+'</div>' : row;
+      }
       const id = options.arrowId + '-group-' + groupIndex++;
       const expanded = !fold.parents.has(entry.key);
       const goal = depth === 0 && entry.key !== 'other-work';
@@ -198,7 +202,8 @@ function load() {
         goalSchedules.set(entry.key, range);
         row = `<div class="row gantt-goal-row">${heading}${scheduleTrack(entry.key,range)}</div>`;
       }
-      return `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
+      const content = `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
+      return plan && depth === 0 ? '<div class="gantt-plan-goal">'+content+'</div>' : content;
     }).join('');
   }
   $('#rows').innerHTML = renderEntries(options.groups, 0);
@@ -317,7 +322,10 @@ function showDetails(key) {
   } else {
     const item = task(key), original = source(key);
     heading = title(key);
-    if (!item) {
+    if (plan?.closedWithoutSchedule.has(key)) {
+      const period = original?.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
+      body = '<dl class="facts">'+fact('期間',period)+'</dl>';
+    } else if (!item) {
       body = `<p>${original ? (original.state.value ?? '状態未取得') : 'Issue未取得'}・${original?.children.keys.length ? '集約Issue' : original?.completion.value === 'done' ? '完了済み' : '日程未算出'}</p><ul>${(original?.children.keys || []).map(k => `<li>${taskLink(k)}</li>`).join('')}</ul>`;
     } else {
       const reverse = milestone.tasks.find(t => t.key === key);

@@ -81,7 +81,9 @@ const audioRecords = new Map([
 ]);
 
 export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026-10-31T00:00:00Z') {
-  const input = name === 'audio-plan' ? audioPlanInput() : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  const isAudioPlan = name === 'audio-plan' || name === 'audio-plan-closed';
+  const input = isAudioPlan ? audioPlanInput() : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  if (name === 'audio-plan-closed') input.milestones[1].state = 'closed';
   const updatedAt = '2026-10-30T00:00:00Z';
   if (progress !== null) for(const i of input.issues) if(i.planning.workProgressPercent.value !== null) i.planning.workProgressPercent.value = progress;
   const toProject = i => {
@@ -110,7 +112,7 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
         blockedBy:i.blockedBy.keys.map(k=>({...ref(k),title:input.issues.find(x=>x.key===k)?.title||k,state:input.issues.find(x=>x.key===k)?.state.value||'open',spec:false})),pullRequests:[],spec:false})),
       milestones:input.milestones.map(m=>({number:Number(m.key.split('/').at(-1)),url:m.key,title:m.title,description:null,state:m.state,dueOn:m.dueDate?m.dueDate+'T00:00:00Z':null,updatedAt,closedAt:m.state==='closed'?updatedAt:null})),
       schedule:{schemaVersion:1,sourceUrl:'https://api.github.com/graphql',issues:rows} }};
-  if (name === 'audio-plan') {
+  if (isAudioPlan) {
     snapshot.items.find(item=>item.number===10).notPlanned = false;
     for (const issue of snapshot.planning.issues) {
       issue.planRelations = issuePlanRelations('## 計画上の関係\n\n'+(audioRecords.get(issue.number) ?? ''), issue.number);
