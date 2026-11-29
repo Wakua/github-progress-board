@@ -59,6 +59,7 @@ test('終了リリースの未完了作業には表示中の後続が必要と�
   const delivery = repositoryUrl+'/milestone/3';
   const audio = repositoryUrl+'/issues/23';
   const audioTask = plan => plan.groups.find(goal => goal.key === repositoryUrl+'/issues/200')
+    .children.find(goal => goal.key === repositoryUrl+'/issues/220')
     .children.find(child => child.key === audio).task;
   const onlyClosed = releasePlanGantt(snapshot,model,new Set([composition]));
   assert.ok(onlyClosed.closedWithoutSchedule.has(audio));

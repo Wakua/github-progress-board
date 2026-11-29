@@ -45,7 +45,7 @@ function releaseGoalsInput(dependencies) {
   }
   return input;
 }
-function audioPlanInput() {
+function audioPlanInput(closedComposition) {
   const input = structuredClone(samples.basic.input);
   const key = number => repositoryUrl + '/issues/' + number;
   const links = numbers => ({ keys:numbers.map(key), totalCount:numbers.length, complete:true, problem:null });
@@ -53,17 +53,18 @@ function audioPlanInput() {
   const rows = [
     [100,'伴奏編集・保存',null,[10]], [10,'伴奏編集・保存を実装する',100,[],[],true],
     [110,'伴奏選び',null,[11]], [11,'伴奏演奏を採用する',110],
-    [200,'曲の生成・候補採用',null,[21,23]], [21,'採用した演奏で曲を生成する',200,[],[11]],
-    [23,'採用音源と版を確定する',200,[],[21]],
+    [200,'曲の生成・候補採用',null,[21,closedComposition ? 220 : 23]], [21,'採用した演奏で曲を生成する',200,[],[11]],
+    [23,'採用音源と版を確定する',closedComposition ? 220 : 200,[],[21]],
     [300,'ゲーム用ループ音源の納品',null,[31,32]], [31,'出力テスト',300],
     [32,'正式納品',300,[],[23]], [350,'操作ガイドの整備',null,[35]], [35,'説明を書く',350],
     [400,'短時間のモバイル作曲',null,[41]], [41,'短時間のモバイル作曲を組み込む',400],
   ];
+  if (closedComposition) rows.push([220,'音源の採用',200,[23]]);
   input.issues = rows.map(([number,title,parent,children=[],blockedBy=[],done=false]) => {
     const issue = structuredClone(example);
     Object.assign(issue, { key:key(number), title, parent:{value:parent ? key(parent) : null,problem:null},
       state:{value:done ? 'closed' : 'open',problem:null}, children:links(children), blockedBy:links(blockedBy) });
-    issue.planning.owner.value = title;
+    issue.planning.owner.value = number === 23 ? 'サウンド担当' : title;
     issue.planning.estimatePoints.value = 2;
     issue.planning.workProgressPercent.value = 0;
     issue.planning.iteration.value = {startDate:'2026-11-02',endDate:'2026-11-29'};
@@ -72,6 +73,7 @@ function audioPlanInput() {
   input.milestones = [
     ['伴奏', [10,11]], ['作曲', [21,23]], ['音源納品', [31,32,35]], ['モバイル', [41]],
   ].map(([title,tasks], index) => ({key:repositoryUrl+'/milestone/'+(index+1),title,state:'open',dueDate:'2026-11-20',tasks:links(tasks)}));
+  if (closedComposition) input.milestones[1].state = 'closed';
   return input;
 }
 const audioRecords = new Map([
@@ -82,8 +84,7 @@ const audioRecords = new Map([
 
 export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026-10-31T00:00:00Z') {
   const isAudioPlan = name === 'audio-plan' || name === 'audio-plan-closed';
-  const input = isAudioPlan ? audioPlanInput() : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
-  if (name === 'audio-plan-closed') input.milestones[1].state = 'closed';
+  const input = isAudioPlan ? audioPlanInput(name === 'audio-plan-closed') : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
   const updatedAt = '2026-10-30T00:00:00Z';
   if (progress !== null) for(const i of input.issues) if(i.planning.workProgressPercent.value !== null) i.planning.workProgressPercent.value = progress;
   const toProject = i => {

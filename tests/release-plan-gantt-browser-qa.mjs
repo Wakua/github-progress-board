@@ -138,6 +138,9 @@ try {
   const compositionGoal = chart.getByRole('button',{name:/曲の生成・候補採用$/});
   assert.ok(await chart.getByText('作曲（終了）',{exact:true}).isVisible());
   await compositionGoal.click();
+  const subgoal = chart.locator('.gantt-goal-row').filter({has:page.getByRole('button',{name:/#220 音源の採用$/})});
+  assert.ok(await subgoal.isVisible());
+  assert.equal(await subgoal.evaluate(row=>getComputedStyle(row).borderBottomWidth),'1px');
   await chart.getByRole('button',{name:/ゲーム用ループ音源の納品$/}).click();
   const sourceIssue = snapshot.repositoryUrl+'/issues/23';
   const destinationIssue = snapshot.repositoryUrl+'/issues/32';
@@ -153,11 +156,24 @@ try {
   for (const name of ['伴奏','音源納品','モバイル']) await releasePicker.getByRole('checkbox',{name,exact:true}).uncheck();
   const closedGoal = chart.locator('.gantt-plan-goal').filter({has:page.getByRole('button',{name:/曲の生成・候補採用$/})});
   assert.equal(await sourceBar.count(),0);
-  assert.equal(await closedGoal.locator('.gantt-goal-row .unavailable').innerText(),'リリース終了');
+  assert.equal(await closedGoal.locator(':scope > .gantt-goal-row .unavailable').innerText(),'リリース終了');
   const sourceRow = closedGoal.locator('.row').filter({has:page.getByRole('button',{name:/採用音源と版を確定するの詳細/})});
   assert.equal(await sourceRow.locator('.unavailable').innerText(),'リリース終了');
-  assert.equal(await taskFact(chart,/採用音源と版を確定するの詳細/,'期間'),'リリース終了');
-  console.log('計画全体とリリース別、関係の受け手と根拠、余裕の一致、終了したリリースの前提・日程、幅320pxと文字200%を確認した。');
+  await sourceRow.getByRole('button',{name:/採用音源と版を確定するの詳細/}).click();
+  const fact = label => dialog.locator('dt').filter({hasText:new RegExp('^'+label+'$')}).locator('..').locator('dd');
+  assert.equal(await fact('期間').innerText(),'リリース終了');
+  assert.equal(await fact('担当').innerText(),'サウンド担当');
+  assert.ok(await dialog.getByRole('heading',{name:'前提',exact:true}).isVisible());
+  assert.ok(await dialog.getByRole('heading',{name:'後続',exact:true}).isVisible());
+  const prerequisite = dialog.getByRole('button',{name:'#21 採用した演奏で曲を生成する',exact:true});
+  const successor = dialog.getByRole('button',{name:'#32 正式納品',exact:true});
+  await screenshot('after-08-closed-task-details');
+  await prerequisite.click();
+  assert.ok(await dialog.getByRole('heading',{name:'#21 採用した演奏で曲を生成する',exact:true}).isVisible());
+  await dialog.getByRole('button',{name:'戻る',exact:true}).click();
+  await successor.click();
+  assert.ok(await dialog.getByRole('heading',{name:'#32 正式納品',exact:true}).isVisible());
+  console.log('計画全体とリリース別、下位目標の区切り線、終了作業の担当・前提・後続と日程、幅320pxと文字200%を確認した。');
 } finally {
   await browser.close();
 }

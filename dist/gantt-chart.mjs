@@ -323,8 +323,9 @@ function showDetails(key) {
     const item = task(key), original = source(key);
     heading = title(key);
     if (plan?.closedWithoutSchedule.has(key)) {
-      const period = original?.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
-      body = '<dl class="facts">'+fact('期間',period)+'</dl>';
+      const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
+      body = '<dl class="facts">'+fact('期間',period)+fact('担当',escape(original.planning.owner.value ?? '不明'))+'</dl>';
+      body += taskDependencyDetails(key, original);
     } else if (!item) {
       body = `<p>${original ? (original.state.value ?? '状態未取得') : 'Issue未取得'}・${original?.children.keys.length ? '集約Issue' : original?.completion.value === 'done' ? '完了済み' : '日程未算出'}</p><ul>${(original?.children.keys || []).map(k => `<li>${taskLink(k)}</li>`).join('')}</ul>`;
     } else {
@@ -335,17 +336,7 @@ function showDetails(key) {
       body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', escape(original.planning.owner.value ?? '不明'))}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
       if (item.iterationOverflow) body += `<p class="warn">Iteration終了 ${original.planning.iteration.value.endDate} を${item.iterationOverflow.display}超過</p>`;
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
-      const incoming = dependencyData.allEdges.filter(edge => edge.to === key);
-      const outgoing = dependencyData.allEdges.filter(edge => edge.from === key);
-      const registered = [...new Set(incoming.flatMap(edge => edge.registered.map(relation => relation.prerequisiteKey)).filter(Boolean))];
-      const hasAggregate = registered.some(k => source(k)?.children.keys.length);
-      if (hasAggregate) {
-        body += '<h3>開始条件</h3><p>親の開閉にかかわらず、配下の作業の完了を待つ。</p>';
-        body += registered.filter(k => source(k)?.children.keys.length).map(k => `<details open><summary>${escape(title(k))} · ${source(k).state.value === 'closed' ? 'Closed' : 'Open'}</summary>${hierarchyHtml(k)}</details>`).join('');
-      }
-      const unlisted = incoming.filter(edge => !registered.some(k => source(k)?.children.keys.length && descendants(k).includes(edge.from)));
-      if (!hasAggregate || unlisted.length || !original.blockedBy.complete) body += `<h3>前提</h3>${relationsHtml(unlisted, 'from', !original.blockedBy.complete)}`;
-      body += `<h3>後続</h3>${relationsHtml(outgoing, 'to')}`;
+      body += taskDependencyDetails(key, original);
     }
     body += `<p><a href="${escape(key)}" target="_blank" rel="noopener noreferrer">GitHubで開く ↗</a></p>`;
   }
@@ -369,6 +360,23 @@ function hierarchyHtml(key, seen = new Set()) {
   return `<ul>${children.map(k => `<li>${milestone.criticalTaskKeys.includes(k) ? '<span class="critical-mark" aria-label="クリティカル">◆</span> ' : ''}${taskLink(k)}${source(k)?.children.keys.length ? hierarchyHtml(k, seen) : `<span class="hint"> ${task(k)?.earliestFinish ? positionText(task(k).earliestFinish) : task(k)?.completion.value === 'done' ? '完了' : '未算出'}</span>`}</li>`).join('')}</ul>`;
 }
 function descendants(key, seen = new Set()) { if(seen.has(key)) return []; seen = new Set([...seen,key]); return (source(key)?.children.keys || []).flatMap(k => [k, ...descendants(k,seen)]); }
+function taskDependencyDetails(key, original) {
+  const incoming = dependencyData.allEdges.filter(edge => edge.to === key);
+  const outgoing = dependencyData.allEdges.filter(edge => edge.from === key);
+  const aggregates = [...new Set(incoming.flatMap(edge => edge.registered.map(relation => relation.prerequisiteKey)))]
+    .filter(key => source(key)?.children.keys.length);
+  const leaves = new Set(aggregates.flatMap(key => descendants(key)));
+  const unlisted = incoming.filter(edge => !leaves.has(edge.from));
+  let body = '';
+  if (aggregates.length) {
+    body += '<h3>開始条件</h3><p>親の開閉にかかわらず、配下の作業の完了を待つ。</p>';
+    body += aggregates.map(key => `<details open><summary>${escape(title(key))} · ${source(key).state.value === 'closed' ? 'Closed' : 'Open'}</summary>${hierarchyHtml(key)}</details>`).join('');
+  }
+  if (!aggregates.length || unlisted.length || !original.blockedBy.complete) {
+    body += `<h3>前提</h3>${relationsHtml(unlisted, 'from', !original.blockedBy.complete)}`;
+  }
+  return body+`<h3>後続</h3>${relationsHtml(outgoing, 'to')}`;
+}
 function diagnosticsHtml(ids) {
   return `<ul>${ids.map(id => diagnosticsById.get(id)).filter(Boolean).map(item => `<li>${source(item.key) && item.code !== 'dependency-cycle' ? taskLink(item.key) : ''}<span>${escape(diagnosticText(item))}</span>${item.code === 'dependency-cycle' ? `<ul>${result.cycles.find(c => c.diagnosticId === item.id)?.taskKeys.map(k => `<li>${taskLink(k)}</li>`).join('') || ''}</ul>` : ''}</li>`).join('')}</ul>`;
 }

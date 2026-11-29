@@ -78,7 +78,7 @@
 .release-plan-picker input[type="checkbox"] { width:auto; flex:none; }
 .gantt .gantt-plan-release { color:#cfdeed; font-size:13px; overflow-wrap:anywhere; }
 .gantt .gantt-plan-goal { border-bottom:1px solid #47546a; }
-.gantt .gantt-plan-goal .gantt-goal-row { border-bottom:0; }
+.gantt .gantt-plan-goal > .gantt-goal-row { border-bottom:0; }
 .gantt .gantt-plan-relation { position:sticky; left:0; z-index:1; pointer-events:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; width:100%; max-width:min(100%, 100cqw - 40px); padding:3px 8px; color:#cfdeed; font-size:13px; overflow-wrap:anywhere; }
 .gantt .gantt-plan-relation > span, .gantt .gantt-plan-relation button { background:#1d2533; }
 .gantt .gantt-plan-relation button { pointer-events:auto; color:#a6d3ff; text-decoration:underline; text-underline-offset:3px; white-space:normal; text-align:left; }
