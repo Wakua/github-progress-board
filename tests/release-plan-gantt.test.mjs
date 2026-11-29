@@ -85,3 +85,13 @@ test('参照先を取れない関係はIssue番号を残し、自己参照と未
   item.planRelations[0].kind = 'other';
   assert.throws(()=>validateSnapshot(snapshot));
 });
+
+test('選択外の終了リリースに属する再利用元は、日程なしの詳細からたどれる', () => {
+  const snapshot = ganttSnapshot('audio-plan-closed');
+  const model = releaseGanttModel(snapshot,{selectedProjectId:'sample-project',baseDate:'2026-11-02'});
+  const overview = releasePlanGantt(snapshot,model,new Set([repositoryUrl+'/milestone/4']));
+  const source = repositoryUrl+'/issues/10';
+  assert.equal([...overview.relations.values()][0].from.url,source);
+  assert.ok(!overview.milestone.targetTaskKeys.includes(source));
+  assert.ok(overview.closedWithoutSchedule.has(source));
+});

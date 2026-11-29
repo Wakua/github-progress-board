@@ -30,10 +30,14 @@ async function seed(url, snapshot) {
 async function taskFact(chart, name, label) {
   const dialog = chart.getByRole('dialog');
   await chart.getByRole('button',{name}).click();
-  const value = await dialog.locator('dt').filter({hasText:new RegExp('^'+label+'$')}).locator('..').locator('dd').innerText();
+  const value = await factValue(dialog,label);
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   return value;
+}
+
+function factValue(dialog, label) {
+  return dialog.locator('dt').filter({hasText:new RegExp('^'+label+'$')}).locator('..').locator('dd').innerText();
 }
 
 try {
@@ -122,6 +126,25 @@ try {
   await page.getByRole('button',{name:'計画全体',exact:true}).click();
   const releasePicker = page.locator('.release-plan-picker');
   await releasePicker.locator('summary').click();
+  assert.equal(await releasePicker.getByRole('checkbox',{name:'伴奏編集（終了）',exact:true}).isChecked(),false);
+  await releasePicker.locator('summary').click();
+  await reuse.click();
+  await dialog.getByRole('button',{name:'#10 伴奏編集・保存を実装する',exact:true}).click();
+  assert.equal(await factValue(dialog,'期間'),'完了済み（実績日不明）');
+  assert.equal(await factValue(dialog,'担当'),'伴奏担当');
+  const editingPrerequisite = dialog.getByRole('button',{name:'#9 伴奏編集の要件を決める',exact:true});
+  const editingSuccessor = dialog.getByRole('button',{name:'#12 伴奏編集・保存を確認する',exact:true});
+  assert.ok(await editingPrerequisite.isVisible());
+  assert.ok(await editingSuccessor.isVisible());
+  await screenshot('after-09-unselected-reuse-source');
+  await editingPrerequisite.click();
+  assert.ok(await dialog.getByRole('heading',{name:'#9 伴奏編集の要件を決める',exact:true}).isVisible());
+  await dialog.getByRole('button',{name:'戻る',exact:true}).click();
+  await editingSuccessor.click();
+  assert.ok(await dialog.getByRole('heading',{name:'#12 伴奏編集・保存を確認する',exact:true}).isVisible());
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await releasePicker.locator('summary').click();
   const composition = releasePicker.getByRole('checkbox',{name:'作曲（終了）',exact:true});
   const optionLayout = await composition.evaluate(input=>{
     const text = document.createRange();
@@ -160,9 +183,8 @@ try {
   const sourceRow = closedGoal.locator('.row').filter({has:page.getByRole('button',{name:/採用音源と版を確定するの詳細/})});
   assert.equal(await sourceRow.locator('.unavailable').innerText(),'リリース終了');
   await sourceRow.getByRole('button',{name:/採用音源と版を確定するの詳細/}).click();
-  const fact = label => dialog.locator('dt').filter({hasText:new RegExp('^'+label+'$')}).locator('..').locator('dd');
-  assert.equal(await fact('期間').innerText(),'リリース終了');
-  assert.equal(await fact('担当').innerText(),'サウンド担当');
+  assert.equal(await factValue(dialog,'期間'),'リリース終了');
+  assert.equal(await factValue(dialog,'担当'),'サウンド担当');
   assert.ok(await dialog.getByRole('heading',{name:'前提',exact:true}).isVisible());
   assert.ok(await dialog.getByRole('heading',{name:'後続',exact:true}).isVisible());
   const prerequisite = dialog.getByRole('button',{name:'#21 採用した演奏で曲を生成する',exact:true});
@@ -173,7 +195,7 @@ try {
   await dialog.getByRole('button',{name:'戻る',exact:true}).click();
   await successor.click();
   assert.ok(await dialog.getByRole('heading',{name:'#32 正式納品',exact:true}).isVisible());
-  console.log('計画全体とリリース別、下位目標の区切り線、終了作業の担当・前提・後続と日程、幅320pxと文字200%を確認した。');
+  console.log('選択外の再利用元、終了作業の担当・前提・後続、下位目標の区切り線、幅320pxと文字200%を確認した。');
 } finally {
   await browser.close();
 }

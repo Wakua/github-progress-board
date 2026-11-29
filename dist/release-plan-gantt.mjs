@@ -8,7 +8,8 @@ export function releasePlanGantt(snapshot, model, selectedReleases) {
   const selectedResults = result.milestones.filter(item => selectedReleases.has(item.key));
   const targetTaskKeys = [...new Set(selected.flatMap(item => item.tasks.keys))];
   const targets = new Set(targetTaskKeys);
-  const closed = new Set(selected.filter(item => item.state === 'closed').flatMap(item => item.tasks.keys));
+  // Relationship details can open a task even when its release is hidden.
+  const closed = new Set(input.milestones.filter(item => item.state === 'closed').flatMap(item => item.tasks.keys));
   const required = new Set(selectedResults.flatMap(item => item.taskKeys));
   const closedWithoutSchedule = new Set([...closed].filter(key => !required.has(key)));
   const releaseTaskTiming = selectedResults.flatMap(release => {
