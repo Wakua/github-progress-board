@@ -163,7 +163,7 @@ export function selectProject(workspace, projectId) {
   workspace.selectedProjectId = projectId;
 }
 
-// 承認待ちのPRの上限はプロジェクトごとの設定で、未設定のプロジェクトは既定の件数を使う。
+// 承認待ちのPRの上限はプロジェクトごとの設定。null は上限なし、項目がなければ既定値を使う。
 export function setApprovalLimit(workspace, projectId, limit) {
   if (!isApprovalLimit(limit)) fail(`承認待ちの上限は1〜${APPROVAL_LIMIT_MAX}の整数で入力してください。`);
   findProject(workspace, projectId).approvalLimit = limit;

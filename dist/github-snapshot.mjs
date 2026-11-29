@@ -160,19 +160,17 @@ export function buildSnapshot({ repositoryUrl, fetchedAt, issuePages, pullPages,
 // 上限に達している間、AIは新しくReadyにしない（AGENTS.md）。上限はプロジェクトごとの設定で、未設定なら既定のAPPROVAL_LIMITとする。
 export const APPROVAL_LIMIT = 2;
 export const APPROVAL_LIMIT_MAX = 99;
-export const isApprovalLimit = value => Number.isSafeInteger(value) && value >= 1 && value <= APPROVAL_LIMIT_MAX;
-export const projectApprovalLimit = project => project.approvalLimit ?? APPROVAL_LIMIT;
-// 画面の設定をAIは直接読めないため、人がAIへの指示に貼る文を、保存した上限から作る。
-export const approvalLimitMessage = project => `${project.name}の承認待ちのPRの上限は${projectApprovalLimit(project)}件です。`;
+export const isApprovalLimit = value => value === null || (Number.isSafeInteger(value) && value >= 1 && value <= APPROVAL_LIMIT_MAX);
+export const projectApprovalLimit = project => project.approvalLimit === undefined ? APPROVAL_LIMIT : project.approvalLimit;
 export function approvalQueue(snapshot, limit = APPROVAL_LIMIT) {
   if (!snapshot) return null;
   const items = snapshot.items.filter(item => item.kind === 'pull_request' && item.state === 'open' && !item.draft).sort((a, b) => a.number - b.number);
-  return { items, limit, full: items.length >= limit, remaining: Math.max(0, limit - items.length) };
+  return { items, limit, full: limit !== null && items.length >= limit, remaining: limit === null ? null : Math.max(0, limit - items.length) };
 }
-// readyAllowed：true はReadyにできる、false は上限に達している、null は未取得か古いsnapshotのため判断できない。
+// readyAllowed は承認上限による判定。上限なしは件数に関係なく true。
 export function approvalState(snapshot, now = Date.now(), limit = APPROVAL_LIMIT) {
   const queue = approvalQueue(snapshot, limit);
-  if (!queue) return { queue, stale: false, readyAllowed: null };
+  if (!queue) return { queue, stale: false, readyAllowed: limit === null ? true : null };
   const stale = snapshotAge(snapshot, now).stale;
-  return { queue, stale, readyAllowed: stale ? null : !queue.full };
+  return { queue, stale, readyAllowed: limit === null ? true : stale ? null : !queue.full };
 }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { startCloudPreview } from './cloud-preview.mjs';
 import { fixtureWorkspace } from './cloud-fixtures.mjs';
+import { cloudDatabase } from '../server/cloud-db.mjs';
 import { fixture as snapshotFixture } from './snapshot-fixture.mjs';
 import { STORAGE_KEY, addTask } from '../dist/workspace.mjs';
 
@@ -11,7 +12,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const artifacts = process.env.CLOUD_QA_ARTIFACT_DIR || '/tmp/progress-tool-cloud-browser-qa';
 const sourceFiles = ['dist/app.mjs', 'dist/workspace.mjs', 'dist/engine.mjs', 'dist/cloud-workspace.mjs', 'dist/progress-tools.mjs', 'dist/github-snapshot.mjs', 'dist/github-snapshot.json', 'dist/index.html', 'dist/projects.css', 'server/worker.mjs', 'server/cloud-db.mjs', 'scripts/build-cloud.mjs', 'db/schema.ts', 'drizzle.config.ts', 'drizzle/0000_opposite_venus.sql', 'tests/cloud-fixtures.mjs', 'tests/cloud-preview.mjs', 'tests/cloud-browser-qa.mjs', 'tests/cloud-api.test.mjs', 'tests/cloud-store.test.mjs', 'tests/workspace.test.mjs', 'package.json', 'package-lock.json'];
 const sourceBlobs = () => Object.fromEntries(execFileSync('git', ['hash-object', ...sourceFiles], { encoding: 'utf8' }).trim().split('\n').map((hash, index) => [sourceFiles[index], hash]));
-sourceFiles.push('dist/local-github.mjs', 'dist/my-work.css');
+sourceFiles.push('dist/local-github.mjs', 'dist/my-work.css', 'server/mcp.mjs', 'server/mcp-schemas.mjs');
 const testedBlobs = sourceBlobs();
 await mkdir(artifacts, { recursive: true });
 const preview = await startCloudPreview();
@@ -445,6 +446,32 @@ try {
   await Promise.all([failedDecisionPage.waitForNavigation(), failedDecisionPage.locator('#refresh-cloud').click()]); await ready(failedDecisionPage);
   assert.equal((await cloud(failedDecisionPage)).version, 1); assert.equal((await cloud(failedDecisionPage)).workspace.projects[0].data.decisions.length, 0);
   checks.push('判断待ちの保存失敗は旧計画を保ち、判断作業と前提の候補・入力を退避する。再登録を停止し、再読込cancelで候補を保持、確認後の再読込は未保存の判断を適用しない');
+  const approvalOwner = 'qa-approval';
+  const approvalWorkspace = fixtureWorkspace('approval');
+  await cloudDatabase(preview.DB).save(approvalOwner, { baseVersion: 0, operationId: 'qa-approval-fixture', workspace: approvalWorkspace });
+  const approvalContext = await makeContext(approvalOwner, { width: 390, height: 844 });
+  const approvalPage = await approvalContext.newPage(), approvalReader = await makeContext(approvalOwner);
+  await approvalPage.goto(preview.origin); await ready(approvalPage); await select(approvalPage, 'project-approval');
+  const readApproval = async () => {
+    const response = await approvalReader.request.post(preview.origin + '/mcp', {
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_approval_limit', arguments: { repositoryUrl: 'https://github.com/qa/approval' } } }
+    });
+    assert.equal(response.status(), 200);
+    const { result } = await response.json();
+    assert.equal(result.isError, false);
+    return result.structuredContent;
+  };
+  await click(approvalPage, '上限を変更');
+  const approvalMode = approvalPage.locator('#approval-limit-mode'), approvalCount = approvalPage.locator('#approval-limit');
+  assert.equal((await readApproval()).source, 'default');
+  await approvalMode.selectOption('unlimited'); assert.equal(await approvalCount.isVisible(), false);
+  await click(approvalPage, '上限を保存'); assert.equal((await readApproval()).limit, null);
+  assert.match(await approvalPage.locator('.approval-head').innerText(), /上限なし/);
+  await approvalPage.reload(); await ready(approvalPage); await select(approvalPage, 'project-approval'); await click(approvalPage, '上限を変更');
+  assert.equal(await approvalMode.inputValue(), 'unlimited');
+  await approvalMode.selectOption('count'); await approvalCount.fill('6');
+  await click(approvalPage, '上限を保存'); assert.equal((await readApproval()).limit, 6);
+  checks.push('クラウド画面と独立したMCPセッションで、既定値・上限なし・件数を同じ保存先から読み直せる');
   assert.deepEqual(localGithubRequests, []);
   checks.push('クラウド画面の起動・再描画・登録・保存・再読込でローカルgh APIを呼ばない');
   assert.deepEqual(errors, []);

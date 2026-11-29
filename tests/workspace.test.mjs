@@ -361,12 +361,16 @@ test('承認待ちの上限はプロジェクトごとに保存し、未設定�
   store.transact(workspace => setApprovalLimit(workspace, 'alpha', 99));
   store.transact(workspace => setApprovalLimit(workspace, 'alpha', 1));
   assert.equal(projectApprovalLimit(store.snapshot().projects[0]), 1, '1〜99の両端を保存できる');
+  store.transact(workspace => setApprovalLimit(workspace, 'alpha', null));
+  assert.deepEqual(createWorkspaceStore(storage).snapshot().projects.map(projectApprovalLimit), [null, APPROVAL_LIMIT]);
+  store.transact(workspace => setApprovalLimit(workspace, 'alpha', 8));
+  assert.equal(projectApprovalLimit(createWorkspaceStore(storage).snapshot().projects[0]), 8);
 });
 
-test('承認待ちの上限は1〜99の整数だけを保存し、失敗した変更は反映しない', () => {
+test('承認待ちの上限への不正な変更は保存しない', () => {
   const { store } = twoProjects();
   store.transact(workspace => setApprovalLimit(workspace, 'alpha', 5));
-  for (const value of [0, 100, -1, 1.5, NaN, '3', null, undefined]) {
+  for (const value of [0, 100, -1, 1.5, NaN, '3', undefined]) {
     assert.throws(() => store.transact(workspace => setApprovalLimit(workspace, 'alpha', value)), /1〜99の整数/, String(value));
   }
   assert.throws(() => store.transact(workspace => setApprovalLimit(workspace, 'missing', 3)), /プロジェクトが見つかりません/);
