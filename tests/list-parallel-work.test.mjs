@@ -19,10 +19,10 @@ function projectItem({ status = 'Todo', owner = 'Claude', estimate = 1, progress
     ...(start === null ? [] : [{ __typename: 'ProjectV2ItemFieldIterationValue', iterationId: start, title: start, startDate: start, duration: 7, field: { id: 'Iteration', name: 'Iteration' } }]),
   ]) };
 }
-// 1件の指定は { number, closed, milestone, parent, blockers, fields }。blockersは番号か、別のrepositoryのIssueのURL。
+// 1件の指定は { number, closed, spec, milestone, parent, blockers, fields }。blockersは番号か、別のrepositoryのIssueのURL。
 function fixture(specs, { milestoneState = 'open', dueOn = '2026-10-18T00:00:00Z' } = {}) {
   const issuePages = [specs.map(s => ({ number: s.number, html_url: url(s.number), title: `作業${s.number}`, state: s.closed ? 'closed' : 'open',
-    updated_at: updatedAt, closed_at: s.closed ? updatedAt : null, milestone: s.milestone ? { number: 1 } : null }))];
+    updated_at: updatedAt, closed_at: s.closed ? updatedAt : null, milestone: s.milestone ? { number: 1 } : null, labels: s.spec ? [{ name: '仕様' }] : [] }))];
   const hierarchy = hierarchyFixture(issuePages[0]);
   for (const node of hierarchy.data.repository.issues.nodes) {
     const spec = specs.find(s => s.number === node.number);
@@ -51,10 +51,12 @@ const fakeRun = data => async (command, args) => {
 };
 const args = ['--repo', 'qa-local/board', '--project-id', 'P1', '--milestone', '1'];
 
-test('コマンドは、取得時点と期日、着手の可否で分けた作業と担当を出す', async () => {
+test('コマンドは、ゴール、期日、取得時点を先頭に、着手の可否で分けた作業と担当を出す', async () => {
   const data = fixture([
-    { number: 1, milestone: true, closed: true },
-    { number: 2, milestone: true, blockers: [1] },
+    // 9は目標の親Issue。親の下の作業がマイルストーンにあれば、ゴールに出す。
+    { number: 9 },
+    { number: 1, milestone: true, closed: true, parent: 9 },
+    { number: 2, milestone: true, blockers: [1], parent: 9 },
     { number: 3, milestone: true, fields: { status: 'In Progress', owner: 'Codex' } },
     { number: 4, milestone: true, fields: { status: 'In Progress', progress: 100 } },
     { number: 5, milestone: true, blockers: [3, 4] },
@@ -64,9 +66,10 @@ test('コマンドは、取得時点と期日、着手の可否で分けた作�
     { number: 8, milestone: true, fields: { start: null, estimate: null } },
   ]);
   assert.equal(await main(args, { run: fakeRun(data), now: () => now }), [
-    '- 対象: qa-local/board　開発',
+    '- ゴール: #9 作業9',
+    '- 期日: 2026-10-18　マイルストーン1: QA release',
     '- 取得: 2026-10-05 09:00（日本時間）',
-    '- マイルストーン1: QA release　期日: 2026-10-18',
+    '- 対象: qa-local/board　開発',
     '',
     '## 着手できる 2件',
     '- #2 作業2　担当: Claude',
@@ -89,17 +92,17 @@ test('コマンドは、取得時点と期日、着手の可否で分けた作�
   ].join('\n'));
 });
 
-test('親の前提とマイルストーン外の前提を引き継ぎ、作業中や先の開始日も添える', async () => {
+test('親の前提とマイルストーン外の前提を引き継ぎ、仕様の決定、作業中、先の開始日を添える', async () => {
   const result = await report([
     { number: 10, blockers: [20] },
     { number: 11, parent: 10, milestone: true, fields: { status: 'In Progress' } },
     { number: 12, parent: 10, milestone: true, fields: { start: '2026-10-12' } },
     // 日程が出ない理由は、値の不正と、日付が扱える範囲を超える場合も示す。
-    { number: 20, fields: { estimate: 0 } },
+    { number: 20, spec: true, fields: { estimate: 0 } },
     { number: 21, milestone: true, fields: { estimate: 1e12 } },
   ]);
   assert.deepEqual(lines(result.waiting), ['#11 作業11 | Claude | 前提: #20 | 作業中', '#12 作業12 | Claude | 前提: #20 | 開始日: 2026-10-12']);
-  assert.deepEqual(lines(result.ready), ['#20 作業20 | Claude | 日程なし: Estimateが不正 | マイルストーン外の前提', '#21 作業21 | Claude | 日程なし: 日付を計算できない']);
+  assert.deepEqual(lines(result.ready), ['#20 作業20 | Claude | 仕様の決定 | 日程なし: Estimateが不正 | マイルストーン外の前提', '#21 作業21 | Claude | 日程なし: 日付を計算できない']);
 });
 
 test('判定に必要な情報がない作業は、理由を付けて判断できないに分ける', async () => {
@@ -149,7 +152,7 @@ test('前提を確認しきれない作業は、着手できるに入れない',
 
 test('閉じたマイルストーンは区分を出さず、指定の誤りと取得の失敗は理由を示す', async () => {
   const closed = await report([{ number: 1, milestone: true, closed: true }], { milestoneState: 'closed', dueOn: null });
-  assert.match(formatParallelWork(closed), /期日: 未設定/);
+  assert.match(formatParallelWork(closed), /^- ゴール: 目標の親Issueなし\n- 期日: 未設定/);
   assert.match(formatParallelWork(closed), /このマイルストーンは閉じています。$/);
   const snapshot = await scheduleSnapshot(fixture([{ number: 1, milestone: true }]));
   assert.throws(() => parallelWork(snapshot, { ...options, projectId: 'other' }), /指定できるProject: P1（開発）/);

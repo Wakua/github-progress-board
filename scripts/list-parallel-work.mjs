@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { createGithubRefresher, parseRepositoryList, RefreshError } from './local-github-refresh.mjs';
 import { repositoryKey } from '../dist/github-snapshot.mjs';
 import { releaseGanttModel } from '../dist/release-gantt-model.mjs';
+import { githubPlan } from '../dist/github-planning.mjs';
 import { validWorkProgress } from '../dist/milestone-schedule.mjs';
 import { todayInTokyo } from '../dist/engine.mjs';
 
@@ -47,8 +48,13 @@ export function parallelWork(snapshot, { projectId, milestone: number, baseDate 
   const tasks = new Map(result.tasks.map(t => [t.key, t]));
   const diagnostics = new Map(result.diagnostics.map(d => [d.id, d]));
   const ref = key => key.startsWith(prefix) ? '#' + key.split('/').at(-1) : key.replace('https://github.com/', '').replace('/issues/', '#');
+  // `仕様` ラベルのIssueは、担当者が仕様を決める作業である（docs/specification.md）。
+  const specs = new Set(snapshot.planning.issues.filter(i => i.spec).map(i => `${prefix}issues/${i.number}`));
+  // 最終ゴールは、目標の親Issueとマイルストーンの期日（docs/development-workflow.md）。
+  const members = githubPlan(snapshot).releases.find(r => r.number === number).tasks;
+  const goals = [...new Map(members.filter(t => t.goal).map(t => [t.goal.number, `#${t.goal.number} ${t.goal.item.title}`])).values()];
   const report = {
-    repository: snapshot.repositoryUrl.slice(19), project: model.projects.find(p => p.id === projectId).title, fetchedAt: snapshot.fetchedAt,
+    goals, repository: snapshot.repositoryUrl.slice(19), project: model.projects.find(p => p.id === projectId).title, fetchedAt: snapshot.fetchedAt,
     milestone: { number, title: source.title, dueDate: source.dueDate, state: milestone.state === 'excluded' ? 'closed' : 'open' },
     done: 0, ready: [], active: [], waiting: [], acceptance: [], unknown: [],
   };
@@ -58,7 +64,7 @@ export function parallelWork(snapshot, { projectId, milestone: number, baseDate 
     const issue = issues.get(key), planning = issue.planning, target = milestone.targetTaskKeys.includes(key);
     if (issue.completion.value === 'done') { if (target) report.done++; continue; }
     const task = tasks.get(key), direct = task.directDiagnosticIds.map(id => diagnostics.get(id));
-    const item = { title: issue.title, owner: planning.sourceProblem ? null : planning.owner.value || '未設定', notes: [] };
+    const item = { title: issue.title, owner: planning.sourceProblem ? null : planning.owner.value || '未設定', notes: specs.has(key) ? ['仕様の決定'] : [] };
     const add = section => { if (!target) item.notes.push('マイルストーン外の前提'); report[section].push(item); };
     const unknown = reasons => { item.notes.push(`理由: ${reasons.join('、')}`); add('unknown'); };
     if (issue.completion.value === 'unknown') { unknown(issue.completion.reasons); continue; }
@@ -90,9 +96,10 @@ export function formatParallelWork(report) {
   const time = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(report.fetchedAt));
   const { milestone } = report;
   const lines = [
-    `- 対象: ${report.repository}　${report.project}`,
+    `- ゴール: ${report.goals.join('、') || '目標の親Issueなし'}`,
+    `- 期日: ${milestone.dueDate ?? '未設定'}　マイルストーン${milestone.number}: ${milestone.title}`,
     `- 取得: ${time}（日本時間）`,
-    `- マイルストーン${milestone.number}: ${milestone.title}　期日: ${milestone.dueDate ?? '未設定'}`,
+    `- 対象: ${report.repository}　${report.project}`,
   ];
   if (milestone.state === 'closed') return [...lines, '', 'このマイルストーンは閉じています。'].join('\n');
   for (const [id, title] of SECTIONS) {
