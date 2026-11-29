@@ -6,6 +6,7 @@ let cases=[],busy=false,loadError=null,saveError=null,retryAction=null;
 const app=document.querySelector('#app'),modal=document.querySelector('#modal');
 let dialogTriggerId='';
 let plans=[],selected=null,view='empty',step=1,draft=null,sidebar=true,filter='',query='',error='';
+const stalePlanIds=new Set();
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const findCase=id=>cases.find(c=>c.id===id)||{id,title:id,category:''};
 const current=()=>plans.find(p=>p.id===selected);
@@ -26,12 +27,21 @@ function confirmAction(title,body,label,action,danger=false){
  showDialog(title,`${body}<div class="actions"><button data-close autofocus>戻る</button><button id="confirm" class="${danger?'danger':'primary'}">${label}</button></div>`,()=>on('confirm','click',()=>{modal.close();action();}));
 }
 function navigation(action){if(busy)return;const go=()=>{clearError();retryAction=null;action();};if(view==='create')confirmAction('入力を破棄しますか？','<p>作成中の計画は保存されていません。</p>','破棄する',go,true);else go();}
-function openPlan(id){navigation(()=>{selected=id;view='detail';error='';if(innerWidth<=800)sidebar=false;render('plan-title');});}
+function openPlan(id){navigation(()=>{
+ if(stalePlanIds.has(id)){
+  if(view==='create'){draft=null;selected=null;view='empty';render();}
+  return load(id);
+ }
+ selected=id;view='detail';error='';if(innerWidth<=800)sidebar=false;render('plan-title');
+});}
 function newPlan(){navigation(async()=>{busy=true;setBusy();try{const reserved=await session.newPlan();draft=emptyPlan(reserved.id);step=1;view='create';error='';filter='';query='';saveError=null;if(innerWidth<=800)sidebar=false;render('name');}catch(cause){saveError=cause;retryAction=newPlan;render();}finally{busy=false;setBusy();}});}
 function render(focusId){
  const p=current();
  app.innerHTML=`<header class="toolbar"><button id="toggle" aria-expanded="${sidebar}" aria-controls="plans">${sidebar?'一覧を閉じる':'一覧を開く'}</button><h1>テスト計画</h1><button id="refresh">再取得</button><button id="new" class="primary">＋ 計画を作る</button></header>${errorView()}<div class="workspace ${sidebar?'':'closed'}"><aside id="plans" class="sidebar" ${sidebar?'':'hidden'}><h2>計画 <span class="muted">${plans.length}</span></h2>${plans.map(p=>`<button class="plan-row" id="plan-${p.id}" data-plan="${p.id}" aria-current="${selected===p.id&&view==='detail'}"><small><span>${p.id}</span><span>${stateName[p.state]}</span></small><strong>${esc(p.name)}</strong><small><span>v${esc(p.version)}</span><span>未実施 ${counts(p)['Not Run']}/${p.results.length}</span></small></button>`).join('')||'<p class="muted">計画はありません</p>'}</aside><section class="panel">${view==='create'?createView():view==='detail'&&p?detailView(p):'<div class="empty"><h2>何を、どの環境で試しますか？</h2><button id="empty-new" class="primary">計画を作る</button></div>'}</section></div>`;
- on('toggle','click',()=>{if(view==='create'&&step===1)readBasics();sidebar=!sidebar;render('toggle');});on('refresh','click',()=>navigation(()=>load()));on('new','click',newPlan);on('empty-new','click',newPlan);
+ on('toggle','click',()=>{if(view==='create'&&step===1)readBasics();sidebar=!sidebar;render('toggle');});on('refresh','click',()=>{
+  const reopenPlanId=loadError?.reopenPlanId;
+  navigation(()=>load(reopenPlanId));
+ });on('new','click',newPlan);on('empty-new','click',newPlan);
  app.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>openPlan(b.dataset.plan));
  if(view==='create')bindCreate();else if(view==='detail'&&p)bindDetail(p);
  bindError(app);setBusy();if(focusId)focus(focusId);
@@ -111,7 +121,7 @@ function bindError(root){
   view='empty';draft=null;
   if(reopenPlanId){
    clearError();
-   plans=plans.filter(plan=>plan.id!==reopenPlanId);
+   stalePlanIds.add(reopenPlanId);
    selected=null;
    render();
   }
@@ -122,8 +132,8 @@ async function load(reopenPlanId){
  if(busy)return;busy=true;setBusy();
  try {
   const data=await session.load();plans=data.plans;cases=data.cases;
-  clearError();retryAction=null;
-  if(reopenPlanId){selected=reopenPlanId;view='detail';}
+  stalePlanIds.clear();clearError();retryAction=null;
+  if(reopenPlanId){selected=reopenPlanId;view='detail';if(current()&&innerWidth<=800)sidebar=false;}
   if(!current()){selected=null;view='empty';}
   render(selected?'plan-title':'new');
  } catch(cause){
