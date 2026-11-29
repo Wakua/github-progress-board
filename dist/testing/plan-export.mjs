@@ -36,21 +36,59 @@ function exportContents(plan, cases) {
 
 function markdownText(text) {
   return text.replace(/[&<>]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character])
-    .replace(/[\\`*_{}\[\]#!|~+=-]/g, '\\$&');
+    .replace(/[\\`*_\[\]~]/g, '\\$&');
+}
+
+function markdownInline(text) {
+  let rendered = '', start = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"\\`、。，．！？）」』】]+/giu)) {
+    const closing = { ')': '(', ']': '[', '}': '{' };
+    let url = match[0];
+    while (url) {
+      const last = url.at(-1), open = closing[last];
+      if (!/[.,;:!?]/.test(last) && !(open && url.split(last).length > url.split(open).length)) break;
+      url = url.slice(0, -1);
+    }
+    if (!URL.canParse(url)) continue;
+    rendered += markdownText(text.slice(start, match.index)) + `<${url}>`;
+    start = match.index + url.length;
+  }
+  return rendered + markdownText(text.slice(start));
+}
+
+function markdownHeading(text) {
+  return markdownInline(text.replace(/\r\n?|\n/g, ' '))
+    .replace(/(^|[ \t])(#+)(?=[ \t]*$)/, (_, space, hashes) => `${space}\\${hashes}`);
+}
+
+function markdownValue(text) {
+  return markdownInline(text).replace(/\|/g, '\\|').replace(/\r\n?|\n/g, '<br>');
+}
+
+function markdownBody(text) {
+  return text.split(/\r\n?|\n/).map(line => {
+    const indent = line.match(/^[ \t]*/)[0];
+    let columns = 0;
+    for (const character of indent) columns += character === '\t' ? 4 - columns % 4 : 1;
+    const content = markdownInline(line.slice(indent.length))
+      .replace(/^(\d{1,9})([.)])(?=[ \t]|$)/, '$1\\$2')
+      .replace(/^(?=[-+|=](?:[ \t]|$)|-{2,}|={2,}|#{1,6}(?:[ \t]|$))/, '\\');
+    return '&nbsp;'.repeat(columns) + content;
+  }).join('<br>\n');
 }
 
 function asMarkdown(contents) {
   const table = [
     '| 項目 | 内容 |',
     '| --- | --- |',
-    ...contents.metadata.map(([label, value]) => `| ${label} | ${markdownText(value).replace(/\r?\n/g, '<br>')} |`),
-    `| 実施条件 | ${contents.conditions.map(markdownText).join('<br>')} |`,
+    ...contents.metadata.map(([label, value]) => `| ${label} | ${markdownValue(value)} |`),
+    `| 実施条件 | ${contents.conditions.map(markdownValue).join('<br>')} |`,
   ];
   return [
-    `# ${markdownText(contents.heading)}`, table.join('\n'), contents.instruction,
+    `# ${markdownHeading(contents.heading)}`, table.join('\n'), contents.instruction,
     ...contents.caseSections.flatMap(({ heading, fields }) => [
-      `## ${markdownText(heading)}`,
-      ...fields.flatMap(([label, value]) => [`**${label}**`, markdownText(value).replace(/\r?\n/g, '  \n')]),
+      `## ${markdownHeading(heading)}`,
+      ...fields.flatMap(([label, value]) => [`**${label}**`, markdownBody(value)]),
     ]),
     '',
   ].join('\n\n');

@@ -13,17 +13,51 @@ function xmlText(text) {
     .replace(/_x[0-9a-f]{4}_/gi, value => `_x005F_${value.slice(1)}`);
 }
 
+const cellWidth = (column, spanning) => spanning ? 48 : column ? 34 : 9;
+const maxLinesPerRow = 20;
+const lineBreak = /\r\n?|\n/;
+
+function splitCell(text, width) {
+  const parts = [];
+  let part = '', lines = 0;
+  for (const line of text.matchAll(/([^\r\n]*)(\r\n?|\n|$)/g)) {
+    if (!line[0]) continue;
+    const characters = Array.from(line[1]);
+    let offset = 0;
+    do {
+      const end = Math.min(characters.length, offset + (maxLinesPerRow - lines) * width);
+      part += characters.slice(offset, end).join('');
+      lines += Math.max(1, Math.ceil((end - offset) / width));
+      if (end === characters.length) part += line[2];
+      if (lines === maxLinesPerRow) {
+        parts.push(part);
+        part = '';
+        lines = 0;
+      }
+      offset = end;
+    } while (offset < characters.length);
+  }
+  if (part || !parts.length) parts.push(part);
+  return parts;
+}
+
 function worksheet(rows) {
   const merged = [];
-  const data = rows.map(({ values, heading, span }, index) => {
+  const physicalRows = rows.flatMap(row => {
+    const columns = row.values.map((value, index) => splitCell(value, cellWidth(index, row.heading || row.span)));
+    const count = Math.max(1, ...columns.map(parts => parts.length));
+    return Array.from({ length: count }, (_, index) => ({
+      ...row, values: columns.map(parts => parts[index] ?? ''),
+    }));
+  });
+  const data = physicalRows.map(({ values, heading, span }, index) => {
     const number = index + 1;
     if (heading || span) merged.push(`<mergeCell ref="A${number}:B${number}"/>`);
-    const lines = Math.max(1, ...values.map((value, column) => value.split(/\r?\n/).reduce((total, line) => {
-      const width = heading || span ? 52 : column ? 40 : 10;
-      return total + Math.max(1, Math.ceil(Array.from(line).length / width));
+    const lines = Math.max(1, ...values.map((value, column) => value.split(lineBreak).reduce((total, line) => {
+      return total + Math.max(1, Math.ceil(Array.from(line).length / cellWidth(column, heading || span)));
     }, 0)));
     const cells = values.map((value, column) => `<c r="${column ? 'B' : 'A'}${number}" s="${heading ? 2 : 1}" t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`).join('');
-    return `<row r="${number}" ht="${Math.min(408, 6 + 16 * lines)}" customHeight="1">${cells}</row>`;
+    return `<row r="${number}" ht="${6 + 16 * lines}" customHeight="1">${cells}</row>`;
   });
   return `<worksheet xmlns="${spreadsheet}"><cols><col min="1" max="1" width="18" customWidth="1"/><col min="2" max="2" width="88" customWidth="1"/></cols><sheetData>${data.join('')}</sheetData><mergeCells count="${merged.length}">${merged.join('')}</mergeCells></worksheet>`;
 }

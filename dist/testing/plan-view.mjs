@@ -127,6 +127,7 @@ function changeState(p,state,acknowledgeWarnings=false){
  persist({...clone(p),state},saved(state==='Completed'?'計画を完了しました':state==='Archived'?'計画を保管しました':'実施中にしました'),{acknowledgeWarnings});
 }
 function showExport(p){
+ el('notice').textContent='';
  showDialog('計画を書き出す',`<p>${esc(p.name)}</p><p id="export-error" class="error" role="alert" hidden></p><div class="actions"><button data-close>閉じる</button><button id="export-md" autofocus>Markdown</button><button id="export-xlsx">Excel</button></div>`,()=>{
   on('export-md','click',()=>downloadPlan(p.id,'md'));
   on('export-xlsx','click',()=>downloadPlan(p.id,'xlsx'));
@@ -140,7 +141,13 @@ async function downloadPlan(id,format){
  try{
   const data=await session.load();
   const plan=data.plans.find(item=>item.id===id);
-  unavailable=!canExportPlan(plan);
+  if(!canExportPlan(plan)){
+   unavailable=true;plans=data.plans;cases=data.cases;
+   if(!plan){selected=null;view='empty';}
+   dialogTriggerId=plan?'plan-title':'new';
+   render();
+   throw new Error(plan?'結果を記録していない計画だけ書き出せます。':'この計画は削除されています。');
+  }
   const file=exportPlan(plan,data.cases,format);
   const url=URL.createObjectURL(file.blob);
   const link=document.createElement('a');link.href=url;link.download=file.name;
@@ -151,7 +158,7 @@ async function downloadPlan(id,format){
   failure.textContent=cause.message;failure.hidden=false;
  }finally{
   busy=false;setBusy();
-  if(unavailable){el('export-md').disabled=true;el('export-xlsx').disabled=true;modal.querySelector('[data-close]').focus();}
+  if(unavailable){el('export-md').hidden=true;el('export-xlsx').hidden=true;modal.querySelector('[data-close]').focus();}
   else if(modal.open)focus(format==='xlsx'?'export-xlsx':'export-md');
  }
 }

@@ -33,17 +33,25 @@ test('Markdown keeps the saved condition and case order, excludes blank optional
   assert.equal(output.name, 'TP-1-予約 - 確認.md');
   const text = await output.blob.text();
   assert.match(text, /Windows 11 ／ Model A<br>iOS 18 ／ iPhone/);
-  assert.match(text, /1\. 入力する {2}\n2\. 保存する/);
+  assert.ok(text.includes('1\\. 入力する<br>\n2\\. 保存する'));
   assert.match(text, /予約を保存[^]*事前条件[^]*手順[^]*期待結果[^]*事後処理[^]*検索/);
   assert.match(text, /確認 &amp; &lt;完了&gt;/);
   assert.equal((text.match(/\*\*事前条件\*\*/g) ?? []).length, 1);
   assert.doesNotMatch(await exportPlan({ ...plan, build: '' }, cases, 'md').blob.text(), /対象ビルド/);
 });
 
-test('Excel stores multiline Japanese text in the same order and does not turn case text into formulas', async () => {
-  const output = exportPlan(plan, cases, 'xlsx');
-  assert.equal(output.name, 'TP-1-予約 - 確認.xlsx');
-  const zip = Buffer.from(await output.blob.arrayBuffer());
+test('Markdown preserves links, the written step numbers, indent and identifiers', async () => {
+  const url = 'http://localhost:4319/my-app/user_list?id=1&mode=read#top';
+  const steps = `1. 開く (${url})\n3. 保存する\n\n    a_b\n  1) 表示する\n\t5) 戻る`;
+  const text = await exportPlan(plan, [{ ...cases[0], steps }, cases[1]], 'md').blob.text();
+  assert.ok(text.includes(`1\\. 開く (<${url}>)<br>\n3\\. 保存する<br>\n<br>\n`));
+  assert.ok(text.includes('&nbsp;&nbsp;&nbsp;&nbsp;a\\_b<br>\n&nbsp;&nbsp;1\\) 表示する<br>\n&nbsp;&nbsp;&nbsp;&nbsp;5\\) 戻る'));
+  assert.match(text, /\| 計画ID \| TP-1 \|/);
+  assert.match(text, /\| 対象ビルド \| demo-04 \|/);
+});
+
+async function workbookParts(blob) {
+  const zip = Buffer.from(await blob.arrayBuffer());
   const parts = new Map();
   let offset = 0;
   while (zip.readUInt32LE(offset) === 0x04034b50) {
@@ -58,9 +66,34 @@ test('Excel stores multiline Japanese text in the same order and does not turn c
   }
   assert.equal(zip.readUInt32LE(offset), 0x02014b50);
   assert.equal(parts.size, 6);
+  return parts;
+}
+
+test('Excel stores multiline Japanese text in the same order and does not turn case text into formulas', async () => {
+  const output = exportPlan(plan, cases, 'xlsx');
+  assert.equal(output.name, 'TP-1-予約 - 確認.xlsx');
+  const parts = await workbookParts(output.blob);
   const sheet = parts.get('xl/worksheets/sheet1.xml');
   assert.match(sheet, /Windows 11 ／ Model A\niOS 18 ／ iPhone/);
   assert.match(sheet, /予約を保存[^]*事前条件[^]*手順[^]*期待結果[^]*事後処理[^]*検索/);
   assert.match(sheet, /t="inlineStr"><is><t xml:space="preserve">=1\+1\n確認 &amp; &lt;完了&gt;/);
   assert.doesNotMatch(sheet, /<f[ >]/);
+});
+
+test('Excel puts long paragraphs and individual long lines into successive readable rows', async () => {
+  const expected = Array.from({ length: 40 }, (_, index) => `期待結果 ${index + 1}`).join('\n');
+  const steps = '長'.repeat(1700);
+  const output = exportPlan(plan, [cases[0], { ...cases[1], steps, expected }], 'xlsx');
+  const sheet = (await workbookParts(output.blob)).get('xl/worksheets/sheet1.xml');
+  const rows = [...sheet.matchAll(/<row r="\d+" ht="(\d+)"[^>]*>(.*?)<\/row>/gs)];
+  const cells = row => [...row[2].matchAll(/<t xml:space="preserve">(.*?)<\/t>/gs)].map(match => match[1]);
+  const stepsIndex = rows.findIndex(row => cells(row)[0] === '手順');
+  const expectedIndex = rows.findIndex(row => cells(row)[0] === '期待結果');
+  const cleanupIndex = rows.findIndex(row => cells(row)[0] === '事後処理');
+  const stepRows = rows.slice(stepsIndex, expectedIndex);
+  const expectedRows = rows.slice(expectedIndex, cleanupIndex);
+  assert.ok(stepRows.length > 1 && expectedRows.length > 1);
+  assert.equal(stepRows.map(row => cells(row)[1]).join(''), steps);
+  assert.equal(expectedRows.map(row => cells(row)[1]).join(''), expected);
+  assert.ok([...stepRows, ...expectedRows].every(row => Number(row[1]) <= 342));
 });
