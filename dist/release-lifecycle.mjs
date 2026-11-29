@@ -1,5 +1,5 @@
 // Issue本文とMilestone説明で、引用・例の外に明示された記録だけを読む。
-function skipHtml(line, stack) {
+export function skipHtml(line, stack) {
   if (!stack.length && !/^\s*</.test(line) && !/<!--|<(?:pre|code|details|blockquote)\b/i.test(line)) return false;
   const tokens = line.matchAll(/<!--|-->|<(\/?)([a-z][\w-]*)(?=[\s/>])[^>]*>/gi);
   for (const token of tokens) {
