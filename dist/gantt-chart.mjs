@@ -4,6 +4,7 @@ import { releaseDependencies, projectDependencies } from './gantt-dependencies.m
 import { validWorkProgress } from './milestone-schedule.mjs';
 import { incompleteForecast } from './gantt-forecast-judgment.mjs';
 import { goalTaskCounts } from './release-task-counts.mjs';
+import { planRelationLabels } from './release-plan-relations.mjs';
 
 const boundFactors = { dependencies: '依存関係と開始条件', workload: '担当者の作業量', both: '依存関係と担当者の作業量' };
 const planningGapLabels = {
@@ -36,6 +37,7 @@ const dates = $('#dates'), timeline = $('.timeline-scroll');
 const fold = options.fold;
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
+const plan = options.plan;
 const dependencyData = releaseDependencies(input,result,milestone,options.groups);
 const targets = new Set(milestone.targetTaskKeys);
 const releaseByTask = new Map(input.milestones.flatMap(m => m.tasks.keys.map(k => [k,m.title])));
@@ -71,6 +73,14 @@ function relationButton(key,label) {
 }
 function updateRelations() {
   projected = projectDependencies(dependencyData.edges,options.groups,fold.parents);
+  if (plan) {
+    const links = [];
+    if (projected.length) links.push(relationButton('dependencies','着手の前提 '+projected.length+'組'));
+    if (dependencyData.gaps.length) links.push(relationButton('dependency-gaps','前提未確認 '+dependencyData.gaps.length+'件'));
+    $('#relations').hidden = links.length === 0;
+    $('#relations').innerHTML = links.join('');
+    return;
+  }
   const shown = projected.slice(0,3);
   const links = shown.map(p => relationButton(p.key,pairName(p)));
   if (shown.length < projected.length) links.push(relationButton('dependencies','ほか'+(projected.length-shown.length)+'組'));
@@ -90,7 +100,7 @@ function dependencyDetail(pair) {
       evidence.map(r=>'<p>登録された前提 → 後続　'+taskLink(r.prerequisiteKey)+' → '+taskLink(r.successorKey)+'</p>').join('')+'</li>';
   }).join('')+'</ul>';
 }
-function load() {
+function loadReleaseSummary() {
   const due = milestone.dueDate ? `期日 ${milestone.dueDate.replaceAll('-', '/')}` : '期日未設定';
   const releaseName = input.milestones.find(item => item.key === milestone.key).title;
   const forecast = incompleteForecast(result, milestone, sources);
@@ -120,6 +130,17 @@ function load() {
       $('#summary').insertAdjacentHTML('afterend', evidence);
     }
   }
+}
+function load() {
+  if (plan) {
+    $('#release-name').textContent = milestone.title;
+    $('.title-row').hidden = true;
+    $('#due-legend').hidden = true;
+    $('.legend').querySelector('.critical-mark').closest('.key').hidden = true;
+    if (plan.unobserved) $('#summary').textContent = '受け渡し・再利用 未取得 ' + plan.unobserved + '件';
+  } else {
+    loadReleaseSummary();
+  }
   const diagnostics = milestone.diagnosticIds;
   const hasCycle = result.cycles.some(cycle => diagnostics.includes(cycle.diagnosticId));
   $('#alerts').innerHTML = [
@@ -131,8 +152,22 @@ function load() {
   const taskRow = item => {
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const warning = item.iterationOverflow ? '期間外' : '';
-    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button></div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${item.completion.value === 'done' ? '完了' : escape(scheduleGap(item.key))}</span>`}</div></div>`;
+    const unavailable = item.completion.value === 'done' ? '完了' : item.closedRelease ? 'リリース終了' : scheduleGap(item.key);
+    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
+  function planDetailsForRow(key) {
+    const ids = plan?.byRow.get(key) ?? [];
+    return ids.map(id => {
+      const relation = plan.relations.get(id);
+      const sourceLabel = relation.from ? '#' + relation.from.number + ' ' + relation.from.title : '#' + relation.sourceNumber + '（未取得）';
+      return '<div class="gantt-plan-relation"><span>'+escape(sourceLabel)+' →</span> '+
+        relationButton(id,planRelationLabels[relation.kind]+'　'+relation.name)+'</div>';
+    }).join('');
+  }
+  function releaseNames(key) {
+    const names = plan?.rowReleases.get(key);
+    return names?.size ? '<span class="gantt-plan-release">'+escape([...names].join('・'))+'</span>' : '';
+  }
   let groupIndex = 0;
   function scheduleTrack(key, range) {
     const { earliestStart, earliestFinish, scheduled, remaining, firstUnscheduled } = range;
@@ -148,7 +183,7 @@ function load() {
   }
   function renderEntries(entries, depth, insideGoal = false) {
     return entries.map(entry => {
-      if (entry.task) return taskRow(entry.task);
+      if (entry.task) return taskRow(entry.task) + (depth === 0 ? planDetailsForRow(entry.key) : '');
       const id = options.arrowId + '-group-' + groupIndex++;
       const expanded = !fold.parents.has(entry.key);
       const goal = depth === 0 && entry.key !== 'other-work';
@@ -157,16 +192,19 @@ function load() {
       const metrics = range ? completionCount(range, counts) : '';
       const parentLink = goal && source(entry.key) && !source(entry.key).external
         ? '<a class="goal-issue" href="'+escape(entry.key)+'" target="_blank" rel="noopener noreferrer">子Issueの追加はGitHubで ↗</a>' : '';
-      const heading = `<div class="parent-heading ${goal?'goal-heading':entry.key==='other-work'?'other-heading':''}" style="--level:${Math.min(depth,3)}"><button type="button" class="fold-button" data-parent="${escape(entry.key)}" id="${id}-toggle" aria-expanded="${expanded}" aria-controls="${id}" ${range ? `aria-describedby="${id}-metrics"` : ''}>${escape(entry.title ?? title(entry.key))}</button>${range ? `<span class="goal-metrics" id="${id}-metrics">${metrics}</span>` : ''}</div>`;
+      const heading = `<div class="parent-heading ${goal?'goal-heading':entry.key==='other-work'?'other-heading':''}" style="--level:${Math.min(depth,3)}"><button type="button" class="fold-button" data-parent="${escape(entry.key)}" id="${id}-toggle" aria-expanded="${expanded}" aria-controls="${id}" ${range ? `aria-describedby="${id}-metrics"` : ''}>${escape(entry.title ?? title(entry.key))}</button>${range ? `<span class="goal-metrics" id="${id}-metrics">${metrics}</span>` : ''}${releaseNames(entry.key)}</div>`;
       let row = heading;
       if (range) {
         goalSchedules.set(entry.key, range);
         row = `<div class="row gantt-goal-row">${heading}${scheduleTrack(entry.key,range)}</div>`;
       }
-      return `${row}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
+      return `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
     }).join('');
   }
   $('#rows').innerHTML = renderEntries(options.groups, 0);
+  for (const button of chart.querySelectorAll('.gantt-plan-relation button')) {
+    button.onclick = () => openDetails(button.dataset.relation, button);
+  }
   $('.card').insertAdjacentHTML('afterbegin','<div class="gantt-relations" data-gantt="relations"></div>');
   $('#relations').onclick = event => {
     const button = event.target.closest('[data-relation]');
@@ -248,11 +286,20 @@ function showDetails(key) {
       if (summary.overflow.length) body += '<h3>割当の見直し</h3><ul>'+summary.overflow.map(row=>'<li>'+taskLink(row.task.item.url.toLowerCase())+' '+escape(row.labels.join('・'))+'</li>').join('')+'</ul>';
     }
   } else if (key === 'dependencies') {
-    heading = '子作業の前提 → 後続';
+    heading = plan ? '着手の前提 → 後続' : '子作業の前提 → 後続';
     body = projected.map(p=>'<p>'+relationButton(p.key,pairName(p))+'</p>').join('');
   } else if (key === 'dependency-gaps') {
     heading = '前提を確認できない作業';
     body = '<ul>'+dependencyData.gaps.map(k=>'<li>'+taskLink(k)+'　'+escape(diagnosticReason(source(k).blockedBy.problem ?? 'incomplete-list'))+'</li>').join('')+'</ul>';
+  } else if (plan?.relations.has(key)) {
+    const relation = plan.relations.get(key);
+    const fromKey = relation.from?.url.toLowerCase();
+    const from = fromKey
+      ? (source(fromKey) ? taskLink(fromKey) : '<a href="'+escape(relation.from.url)+'" target="_blank" rel="noopener noreferrer">'+escape('#'+relation.from.number+' '+relation.from.title)+'</a>')
+      : '提供元Issue #'+relation.sourceNumber+' 未取得';
+    heading = planRelationLabels[relation.kind]+'　'+relation.name;
+    body = '<section class="relation-evidence"><p>'+from+' → '+taskLink(relation.receiver)+'</p>'+
+      '<p><a href="'+escape(relation.evidenceUrl)+'" target="_blank" rel="noopener noreferrer">根拠Issue #'+relation.receiver.split('/').at(-1)+' ↗</a></p></section>';
   } else if (key.startsWith('pair:')) {
     const pair = projected.find(p=>p.key===key);
     heading = pairName(pair);
@@ -332,7 +379,7 @@ dialog.addEventListener('keydown', event => {
   else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
 });
 function renderScale() {
-  const fitToDeadline = Boolean(milestone.dueDate) && (!selectedScale || selectedScale === 'month');
+  const fitToDeadline = Boolean(milestone.dueDate || plan) && (!selectedScale || selectedScale === 'month');
   chart.toggleAttribute('data-fit', fitToDeadline);
   if (fitToDeadline) chart.style.removeProperty('--axis-width');
   const width = fitToDeadline ? dates.clientWidth : null;
@@ -445,7 +492,7 @@ return {
   restore: saved => {
     timeline.scrollLeft = saved.scroll;
     if (saved.focusedRelation) {
-      const links = [...$('#relations').querySelectorAll('[data-relation]')];
+      const links = [...root.querySelectorAll('button[data-relation]')];
       (links.find(b=>b.dataset.relation===saved.focusedRelation) ?? links[0])?.focus({preventScroll:true});
     }
     if (saved.focusedFold) {
@@ -454,7 +501,8 @@ return {
       if (button && !button.closest('[hidden]')) button.focus({preventScroll:true});
     }
     if (saved.history.length) {
-      const valid = saved.history.filter(key => ['release','overlaps','diagnostics','unchecked','dependencies','dependency-gaps'].includes(key) || projected.some(p=>p.key===key) || source(key));
+      const valid = saved.history.filter(key => ['release','overlaps','diagnostics','unchecked','dependencies','dependency-gaps'].includes(key) ||
+        projected.some(p=>p.key===key) || plan?.relations.has(key) || source(key));
       if (valid.length) { history = []; for(const key of valid) showDetails(key); dialog.showModal();
         opener = [...root.querySelectorAll('button')].find(b => b.dataset.task === saved.opener || b.dataset.panel === saved.opener || b.dataset.relation === saved.opener) || $('[data-gantt="release-details"]');
       }

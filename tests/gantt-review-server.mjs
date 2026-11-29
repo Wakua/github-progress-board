@@ -10,7 +10,7 @@ import { samples } from '../docs/prototypes/milestone-gantt-samples.mjs';
 const root=path.resolve(process.argv[3]||fileURLToPath(new URL('..',import.meta.url)));
 const { createProgressServer }=await import(pathToFileURL(path.join(root,'server.mjs')));
 const foreign = await scheduleSnapshot();
-const choices = {...samples,inherited:{label:'親だけにリリースを設定'},dependencies:{label:'目標間・親内の依存関係'},goals:{label:'リリースの目標と作業進捗'},collapse:{label:'リリースと親Issueの開閉'},foreign:{label:'別repositoryの同番号'}};
+const choices = {...samples,inherited:{label:'親だけにリリースを設定'},dependencies:{label:'目標間・親内の依存関係'},goals:{label:'リリースの目標と作業進捗'},collapse:{label:'リリースと親Issueの開閉'},foreign:{label:'別repositoryの同番号'},'audio-plan':{label:'複数リリースの音源制作'}};
 let mode='ok', sample=process.argv[4] || 'basic', progress=null, resume;
 const snapshot=()=>sample==='foreign'?{...structuredClone(foreign),fetchedAt:new Date().toISOString()}:ganttSnapshot(sample,progress,new Date().toISOString());
 const seed=()=>{const w=qaWorkspace();w.projects=w.projects.slice(0,1);w.projects[0].repositoryUrl=snapshot().repositoryUrl;w.projects[0].githubSnapshot={...snapshot(),projectId:w.projects[0].id};validateWorkspace(w);return w;};

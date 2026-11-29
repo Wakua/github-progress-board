@@ -1,5 +1,6 @@
 import { ganttProjects, releaseGanttModel } from './release-gantt-model.mjs';
 import { releaseGoalGroups } from './gantt-groups.mjs';
+import { releasePlanGantt } from './release-plan-gantt.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 import { githubPlan, milestoneSources } from './github-planning.mjs';
@@ -50,6 +51,22 @@ function closedRelease(snapshot, selected) {
   return `<section class="my-work-section" aria-label="${esc(selected.title)}"><h3>${esc(selected.title)}</h3><p class="footnote">GitHubでClosed・日程計算の対象外</p>${rows.length ? '<ul class="my-work-list">' + rows.join('') + '</ul>' : '<p class="empty-message">作業未登録</p>'}</section>`;
 }
 
+function planPicker(milestones, selected, expanded) {
+  const labels = milestones.map(item => {
+    const key = item.url.toLowerCase();
+    return '<label><input type="checkbox" value="'+esc(key)+'"'+(selected.has(key) ? ' checked' : '')+'>'+
+      esc(item.title)+(item.state === 'closed' ? '（終了）' : '')+'</label>';
+  });
+  return '<details class="release-plan-picker"'+(expanded ? ' open' : '')+'><summary>対象リリース '+selected.size+'件</summary>'+
+    '<div>'+labels.join('')+'</div></details>';
+}
+
+function singleReleaseGroups(model, milestone) {
+  const tasks = new Map(model.result.tasks.map(task => [task.key, task]));
+  const ordered = model.input.issues.map(issue => tasks.get(issue.key)).filter(Boolean);
+  return releaseGoalGroups(milestone, ordered, model.input.issues);
+}
+
 // UI selections are scoped to the local project and this session, never written to a snapshot.
 export function createReleaseGantt(root) {
   const selections = new Map();
@@ -57,7 +74,8 @@ export function createReleaseGantt(root) {
   const destroy = () => { controller?.destroy(); controller = null; };
   function draw() {
     const selection = selections.get(projectId);
-    const previous = mountedRelease === selection.release ? controller?.capture() : null;
+    const view = selection.overview ? 'plan' : selection.release;
+    const previous = mountedRelease === view ? controller?.capture() : null;
     destroy();
 
     root.innerHTML = '<div data-local-github>' + (typeof status === 'function' ? status() : status) + '</div>';
@@ -67,60 +85,100 @@ export function createReleaseGantt(root) {
     if (!milestones.length) { root.insertAdjacentHTML('beforeend','<p class="empty-message">リリース（Milestone）がありません。</p>'); return; }
     const selected = milestones.find(m => m.url === selection.release);
     if (!selected) selection.release = '';
+    const releaseKeys = new Set(milestones.map(item => item.url.toLowerCase()));
+    selection.planReleases ??= new Set(milestones.filter(item => item.state === 'open').map(item => item.url.toLowerCase()));
+    for (const key of selection.planReleases) if (!releaseKeys.has(key)) selection.planReleases.delete(key);
     selection.expandedPending ??= new Set();
-    root.insertAdjacentHTML('beforeend', releaseList(milestones, selection.release, selection.expandedPending));
-    const list = root.querySelector('.release-list');
-    for (const details of list.querySelectorAll('details[data-pending-release]')) details.ontoggle = () => {
-      if (!details.isConnected) return;
-      if (details.open) selection.expandedPending.add(details.dataset.pendingRelease);
-      else selection.expandedPending.delete(details.dataset.pendingRelease);
-    };
-    list.onclick = event => {
-      const button = event.target.closest('button[data-release]');
-      if (!button || button.dataset.release === selection.release) return;
-      selection.release = button.dataset.release;
+    root.insertAdjacentHTML('beforeend','<div class="release-gantt-modes" role="group" aria-label="表示するガント">'+
+      '<button type="button" data-mode="release" aria-pressed="'+!selection.overview+'">リリース別</button>'+
+      '<button type="button" data-mode="plan" aria-pressed="'+Boolean(selection.overview)+'">計画全体</button></div>');
+    const modes = root.querySelector('.release-gantt-modes');
+    modes.onclick = event => {
+      const button = event.target.closest('button[data-mode]');
+      if (!button || button.getAttribute('aria-pressed') === 'true') return;
+      selection.overview = button.dataset.mode === 'plan';
       draw();
-      root.querySelector('.release-choose[aria-pressed="true"]').focus();
+      root.querySelector('.release-gantt-modes [aria-pressed="true"]').focus();
     };
-    if (!selected) return;
-    if (selected.state === 'closed') { root.insertAdjacentHTML('beforeend', closedRelease(snapshot, selected)); return; }
+    if (selection.overview) {
+      root.insertAdjacentHTML('beforeend',planPicker(milestones, selection.planReleases, selection.planPickerOpen));
+      const picker = root.querySelector('.release-plan-picker');
+      picker.ontoggle = () => { if (picker.isConnected) selection.planPickerOpen = picker.open; };
+      picker.onchange = event => {
+        const { value, checked } = event.target;
+        if (checked) selection.planReleases.add(value);
+        else selection.planReleases.delete(value);
+        selection.planPickerOpen = picker.open;
+        // A different set of rows may remove the previous details target.
+        destroy();
+        draw();
+        [...root.querySelectorAll('.release-plan-picker input')].find(input => input.value === value)?.focus();
+      };
+      if (!selection.planReleases.size) {
+        root.insertAdjacentHTML('beforeend','<p class="empty-message">表示するリリースを選択</p>');
+        return;
+      }
+    } else {
+      root.insertAdjacentHTML('beforeend', releaseList(milestones, selection.release, selection.expandedPending));
+      const list = root.querySelector('.release-list');
+      for (const details of list.querySelectorAll('details[data-pending-release]')) details.ontoggle = () => {
+        if (!details.isConnected) return;
+        if (details.open) selection.expandedPending.add(details.dataset.pendingRelease);
+        else selection.expandedPending.delete(details.dataset.pendingRelease);
+      };
+      list.onclick = event => {
+        const button = event.target.closest('button[data-release]');
+        if (!button || button.dataset.release === selection.release) return;
+        selection.release = button.dataset.release;
+        draw();
+        root.querySelector('.release-choose[aria-pressed="true"]').focus();
+      };
+      if (!selected) return;
+      if (selected.state === 'closed') { root.insertAdjacentHTML('beforeend', closedRelease(snapshot, selected)); return; }
+    }
     const issues = snapshot.planning.issues;
     const sources = milestoneSources(snapshot.repositoryUrl, issues);
-    if (!issues.some(i => i.childCount === 0 && sources.get(i.number)?.milestoneNumber === selected.number)) {
+    if (!selection.overview && !issues.some(i => i.childCount === 0 && sources.get(i.number)?.milestoneNumber === selected.number)) {
       root.insertAdjacentHTML('beforeend','<section class="gantt"><h2>'+esc(selected.title)+'</h2><p>作業未登録</p><p>'+(selected.dueOn?'期日 '+esc(selected.dueOn.slice(0,10)):'期日未設定')+'</p></section>'); return;
     }
     const choices = ganttProjects(snapshot);
     const selectedProjectId = selection.selectedProjectId === undefined && choices.length === 1
       ? choices[0].id : selection.selectedProjectId;
     const model = releaseGanttModel(snapshot, {...selection, selectedProjectId});
-    root.insertAdjacentHTML('beforeend','<label class="gantt-source">計算に使うProject <select aria-label="計算に使うProject"><option value="">選択してください</option>'+choices.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===model.selectedProjectId?' selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label>');
-    const picker = root.querySelector('[aria-label="計算に使うProject"]');
-    picker.onchange = () => { selection.selectedProjectId = picker.value || null; draw(); root.querySelector('[aria-label="計算に使うProject"]').focus(); };
+    if (!selection.overview || choices.length > 1 || (!model.result && choices.length === 1)) {
+      root.insertAdjacentHTML('beforeend','<label class="gantt-source">計算に使うProject <select aria-label="計算に使うProject"><option value="">選択してください</option>'+choices.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===model.selectedProjectId?' selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label>');
+      const picker = root.querySelector('[aria-label="計算に使うProject"]');
+      picker.onchange = () => { selection.selectedProjectId = picker.value || null; draw(); root.querySelector('[aria-label="計算に使うProject"]').focus(); };
+    }
     if (!model.result) { if (!choices.length) root.insertAdjacentHTML('beforeend','<p class="empty-message">Projectの計画情報を取得してください。</p>'); return; }
-    const milestone = model.result.milestones.find(m => m.key === selected.url.toLowerCase());
+    const overview = selection.overview ? releasePlanGantt(snapshot, model, selection.planReleases) : null;
+    if (overview && !overview.groups.length) {
+      root.insertAdjacentHTML('beforeend','<p class="empty-message">選んだリリースに作業の登録なし</p>');
+      return;
+    }
+    const milestone = overview?.milestone ?? model.result.milestones.find(m => m.key === selected.url.toLowerCase());
     if (!milestone) {
       root.insertAdjacentHTML('beforeend','<p class="empty-message">日程を計算できません。</p>');
       return;
     }
-    const summaries = releaseSummaries(snapshot,selection.baseDate);
-    const tasks = new Map(model.result.tasks.map(task => [task.key, task]));
-    const ordered = model.input.issues.map(issue => tasks.get(issue.key)).filter(Boolean);
+    const summaries = overview ? [] : releaseSummaries(snapshot,selection.baseDate);
 
     const card = document.createElement('section'); card.className = 'gantt'; card.dataset.milestone = milestone.key;
-    card.setAttribute('aria-label', selected.title);
+    card.setAttribute('aria-label', overview ? milestone.title : selected.title);
     card.innerHTML = ganttTemplate; root.append(card);
-    const summary = summaries.find(s => s.number === selected.number);
+    const summary = summaries.find(s => s.number === selected?.number);
     if (summary?.attention) card.insertAdjacentHTML('beforeend','<button class="text-button" data-view-go="attention">要対応 '+summary.attention+'件'+(summary.overdue?'（期限切れ '+summary.overdue+'件）':'')+' →</button>');
     if (!selection.folds.has(milestone.key)) selection.folds.set(milestone.key, { collapsed:false, parents:new Set(), known:new Set() });
-    const groups = releaseGoalGroups(milestone, ordered, model.input.issues);
+    const groups = overview?.groups ?? singleReleaseGroups(model, milestone);
     const fold = selection.folds.get(milestone.key);
     for (const group of groups) {
       if (!fold.known.has(group.key)) { fold.known.add(group.key); fold.parents.add(group.key); }
     }
-    controller = mountGanttChart(card,model.input,model.result,milestone,{ arrowId:'gantt-arrow-'+selected.number, releaseSummary:summary, groups, fold, allAcceptancePending:releaseTaskCounts(selected.tasks).allPending, tasksByKey:new Map(selected.tasks.map(task => [task.item.url.toLowerCase(),task])),
+    const releaseTasks = overview ? plan.tasks : selected.tasks;
+    controller = mountGanttChart(card,model.input,model.result,milestone,{ arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
       scale:selection.scales[milestone.key], onScale:scale=>{selection.scales[milestone.key]=scale;},
       onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } });
-    mountedRelease = selected.url;
+    mountedRelease = view;
     if (previous) controller.restore(previous);
   }
   return {
