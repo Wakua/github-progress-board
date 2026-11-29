@@ -2,7 +2,7 @@ import {RESULT_STATES as statuses,statusNames,clone,emptyPlan,counts,recorded,ca
 import {createPlanRepository} from './plan-repository.mjs';
 import {createPlanSession} from './plan-session.mjs';
 const session=createPlanSession(createPlanRepository());
-let cases=[],busy=false,loadError='',saveError=null,retryAction=null;
+let cases=[],busy=false,loadError=null,saveError=null,retryAction=null;
 const app=document.querySelector('#app'),modal=document.querySelector('#modal');
 let dialogTriggerId='';
 let plans=[],selected=null,view='empty',step=1,draft=null,sidebar=true,filter='',query='',error='';
@@ -91,11 +91,11 @@ function setBusy(){
  app.setAttribute('aria-busy',String(busy));modal.setAttribute('aria-busy',String(busy));
 }
 function errorView(){
- const message=saveError?.message||loadError;if(!message)return '';
+ const message=saveError?.message||loadError?.message;if(!message)return '';
  const latest=saveError?.current;
  return `<div class="global-error error" role="alert"><p>${esc(message)}</p>${latest?`<details><summary>保存済みの内容（入力は保持しています）</summary><pre>${esc(historyDetails({after:planValues(latest)}))}</pre></details>`:''}<button id="retry">再試行</button><button id="discard-reload">入力を破棄して再取得</button></div>`;
 }
-function clearError(){saveError=null;loadError='';document.querySelectorAll('.global-error').forEach(e=>e.remove());}
+function clearError(){saveError=null;loadError=null;document.querySelectorAll('.global-error').forEach(e=>e.remove());}
 function showError(){
  document.querySelectorAll('.global-error').forEach(e=>e.remove());
  const root=modal.open?modal:app;root.insertAdjacentHTML('afterbegin',errorView());bindError(root);focus('retry');
@@ -105,18 +105,32 @@ function bindError(root){
  root.querySelector('#discard-reload')?.addEventListener('click',()=>{
   if(busy)return;
   if(!window.confirm('保存していない入力を破棄し、最新の内容を取得しますか？'))return;
-  const returnToPlan=saveError?.code==='plan_conflict'&&view==='detail';
+  const reopenPlanId=saveError?.code==='plan_conflict'&&view==='detail'
+    ? selected : loadError?.reopenPlanId;
   if(modal.open)modal.close();
-  if(returnToPlan)clearError();
-  else view='empty';
-  draft=null;load();
+  view='empty';draft=null;
+  if(reopenPlanId){
+   clearError();
+   plans=plans.filter(plan=>plan.id!==reopenPlanId);
+   selected=null;
+   render();
+  }
+  load(reopenPlanId);
  });
 }
-async function load(){
+async function load(reopenPlanId){
  if(busy)return;busy=true;setBusy();
- try {const data=await session.load();plans=data.plans;cases=data.cases;clearError();retryAction=null;if(!current()){selected=null;view='empty';}render(selected?'plan-title':'new');}
- catch(cause){loadError=cause.message;retryAction=load;showError();}
- finally{busy=false;setBusy();}
+ try {
+  const data=await session.load();plans=data.plans;cases=data.cases;
+  clearError();retryAction=null;
+  if(reopenPlanId){selected=reopenPlanId;view='detail';}
+  if(!current()){selected=null;view='empty';}
+  render(selected?'plan-title':'new');
+ } catch(cause){
+  loadError={message:reopenPlanId?'最新の計画を取得できませんでした。':cause.message,reopenPlanId};
+  retryAction=()=>load(reopenPlanId);
+  showError();
+ } finally{busy=false;setBusy();}
 }
 function historyDetails(h){
  const names={name:'計画名',version:'対象バージョン',build:'対象ビルド',owner:'担当者',purpose:'目的',start:'開始日',end:'完了日',issue:'関連Issue',state:'状態',conditions:'実施条件',caseIds:'ケース',assignees:'ケースの担当'};

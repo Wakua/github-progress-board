@@ -20,6 +20,8 @@ const sequences = [
   { id: 'after-save', title: '保存後の応答断から再試行', interruption: 'after', otherSave: null },
   { id: 'conflict', title: '別画面が先に保存して競合', interruption: null, otherSave: 'before-submit' },
   { id: 'retry-conflict', title: '保存失敗のあと別画面が保存し、再試行で競合', interruption: 'before', otherSave: 'before-retry' },
+  { id: 'reload-discard', title: '競合後に再取得が失敗し、もう一度破棄して再取得', otherSave: 'before-submit', reloadRecovery: 'discard' },
+  { id: 'reload-retry', title: '競合後に再取得が失敗し、再試行で取得', otherSave: 'before-submit', reloadRecovery: 'retry' },
 ];
 
 let browser;
@@ -143,6 +145,15 @@ async function saveOther(page, id) {
   await page.locator('#edit-basic').waitFor({ state: 'hidden' });
 }
 
+async function reloadAfterDiscard(page, discard, status) {
+  const loaded = page.waitForResponse(response =>
+    response.url().endsWith('/api/testing/plans') && response.request().method() === 'GET' && response.status() === status);
+  page.once('dialog', dialog => dialog.accept());
+  await discard.click();
+  await loaded;
+  await page.locator('#app[aria-busy="false"]').waitFor();
+}
+
 for (const { id, width } of layouts) {
   for (const sequence of sequences) {
     test(sequence.title + ' (' + width + 'px)', { timeout: 30000 }, async t => {
@@ -171,12 +182,22 @@ for (const { id, width } of layouts) {
         await discard.click();
         assert.equal(await editor.locator('#version').inputValue(), pending, '破棄の確認を取り消したあとの編集値');
 
-        const loaded = editor.waitForResponse(response =>
-          response.url().endsWith('/api/testing/plans') && response.request().method() === 'GET' && response.ok());
-        editor.once('dialog', dialog => dialog.accept());
-        await discard.click();
-        await loaded;
-        await editor.locator('#app[aria-busy="false"]').waitFor();
+        if (sequence.reloadRecovery) {
+          await editor.route('**/api/testing/plans', route =>
+            route.fulfill({ status: 503, json: { error: 'store_unavailable' } }), { times: 1 });
+          await reloadAfterDiscard(editor, discard, 503);
+          const message = editor.locator('#app .global-error p');
+          assert.equal(await message.innerText(), '最新の計画を取得できませんでした。');
+          assert.equal(await editor.locator('#plan-title').count(), 0, '取得が失敗したときは古い詳細を開かない');
+          assert.equal(await editor.locator('#plan-' + plan.id).count(), 0, '取得が失敗した計画は古い一覧から開けない');
+        }
+
+        if (sequence.reloadRecovery === 'retry') {
+          await editor.getByRole('button', { name: '再試行', exact: true }).click();
+          await editor.locator('#app[aria-busy="false"]').waitFor();
+        } else {
+          await reloadAfterDiscard(editor, discard, 200);
+        }
         assert.equal(await editor.locator('#modal').isVisible(), false, '破棄後は編集を閉じる');
         const detail = editor.locator('#plan-title');
         const selectedPlan = await detail.count() ? await detail.innerText() : null;
