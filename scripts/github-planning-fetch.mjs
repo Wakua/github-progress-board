@@ -1,3 +1,5 @@
+import { issuePlanRelations } from '../dist/release-plan-relations.mjs';
+
 // GraphQL is a read-only query. No mutation or user-provided query is accepted.
 const fail = () => { throw new Error('GitHubの計画情報を全件取得できませんでした。'); };
 export const SPEC_LABEL = '仕様';
@@ -87,7 +89,9 @@ export function buildPlanning({ repositoryUrl, issuePages, milestonePages, hiera
     });
     const pullRequests = connection(n.closedByPullRequestsReferences).filter(pr => pr.state === 'OPEN').map(pr => ({ number: pr.number, url: pr.url, draft: pr.isDraft === true }));
     const labelNames = Array.isArray(record.labels) ? record.labels.map(label => label.name) : [];
-    return { ...(moduleLabels === undefined ? {} : { moduleLabels }), number: n.number, parent: n.parent, childCount: n.subIssuesSummary?.total,
+    const planRelations = record.body === null || typeof record.body === 'string'
+      ? { planRelations: issuePlanRelations(record.body, n.number) } : {};
+    return { ...(moduleLabels === undefined ? {} : { moduleLabels }), ...planRelations, number: n.number, parent: n.parent, childCount: n.subIssuesSummary?.total,
       milestoneNumber: record.milestone?.number ?? null, projects, blockedBy, pullRequests, spec: labelNames.includes(SPEC_LABEL) };
   });
   return { sources: {
