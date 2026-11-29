@@ -26,11 +26,12 @@ CORSや独自credentialは追加しない。
 ## 承認待ちの上限
 
 `read_approval_limit` に `repositoryUrl` を渡す。URLは `https://github.com/owner/repository` の形式とし、大文字と小文字を区別せず照合する。
-呼出しのたびに本人workspaceの最新保存版を読み、対象のプロジェクトID、リポジトリURL、上限、その出典とworkspaceのversionを返す。
+呼出しのたびに本人workspaceの最新保存版を読み、上限の出典となったプロジェクトID、リポジトリURL、上限、出典の種類とworkspaceのversionを返す。
 
 `limit` が `null` のときは「上限なし」である。
-`source` は保存した値を返した場合は `saved`、登録済みのプロジェクトに設定がなく既定値を返した場合は `default` とする。
-対象が見つからない場合や同じリポジトリのプロジェクトが複数ある場合は、設定を確定できないためエラーを返す。
+`source` は保存した値を返した場合は `saved`、登録済みのリポジトリに保存値がなく既定値を返した場合は `default` とする。
+リポジトリが未登録の場合、または同じリポジトリに異なる値が保存されている場合はエラーを返す。
+上限を共有する範囲は[承認待ちのPRの仕様](specification.md#承認待ちのpr)に従う。
 
 ## 契約と保存
 

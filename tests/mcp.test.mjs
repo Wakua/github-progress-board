@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import worker from '../server/worker.mjs';
 import {cloudDatabase} from '../server/cloud-db.mjs';
 import {fixtureWorkspace,sqliteD1} from './cloud-fixtures.mjs';
+import { setApprovalLimit } from '../dist/workspace.mjs';
 const baseline=JSON.parse(readFileSync(new URL('../samples/prepared-workspace.json',import.meta.url)));
 const origin='https://progress.test';
 function harness(t){const DB=sqliteD1();t.after(()=>DB.close());const db=cloudDatabase(DB);
@@ -45,16 +46,36 @@ test('approval limit reads the saved workspace anew for the same repository',asy
  assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:'https://github.com/qa/approval',projectId:'project-approval',limit:null,source:'saved',version:third.version});
  assert.equal((await h.db.load('qa-owner')).version,third.version);
 });
-test('approval limit rejects unknown, ambiguous and foreign projects without a default',async t=>{
+test('approval limit rejects invalid or unknown repository queries and foreign accounts',async t=>{
  const h=harness(t),workspace=fixtureWorkspace('approval'),query={repositoryUrl:workspace.projects[0].repositoryUrl};
- const first=await h.seed('qa-owner',workspace);
+ await h.seed('qa-owner',workspace);
  assert.equal((await h.tool('read_approval_limit',query,'qa-other')).body.result.isError,true);
  assert.equal((await h.tool('read_approval_limit',{...query,userId:'qa-owner'})).body.result.isError,true);
  assert.equal((await h.tool('read_approval_limit',{repositoryUrl:'https://example.test/qa/approval'})).body.result.isError,true);
  assert.equal((await h.tool('read_approval_limit',{})).body.result.isError,true);
- workspace.projects.push({...fixtureWorkspace('duplicate').projects[0],repositoryUrl:'https://github.com/QA/APPROVAL'});
- await h.db.save('qa-owner',{baseVersion:first.version,operationId:'qa-approval-save-duplicate',workspace});
- assert.equal((await h.tool('read_approval_limit',query)).body.result.isError,true);
+ assert.equal((await h.tool('read_approval_limit',{repositoryUrl:'https://github.com/qa/unregistered'})).body.result.isError,true);
+});
+test('approval limit shares explicit settings and recovers conflicting imported copies through one save',async t=>{
+ const h=harness(t),workspace=fixtureWorkspace('approval'),query={repositoryUrl:workspace.projects[0].repositoryUrl};
+ const duplicate={...fixtureWorkspace('duplicate').projects[0],repositoryUrl:'https://github.com/QA/APPROVAL'};
+ workspace.projects.push(duplicate);
+ const first=await h.seed('qa-owner',workspace);
+ assert.equal(result(await h.tool('read_approval_limit',query)).source,'default');
+
+ duplicate.approvalLimit=5;
+ const second=await h.db.save('qa-owner',{baseVersion:first.version,operationId:'qa-approval-duplicate-only',workspace});
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:duplicate.repositoryUrl,projectId:duplicate.id,limit:5,source:'saved',version:second.version});
+
+ workspace.projects[0].approvalLimit=null;
+ const third=await h.db.save('qa-owner',{baseVersion:second.version,operationId:'qa-approval-import-conflict',workspace});
+ const conflict=await h.tool('read_approval_limit',query);
+ assert.equal(conflict.body.result.isError,true);
+ assert.match(conflict.body.result.content[0].text,/クラウド版で上限を保存し直して/);
+ assert.equal((await h.db.load('qa-owner')).version,third.version);
+
+ setApprovalLimit(workspace,duplicate.id,null,{shareByRepository:true});
+ const fourth=await h.db.save('qa-owner',{baseVersion:third.version,operationId:'qa-approval-resolve-conflict',workspace});
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:query.repositoryUrl,projectId:'project-approval',limit:null,source:'saved',version:fourth.version});
 });
 test('explicit preview and estimate apply preserve all non-estimate task values, existing estimates and prior history',async t=>{
  const h=harness(t),w=structuredClone(baseline);w.projects[0].data.tasks[0].estimatePoints=7;w.projects[0].data.tasks[1].evidence='owner edit';await h.seed('qa-owner',w);

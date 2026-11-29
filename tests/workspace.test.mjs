@@ -367,6 +367,23 @@ test('承認待ちの上限はプロジェクトごとに保存し、未設定�
   assert.equal(projectApprovalLimit(createWorkspaceStore(storage).snapshot().projects[0]), 8);
 });
 
+test('クラウドの承認上限は同じリポジトリに保存し、ローカル版と他のリポジトリを分ける', () => {
+  const { store, storage } = twoProjects();
+  store.transact(workspace => {
+    registerProject(workspace, { name: '同じリポジトリ', repositoryUrl: 'https://github.com/QA-FIXTURE/ALPHA' }, fixed('duplicate'));
+    registerProject(workspace, { name: 'リポジトリ未登録' }, fixed('no-repository'));
+    registerProject(workspace, { name: '別の未登録' }, fixed('other-no-repository'));
+    setApprovalLimit(workspace, 'duplicate', 5);
+  });
+  assert.deepEqual(store.snapshot().projects.map(projectApprovalLimit), [2, 2, 5, 2, 2]);
+
+  store.transact(workspace => {
+    setApprovalLimit(workspace, 'alpha', null, { shareByRepository: true });
+    setApprovalLimit(workspace, 'no-repository', 3, { shareByRepository: true });
+  });
+  assert.deepEqual(createWorkspaceStore(storage).snapshot().projects.map(projectApprovalLimit), [null, 2, null, 3, 2]);
+});
+
 test('承認待ちの上限への不正な変更は保存しない', () => {
   const { store } = twoProjects();
   store.transact(workspace => setApprovalLimit(workspace, 'alpha', 5));
