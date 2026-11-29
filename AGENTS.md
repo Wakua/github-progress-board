@@ -74,6 +74,7 @@ UI変更の必須レビューと提出条件は、[UI/UXレビューの手順](d
 
 - 作業は [GitHub Project「github-progress-board 開発」](https://github.com/users/Wakua/projects/3) で管理する。
 - 作業を始める前に、対応するIssueを選ぶか作る。Projectで、そのIssueの「担当」「Iteration」「Estimate」を設定する。計画外の急ぎの作業は「優先度」を「緊急」にする。
+- 作業に着手する前に、そのIssueにMilestoneを設定する。
 - Issueを作ったら、その場で、目標を表す親Issueの子Issueとして紐づける（紐づけていないIssueは、ボードの目標ごとの進み具合に入らない）。どの目標にも入らないIssueは、入らない理由をIssueの本文に書く。
   紐づけは `gh api -X POST repos/<owner>/<repo>/issues/<親の番号>/sub_issues -F sub_issue_id=<子のid>` で行う。`sub_issue_id` には、Issueの番号ではなく、`gh api repos/<owner>/<repo>/issues/<子の番号> --jq .id` で得るidを渡す。
 - 着手の前提がある作業のIssueには、依存関係（blocked by）を登録する。
