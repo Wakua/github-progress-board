@@ -156,6 +156,9 @@ Milestoneの期日は日時の年月日部分を使い、旧snapshotで不足す
 | クラウドのworkspace保存・読込み | 共通validatorを使い、拡張情報を保持する。GitHubの自動取得はしない |
 | 限定Hosted MCP | 保存済み拡張情報の読取りはできる。計画情報付きsnapshotの更新は拒否し、保存済みデータを保持する |
 
+ローカル自動取得は、RESTで取得したIssue本文から[計画上の関係](milestone-gantt.md#成果物の受け渡しと機能の再利用)を読み、受け取るIssueの計画情報に関係だけを保存する。
+本文を取得していない旧snapshotでは「未取得」と表示する。
+
 GraphQLの項目はGitHub公式の[Issue](https://docs.github.com/en/graphql/reference/issues)・[Project](https://docs.github.com/en/graphql/reference/projects)の定義を使う。
 Hosted MCPによる取得範囲の拡張、GitHubへの書込み、画面への接続はこの取得機能に含めない。
 
