@@ -13,6 +13,7 @@
 | `dist/github-planning.mjs` | GitHubの計画情報の検証と集計 |
 | `dist/github-schedule-data.mjs`・`dist/github-schedule-input.mjs` | ガント取得情報の検証と計算入力への変換 |
 | `scripts/github-schedule-fetch.mjs` | 外部の前提・集約配下・祖先に必要な情報の追加取得 |
+| `scripts/list-parallel-work.mjs` | [並行して着手できる作業の一覧](parallel-work.md)を出す読み取り専用のコマンド |
 | `dist/github-planning-view.mjs` | GitHubの計画情報の表示 |
 | `dist/release-gantt-model.mjs`・`dist/release-gantt.mjs` | 取得結果と日程計算をリリースタブへ接続 |
 | `dist/gantt-chart.mjs`・`dist/gantt-axis.mjs` | ガントの時間軸、詳細、依存の追跡 |
