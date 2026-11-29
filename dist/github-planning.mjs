@@ -1,4 +1,5 @@
 import { validateScheduleData } from './github-schedule-data.mjs';
+import { validPlanRelations } from './release-plan-relations.mjs';
 // Read-only GitHub planning metadata; manual plans never enter this model.
 const fail = () => { throw new Error('GitHubの計画情報が不完全または不整合です。'); };
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -50,7 +51,8 @@ export function validatePlanning(planning, snapshot) {
     milestones.add(m.number);
   }
   for (const m of planning.issues) {
-    keys(m, ['number', 'parent', 'childCount', 'milestoneNumber', 'projects'], ['moduleLabels', ...WORK_KEYS]);
+    keys(m, ['number', 'parent', 'childCount', 'milestoneNumber', 'projects'], ['moduleLabels', 'planRelations', ...WORK_KEYS]);
+    if (Object.hasOwn(m, 'planRelations') && !validPlanRelations(m.planRelations, m.number)) fail();
     // 前提・紐づくPR・仕様ラベルは後から取得に加えた。古いsnapshotには3つとも無く、新しいsnapshotには3つとも有る。
     const workKeys = WORK_KEYS.filter(k => Object.hasOwn(m, k)).length;
     if (workKeys && workKeys !== WORK_KEYS.length) fail();
