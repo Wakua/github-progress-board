@@ -66,7 +66,9 @@ function markdownValue(text) {
 }
 
 function markdownBody(text) {
-  return text.split(/\r\n?|\n/).map(line => {
+  return text.split(/\r\n?|\n/).map((line, index) => {
+    // A standalone <br> at the start would make Markdown parse the paragraph as raw HTML.
+    if (index === 0 && line === '') return '&nbsp;';
     const indent = line.match(/^[ \t]*/)[0];
     let columns = 0;
     for (const character of indent) columns += character === '\t' ? 4 - columns % 4 : 1;

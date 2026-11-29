@@ -50,6 +50,16 @@ test('Markdown preserves links, the written step numbers, indent and identifiers
   assert.match(text, /\| 対象ビルド \| demo-04 \|/);
 });
 
+test('Markdown starts a paragraph when the saved body begins with a blank line', async () => {
+  const url = 'http://localhost:4319/x';
+  for (const newline of ['\n', '\r\n', '\r']) {
+    const steps = ['', '1. a_b を開く', url, '[保存]を押す'].join(newline);
+    const text = await exportPlan(plan, [{ ...cases[0], steps }, cases[1]], 'md').blob.text();
+    const expected = ['&nbsp;', '1\\. a\\_b を開く', '<' + url + '>', '\\[保存\\]を押す'].join('<br>\n');
+    assert.ok(text.includes('**手順**\n\n' + expected + '\n\n'));
+  }
+});
+
 async function workbookParts(blob) {
   const zip = Buffer.from(await blob.arrayBuffer());
   const parts = new Map();
