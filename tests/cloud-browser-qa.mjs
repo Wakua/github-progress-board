@@ -503,7 +503,8 @@ try {
   assert.deepEqual((await cloud(approvalPage)).workspace.projects.map(project => project.approvalLimit), [null, null, 3]);
   assert.equal((await readApproval()).limit, null);
   await approvalPage.keyboard.press('Escape');
-  assert.equal(await changeLimit.evaluate(el => document.activeElement === el), true, '保存後にパネルを閉じると操作の入口に戻る');
+  await approvalPage.locator('#detail-dialog').waitFor({ state: 'hidden' });
+  await approvalPage.locator('#approval-queue .approval-limit-change:focus').waitFor();
   await select(approvalPage, 'project-approval-unlinked'); await click(approvalPage, '上限を変更');
   assert.match(await approvalPage.locator('#drawer-body').innerText(), /GitHubリポジトリ未登録。チャットからは読み取れません/);
   checks.push('クラウド画面と独立したMCPで既定値・上限なし・件数を読み直す。重複の設定不一致を表示し、キーボードで保存・復帰して同じリポジトリの上限をそろえる');
