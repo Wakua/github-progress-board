@@ -7,6 +7,7 @@
 
 Node.jsを用意し、このフォルダーで次を実行する。
 ローカル起動に外部パッケージのインストールは不要で、Node.js v24.19.0で動作を確認している。
+Windowsで24系を使う場合は24.16.0以降にする（それより前は、TCP接続中にNodeが強制終了することがある。[修正](https://github.com/nodejs/node/pull/62561)）。
 
 ```sh
 npm start
