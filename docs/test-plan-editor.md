@@ -82,3 +82,24 @@ node tests/test-plan-screens-server.mjs
 専用フォルダーに架空のケースと、削除・結果保護・完了警告の確認用計画を初回だけ作る。
 再起動時にはリセットせず、保存内容を読み込む。
 通常の製品画面と実SQLiteを使い、既存の保存先には接続しない。
+
+### 操作順を変えるブラウザー検証
+
+PlaywrightとChromiumを[ブラウザ検証](development.md#ブラウザ検証)と同じ方法で指定し、次を実行する。
+
+```powershell
+npm run test:plans:browser
+```
+
+試験ごとに一時SQLiteを作り、狭い画面（390px）と広い画面（1100px）で、最初の保存が失敗する位置と、別画面が保存する順番を変える。
+失敗や競合の直後に入力が残るかを確認し、最後に計画を開き直して保存済みの版を確かめる。
+`QA_ARTIFACT_DIR`を指定すると、各画面のPlaywrightトレースを実行ごとのフォルダーに保存する。
+
+競合後に「入力を破棄して再取得」を選ぶと、保存済みの最新版を表示した同じ計画の詳細が開き、計画名にフォーカスが戻ることを確かめる。
+競合のケースだけを実行するには、次のコマンドを使う。
+
+```powershell
+node --test --test-name-pattern='競合' tests/test-plan-browser-qa.mjs
+```
+
+操作順を追加するときは、[`tests/test-plan-browser-qa.mjs`](../tests/test-plan-browser-qa.mjs)の`sequences`に、通信を中断する位置と、別画面が保存する位置を指定する。

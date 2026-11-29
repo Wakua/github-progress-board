@@ -105,7 +105,11 @@ function bindError(root){
  root.querySelector('#discard-reload')?.addEventListener('click',()=>{
   if(busy)return;
   if(!window.confirm('保存していない入力を破棄し、最新の内容を取得しますか？'))return;
-  if(modal.open)modal.close();view='empty';draft=null;load();
+  const returnToPlan=saveError?.code==='plan_conflict'&&view==='detail';
+  if(modal.open)modal.close();
+  if(returnToPlan)clearError();
+  else view='empty';
+  draft=null;load();
  });
 }
 async function load(){
