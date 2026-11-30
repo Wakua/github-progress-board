@@ -35,10 +35,10 @@ function values(input) {
     const date=new Date(input[key]);
     if(!/^\d{4}-\d{2}-\d{2}$/.test(input[key])||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==input[key])fail();
   }
-  if(!Array.isArray(input.conditions)||input.conditions.length<1||input.conditions.length>20)fail();
+  if(!Array.isArray(input.conditions)||input.conditions.length>20)fail();
   for(const e of input.conditions)if(!object(e)||Object.keys(e).sort().join()!=='id,model,os,version'||!token(e.id)||!['os','version','model'].every(k=>text(e[k],200)))fail();
   if(new Set(input.conditions.map(e=>e.id)).size!==input.conditions.length)fail();
-  if(!Array.isArray(input.caseIds)||input.caseIds.length<1||input.caseIds.length>500||input.caseIds.some(id=>typeof id!=='string'||!/^TC-[1-9]\d{0,9}$/.test(id))||new Set(input.caseIds).size!==input.caseIds.length)fail();
+  if(!Array.isArray(input.caseIds)||input.caseIds.length>500||input.caseIds.some(id=>typeof id!=='string'||!/^TC-[1-9]\d{0,9}$/.test(id))||new Set(input.caseIds).size!==input.caseIds.length)fail();
   if(!object(input.assignees)||Object.entries(input.assignees).some(([id,v])=>!input.caseIds.includes(id)||!text(v,200)))fail();
   const next=Object.fromEntries(PLAN_FIELDS.map(k=>[k,structuredClone(input[k])]));
   for(const key of ['name','version','build','owner','issue'])next[key]=next[key].trim();
@@ -66,12 +66,19 @@ export function loadPlans(db) {
 }
 export function newPlan(db) { return {id:`TP-${db.prepare('INSERT INTO plan_ids DEFAULT VALUES').run().lastInsertRowid}`}; }
 function events(before,next) {
-  if(!before)return ['計画を作成',`ケースを追加：${next.caseIds.join('、')}`,`実施条件を設定：${next.conditions.map(e=>`${e.os} ${e.version} / ${e.model}`).join('、')}`];
+  if(!before){
+    const created=['計画を作成'];
+    if(next.caseIds.length)created.push(`ケースを追加：${next.caseIds.join('、')}`);
+    if(next.conditions.length)created.push(`実施条件を設定：${next.conditions.map(e=>`${e.os} ${e.version} / ${e.model}`).join('、')}`);
+    return created;
+  }
   const out=[],added=next.caseIds.filter(id=>!before.caseIds.includes(id)),removed=before.caseIds.filter(id=>!next.caseIds.includes(id));
   if(added.length)out.push(`ケースを追加：${added.join('、')}`);
   if(removed.length)out.push(`ケースを除外：${removed.join('、')}`);
   if(!same(before.conditions,next.conditions))out.push('実施条件を変更');
-  if(before.version!==next.version)out.push(`対象バージョンを変更：${before.version} → ${next.version}`);
+  if(before.version!==next.version)out.push(before.version
+    ? `対象バージョンを変更：${before.version} → ${next.version}`
+    : `対象バージョンを設定：${next.version}`);
   if(before.state!==next.state)out.push(next.state==='Completed'?'計画を完了':['Completed','Archived'].includes(before.state)&&next.state==='In Progress'?'計画を再開':`状態を変更：${before.state} → ${next.state}`);
   if(!same(before.assignees,next.assignees))out.push('計画内の担当者を変更');
   if(['name','build','owner','purpose','start','end','issue'].some(k=>before[k]!==next[k]))out.push('計画の項目を変更');
