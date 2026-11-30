@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { createProgressServer } from '../server.mjs';
+import { TestStore } from '../server/test-store.mjs';
+import { createWorkbook } from '../dist/testing/plan-workbook.mjs';
+
+let browser;
+before(async()=>{
+  const modulePath=process.env.PLAYWRIGHT_MODULE;
+  const {chromium}=await import(modulePath ? pathToFileURL(path.resolve(modulePath)).href : 'playwright');
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
+});
+after(async()=>browser?.close());
+
+async function setup(t,width) {
+  const dir=await mkdtemp(path.join(tmpdir(),'gpb189-browser-'));
+  const testDataDir=path.join(dir,'cases');
+  const store=new TestStore(testDataDir);
+  const server=createProgressServer({repositories:[],testDataDir,dataDir:path.join(dir,'bugs')});
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const base='http://127.0.0.1:'+server.address().port;
+  const context=await browser.newContext({viewport:{width,height:720}});
+  const page=await context.newPage();
+  context.setDefaultTimeout(7000);
+  const errors=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  t.after(async()=>{
+    await context.close();
+    await new Promise(resolve=>server.close(resolve));
+    await server.bugClosed;
+    store.close();
+    assert.equal(path.dirname(path.resolve(dir)),path.resolve(tmpdir()));
+    assert.ok(path.basename(dir).startsWith('gpb189-browser-'));
+    await rm(dir,{recursive:true,force:true});
+    assert.deepEqual(errors,[]);
+  });
+  const capture=async(name)=>{
+    const directory=process.env.CASE_IMPORT_SCREEN_DIR;
+    if (!directory) return;
+    await mkdir(directory,{recursive:true});
+    await page.screenshot({path:path.join(directory,name),type:'jpeg',quality:65});
+  };
+  return {base,page,store,capture};
+}
+
+async function startImport(page,base) {
+  await page.goto(base+'/testing/');
+  await page.getByRole('button',{name:'一括取込',exact:true}).click();
+}
+
+async function paste(page) {
+  await page.getByLabel('PICTやExcelの表').fill('OS\tブラウザー\nWindows\tChrome\nmacOS\tSafari');
+  await page.getByRole('button',{name:'列を選ぶ',exact:true}).click();
+  await page.getByText('共通の手順・期待結果',{exact:true}).click();
+  await page.getByLabel('共通の手順',{exact:true}).fill('予約一覧を開く');
+  await page.getByLabel('共通の期待結果',{exact:true}).fill('予約一覧が表示される');
+  await page.getByRole('button',{name:'プレビュー',exact:true}).click();
+  await page.getByRole('button',{name:'2件を登録',exact:true}).waitFor();
+}
+
+test('名前だけの計画にPICTのケースを追加し、取り消しと復元を経て同じ計画へ戻せる',async t=>{
+  const {base,page,store,capture}=await setup(t,800);
+  await page.goto(base+'/testing/plans.html');
+  await page.locator('#new').click();
+  const name='予約アプリの組み合わせ確認';
+  await page.getByLabel('計画名',{exact:true}).fill(name);
+  await page.getByRole('button',{name:'下書きを保存',exact:true}).click();
+  await page.getByRole('heading',{name,exact:true}).waitFor();
+  const named=store.loadPlans().plans[0];
+  assert.equal(named.name,name);
+  assert.equal(named.version,'');
+  assert.deepEqual(named.conditions,[]);
+  assert.deepEqual(named.caseIds,[]);
+
+  await page.reload();
+  await page.locator('#plan-'+named.id).click();
+  await page.getByRole('heading',{name,exact:true}).waitFor();
+  await page.getByRole('button',{name:'対象バージョンを入力',exact:true}).click();
+  const version='2.1.0';
+  await page.getByLabel('対象バージョン',{exact:true}).fill(version);
+  await page.locator('#edit-basic').getByRole('button',{name:'保存',exact:true}).click();
+  await page.locator('#edit-basic').waitFor({state:'hidden'});
+  await page.locator('#manage-env').click();
+  const conditions=page.getByRole('dialog',{name:'実施条件'});
+  await conditions.locator('#new-os').selectOption('Windows');
+  await conditions.getByLabel('OSバージョン').fill('11');
+  await conditions.getByRole('button',{name:'条件を追加',exact:true}).click();
+  await conditions.getByText('Windows 11 / なし（共通）',{exact:true}).waitFor();
+  await conditions.getByRole('button',{name:'閉じる',exact:true}).click();
+  const plan=store.loadPlans().plans[0];
+  assert.equal(plan.id,named.id);
+  assert.equal(plan.version,version);
+  assert.deepEqual(plan.caseIds,[]);
+  await startImport(page,base);
+  await paste(page);
+  await page.getByRole('button',{name:'キャンセル',exact:true}).click();
+  await page.waitForURL(base+'/testing/');
+  assert.deepEqual(store.listCaseImports().imports,[]);
+  await page.getByRole('button',{name:'一括取込',exact:true}).click();
+  await paste(page);
+  await page.getByLabel('Activeの追加先').selectOption(plan.id);
+  await capture('after-02-pict-preview.jpg');
+  await page.getByRole('button',{name:'2件を登録',exact:true}).click();
+  await page.getByText('2件を登録しました · 計画に2件追加',{exact:true}).waitFor();
+  const imported=store.loadPlans().plans[0];
+  assert.equal(imported.id,plan.id);
+  assert.equal(imported.caseIds.length,2);
+  assert.ok(imported.results.every(row=>row.status==='Not Run' && row.recordedAt===null));
+  await page.getByRole('button',{name:'この取込を取り消す',exact:true}).click();
+  await page.getByText('一覧から隠す 2件 · 計画から外す 2件 · 残す 0件',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'キャンセル');
+  await capture('after-03-undo-preview.jpg');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(()=>document.activeElement?.textContent),'この取込を取り消す');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button',{name:'取り消す',exact:true}).click();
+  await page.getByText('2件を取り消しました',{exact:true}).waitFor();
+  await page.waitForFunction(()=>document.activeElement?.id==='import-heading-1');
+
+  const planPage=await page.context().newPage();
+  await planPage.goto(base+'/testing/plans.html');
+  if (await planPage.locator('#toggle').getAttribute('aria-expanded')==='false') await planPage.locator('#toggle').click();
+  try { await planPage.locator('#plan-'+plan.id).click(); }
+  catch (cause) { throw new Error(await planPage.locator('body').innerText(),{cause}); }
+  await planPage.getByText('ケースはありません。',{exact:true}).waitFor();
+  const retained=store.loadPlans().plans[0];
+  assert.deepEqual([retained.id,retained.name,retained.version,retained.conditions],[plan.id,name,version,plan.conditions]);
+  assert.deepEqual(retained.caseIds,[]);
+  assert.deepEqual(retained.results,[]);
+  assert.ok(retained.history.some(entry=>entry.text.startsWith('ケースを除外')));
+  assert.deepEqual(retained.history.slice(-named.history.length),named.history);
+  assert.equal(await planPage.getByRole('button',{name:'実施を開始',exact:true}).isEnabled(),false);
+  assert.equal(await planPage.getByRole('button',{name:'計画を完了',exact:true}).count(),0);
+  assert.equal(await planPage.getByRole('button',{name:'＋ ケースを追加',exact:true}).isEnabled(),true);
+  assert.equal(await planPage.getByRole('heading',{name:plan.name,exact:true}).isVisible(),true);
+  if (process.env.CASE_IMPORT_SCREEN_DIR) await planPage.screenshot({path:path.join(process.env.CASE_IMPORT_SCREEN_DIR,'after-04-retained-plan.jpg'),type:'jpeg',quality:65});
+  await planPage.close();
+
+  await page.getByRole('button',{name:'取り消したケースを戻す',exact:true}).click();
+  await page.getByRole('button',{name:'ケースを戻す',exact:true}).click();
+  await page.getByText('2件を一覧に戻しました',{exact:true}).waitFor();
+  assert.deepEqual(store.loadPlans().plans[0].caseIds,[]);
+  await page.getByRole('button',{name:'計画へ追加',exact:true}).click();
+  await page.getByRole('button',{name:'2件を追加',exact:true}).click();
+  await page.getByText('計画に2件追加しました',{exact:true}).waitFor();
+  const restored=store.loadPlans().plans[0];
+  assert.equal(restored.id,named.id);
+  assert.deepEqual(restored.caseIds,imported.caseIds);
+  assert.equal(restored.results.length,2);
+  assert.ok(restored.history.length>retained.history.length);
+});
+
+test('狭い画面でExcelの列を対応づけ、Draftをプレビューできる',async t=>{
+  const {base,page,store,capture}=await setup(t,390);
+  await startImport(page,base);
+  const workbook=createWorkbook([{values:['観点','分類']},{values:['予約通知','予約']}]);
+  await page.getByLabel('Excelファイル（.xlsx）').setInputFiles({name:'観点.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await new Blob(workbook).arrayBuffer())});
+  await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).click();
+  try { assert.equal(await page.getByLabel('観点',{exact:true}).inputValue(),'title'); }
+  catch (cause) { throw new Error(await page.locator('body').innerText(),{cause}); }
+  assert.equal(await page.getByLabel('分類',{exact:true}).inputValue(),'category');
+  await page.getByRole('button',{name:'プレビュー',exact:true}).click();
+  await page.getByText('予約通知 · Draft',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
+  await capture('after-05-excel-narrow.jpg');
+  await page.getByRole('button',{name:'1件を登録',exact:true}).click();
+  await page.getByText('1件を登録しました',{exact:true}).waitFor();
+  assert.equal(store.load().cases.at(-1).category,'予約');
+});

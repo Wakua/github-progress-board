@@ -7,7 +7,8 @@ export function caseValues(value = {}) {
 }
 export function validateCase(value) {
   const errors = {};
-  for (const key of ['id', 'title', 'steps', 'expected', 'status']) {
+  const required = value?.status === 'Draft' ? ['id', 'title', 'status'] : ['id', 'title', 'steps', 'expected', 'status'];
+  for (const key of required) {
     if (typeof value?.[key] !== 'string' || !value[key].trim()) errors[key] = '入力してください。';
   }
   if (!errors.status && !CASE_STATES.includes(value.status)) errors.status = '状態を選んでください。';

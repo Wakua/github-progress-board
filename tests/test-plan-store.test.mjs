@@ -10,6 +10,7 @@ import {caseValues} from '../dist/testing/case-editor.mjs';
 import {seedCase,proposal,save,recordFixture} from './support/test-plan-fixture.mjs';
 function fixture(t){const dir=mkdtempSync(path.join(tmpdir(),'plans-')),stores=[];const open=()=>{const s=new TestStore(dir,{timeout:10});stores.push(s);return s;};t.after(()=>{for(const s of stores)try{s.close();}catch{}rmSync(dir,{recursive:true,force:true});});return {dir,open,store:open()};}
 const code=expected=>e=>e.code===expected;
+const dropImportSchema='DROP TABLE test_case_import_receipts; DROP TABLE test_case_import_members; DROP TABLE test_case_imports;';
 const env={id:'ios',os:'iOS',version:'18',model:'iPhone'};
 
 test('plan creates each case-condition pair once with no invented execution data; all fields survive restart',t=>{
@@ -46,11 +47,20 @@ test('a name-only draft survives restart and can be filled before it starts',t=>
 
 test('version 1 migration preserves every existing case and receipt',t=>{
  const {store,open}=fixture(t),c=seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all(),receipts=store.db.prepare('SELECT * FROM case_receipts').all();
- store.db.exec('DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; PRAGMA user_version=1;');store.close();const migrated=open();
- assert.deepEqual(migrated.db.prepare('SELECT * FROM cases').all(),rows);assert.deepEqual(migrated.db.prepare('SELECT * FROM case_receipts').all(),receipts);assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,2);assert.equal(save(migrated,proposal(migrated,[c])).results.length,1);
+ store.db.exec(dropImportSchema+'DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; PRAGMA user_version=1;');store.close();const migrated=open();
+ assert.deepEqual(migrated.db.prepare('SELECT * FROM cases').all(),rows);assert.deepEqual(migrated.db.prepare('SELECT * FROM case_receipts').all(),receipts);assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,3);assert.equal(save(migrated,proposal(migrated,[c])).results.length,1);
+});
+test('version 2 migration preserves the plan, its recorded result and its revisions',t=>{
+ const {store,open}=fixture(t),c=seedCase(store),before=recordFixture(store,save(store,proposal(store,[c])));
+ store.db.exec(dropImportSchema+'PRAGMA user_version=2;');
+ store.close();
+ const migrated=open();
+ assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,3);
+ assert.deepEqual(migrated.loadPlans().plans,[before]);
+ assert.deepEqual(migrated.listCaseImports(),{imports:[]});
 });
 test('failed additive migration rolls back schema and retains version 1 data',t=>{
- const {store,dir}=fixture(t);seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all();store.db.exec('DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; CREATE TABLE plan_history(conflicting INTEGER); PRAGMA user_version=1;');store.close();
+ const {store,dir}=fixture(t);seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all();store.db.exec(dropImportSchema+'DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; CREATE TABLE plan_history(conflicting INTEGER); PRAGMA user_version=1;');store.close();
  assert.throws(()=>new TestStore(dir));const db=new DatabaseSync(path.join(dir,'tests.sqlite'));try{assert.equal(db.prepare('PRAGMA user_version').get().user_version,1);assert.deepEqual(db.prepare('SELECT * FROM cases').all(),rows);assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='test_plans'").get(),undefined);}finally{db.close();}
 });
 test('only Active cases can be added; later deprecation keeps existing membership and current definition',t=>{
