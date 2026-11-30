@@ -3,15 +3,16 @@ export const PLAN_STATES = ['Draft','In Progress','Completed','Archived'];
 export const RESULT_STATES = ['Passed','Failed','Blocked','Skipped','Not Applicable','Not Run'];
 export const statusNames = {Passed:'合格',Failed:'不合格',Blocked:'保留',Skipped:'スキップ','Not Applicable':'対象外','Not Run':'未実施'};
 export const clone = value => structuredClone(value);
-export function emptyPlan(id='') { return {id,name:'',version:'',build:'',owner:'',purpose:'',start:'',end:'',issue:'',state:'Draft',conditions:[{id:crypto.randomUUID(),os:'',version:'',model:'なし（共通）'}],caseIds:[],assignees:{}}; }
+export function emptyPlan(id='') { return {id,name:'',version:'',build:'',owner:'',purpose:'',start:'',end:'',issue:'',state:'Draft',conditions:[],caseIds:[],assignees:{}}; }
 export function planValues(plan) { return Object.fromEntries(PLAN_FIELDS.map(key=>[key,clone(plan[key])])); }
-export function validatePlan(plan,{casesRequired=true}={}) {
+export function validatePlan(plan) {
+  const draft=plan.state==='Draft';
   if(!plan.name.trim())return '計画名を入力してください。';
-  if(!plan.version.trim())return '対象バージョンを入力してください。';
-  if(!plan.conditions.length||plan.conditions.some(e=>!e.os.trim()||!e.version.trim()||!e.model.trim()))return '実施条件のOS・OSバージョン・モデルを入力してください。';
+  if(!draft&&!plan.version.trim())return '対象バージョンを入力してください。';
+  if((!draft&&!plan.conditions.length)||plan.conditions.some(e=>!e.os.trim()||!e.version.trim()||!e.model.trim()))return '実施条件のOS・OSバージョン・モデルを入力してください。';
   const keys=plan.conditions.map(e=>[e.os,e.version,e.model].map(s=>s.trim().toLowerCase()).join('\0'));
   if(new Set(keys).size!==keys.length)return '同じ実施条件が重複しています。';
-  if(casesRequired&&!plan.caseIds.length)return 'ケースを1件以上選んでください。';
+  if(!draft&&!plan.caseIds.length)return 'ケースを1件以上選んでください。';
   if(plan.start&&plan.end&&plan.start>plan.end)return '完了日は開始日以降にしてください。';
   return '';
 }

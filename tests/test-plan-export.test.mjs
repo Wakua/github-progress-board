@@ -18,6 +18,7 @@ test('only complete sets of unrecorded units in open plans can be exported', () 
   assert.equal(canExportPlan(plan), true);
   assert.equal(canExportPlan({ ...plan, state: 'In Progress' }), true);
   for (const variant of [
+    { ...plan, version: '' }, { ...plan, version: '  ' },
     { ...plan, results: [] }, { ...plan, state: 'Completed' }, { ...plan, state: 'Archived' },
     { ...plan, results: [{ status: 'Not Run', recordedAt: '2026-11-29' }, ...plan.results.slice(1)] },
     { ...plan, results: [{ status: 'Failed', recordedAt: null }, ...plan.results.slice(1)] },
