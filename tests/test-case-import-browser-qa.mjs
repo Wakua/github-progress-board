@@ -135,6 +135,7 @@ test('名前だけの計画にPICTのケースを追加し、取り消しと復�
   assert.deepEqual(retained.caseIds,[]);
   assert.deepEqual(retained.results,[]);
   assert.ok(retained.history.some(entry=>entry.text.startsWith('ケースを除外')));
+  assert.ok(retained.history.some(entry=>entry.text==='対象バージョンを設定：'+version));
   assert.deepEqual(retained.history.slice(-named.history.length),named.history);
   assert.equal(await planPage.getByRole('button',{name:'実施を開始',exact:true}).isEnabled(),false);
   assert.equal(await planPage.getByRole('button',{name:'計画を完了',exact:true}).count(),0);
@@ -228,11 +229,12 @@ test('取り消しの確認画面と保存結果が、実施済みと別の下�
   store.db.prepare("UPDATE plan_units SET status='Failed',performed_by='架空の担当者',performed_at='2026-11-30',recorded_at='2026-11-30' WHERE plan_id=? AND case_id=?")
     .run(number(target.id),number(recorded.id));
   await startImport(page,base);
+  await page.getByRole('button',{name:'取込履歴',exact:true}).click();
   await page.getByRole('button',{name:'この取込を取り消す',exact:true}).click();
   await page.getByText('一覧から隠す 1件 · 計画から外す 1件 · 残す 2件',{exact:true}).waitFor();
   await capture('after-07-protected-undo.jpg');
   await page.getByRole('button',{name:'取り消す',exact:true}).click();
-  await page.getByText('1件を取り消しました',{exact:true}).waitFor();
+  await page.getByText('1件を取り消しました · 2件を保持',{exact:true}).waitFor();
   const {plans}=store.loadPlans();
   assert.deepEqual(plans.find(plan=>plan.id===other.id),other);
   const updated=plans.find(plan=>plan.id===target.id);

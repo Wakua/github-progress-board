@@ -57,20 +57,20 @@ export function createCaseEditor(repository, { requestId = () => crypto.randomUU
         phase = 'ready'; emit('load');
       } catch (cause) { phase = 'load-error'; error = cause.message || 'ケースを取得できませんでした。'; emit('phase'); }
     },
-    select(id, { discard = false } = {}) {
+    select(id, { discard = false, initialStatus } = {}) {
       if (id === selected) { emit('focus'); return true; }
       if (!guard(discard)) return false;
       const record = cases.find(item => item.id === id);
       if (!record) return false;
-      choose(record); return true;
+      choose({ ...record, status: initialStatus ?? record.status }); return true;
     },
-    async create({ discard = false } = {}) {
+    async create({ discard = false, initialStatus = 'Draft' } = {}) {
       if (!guard(discard)) return false;
       phase = 'creating'; error = ''; emit('phase');
       try {
         const record = await repository.newCase();
         if (typeof record?.id !== 'string' || !record.id.trim() || cases.some(item => item.id === record.id)) throw new Error('ケースIDを用意できませんでした。');
-        choose({ ...caseValues(), ...record, category, status: 'Draft' }); return true;
+        choose({ ...caseValues(), ...record, category, status: initialStatus }); return true;
       } catch (cause) { phase = 'ready'; error = cause.message || 'ケースを追加できませんでした。'; emit('phase'); return false; }
     },
     edit(key, value) {

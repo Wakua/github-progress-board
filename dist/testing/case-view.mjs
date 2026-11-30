@@ -90,7 +90,8 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   }
   async function requestCreate() {
     // createはasyncなので、未保存の確認は呼出前に行う。
-    const action = discard => editor.create({ discard });
+    const initialStatus = mode === 'create' ? 'Active' : 'Draft';
+    const action = discard => editor.create({ discard, initialStatus });
     if (editor.snapshot().dirty) { pending = action; discard.showModal(); continueEdit.focus(); }
     else await action(false);
   }
@@ -110,12 +111,9 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
       row.setAttribute('aria-label', `${record.id} ${record.title} ${record.status}`);
       if (value.selected === record.id) row.setAttribute('aria-current', 'true');
       row.append(make('span', record.id, 'case-id'), make('span', record.title, 'case-title'), make('span', record.status, `case-badge ${record.status}`));
-      row.onclick = () => request(discard => {
-        if (editor.select(record.id, { discard }) && mode === 'activate') {
-          controls.status.value = 'Active';
-          editor.edit('status', controls.status.value);
-        }
-      });
+      row.onclick = () => request(discard => editor.select(record.id, {
+        discard, initialStatus: mode === 'activate' ? 'Active' : undefined,
+      }));
       rows.append(row);
     }
     rows.scrollTop = value.scrollTop;
@@ -198,6 +196,7 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
     await editor.load();
     if (disposed || editor.snapshot().phase !== 'ready') return;
     if (mode === 'create') await requestCreate();
+    if (mode === 'activate') (rows.firstElementChild || close).focus();
   }
   const cancelEdit = () => request(discard => {
     if (editor.cancel({ discard })) onCancel?.();

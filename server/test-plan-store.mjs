@@ -76,7 +76,9 @@ function events(before,next) {
   if(added.length)out.push(`ケースを追加：${added.join('、')}`);
   if(removed.length)out.push(`ケースを除外：${removed.join('、')}`);
   if(!same(before.conditions,next.conditions))out.push('実施条件を変更');
-  if(before.version!==next.version)out.push(`対象バージョンを変更：${before.version} → ${next.version}`);
+  if(before.version!==next.version)out.push(before.version
+    ? `対象バージョンを変更：${before.version} → ${next.version}`
+    : `対象バージョンを設定：${next.version}`);
   if(before.state!==next.state)out.push(next.state==='Completed'?'計画を完了':['Completed','Archived'].includes(before.state)&&next.state==='In Progress'?'計画を再開':`状態を変更：${before.state} → ${next.state}`);
   if(!same(before.assignees,next.assignees))out.push('計画内の担当者を変更');
   if(['name','build','owner','purpose','start','end','issue'].some(k=>before[k]!==next[k]))out.push('計画の項目を変更');
