@@ -1,7 +1,7 @@
 import { CASE_FIELDS, CASE_STATES, createCaseEditor, UnsavedCaseError } from './case-editor.mjs';
 
 // 採用済みのケース編集画面。保存先は呼出側が渡し、ここに仮の永続化を入れない。
-export function mountCaseEditor(root, { repository, window: win = window, document: doc = root.ownerDocument, requestId } = {}) {
+export function mountCaseEditor(root, { repository, window: win = window, document: doc = root.ownerDocument, requestId, mode, onSaved, onCancel } = {}) {
   const editor = createCaseEditor(repository, { requestId });
   const make = (tag, text, className) => {
     const node = doc.createElement(tag);
@@ -23,6 +23,9 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   toggle.setAttribute('aria-controls', listId);
   const title = make('h1', 'テストケース'), add = button('＋ ケース', 'primary');
   toolbar.append(toggle, title, add);
+  const close = button('閉じる');
+  if (mode) toolbar.replaceChildren(close);
+  if (mode === 'create') toolbar.append(add);
   const message = make('div', undefined, 'case-message'); message.setAttribute('role', 'alert'); message.hidden = true;
   const retry = button('再取得'); retry.hidden = true;
   const workspace = make('div', undefined, 'case-workspace');
@@ -30,12 +33,13 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   const filters = make('div', undefined, 'case-filters');
   const category = select([['', 'すべて']]), state = select([['current', 'Draft・Active'], ['all', 'すべて'], ...CASE_STATES.map(value => [value, value])]);
   filters.append(field('カテゴリ', category), field('状態', state));
+  if (mode === 'activate') filters.lastChild.hidden = true;
   const count = make('p', undefined, 'case-meta'); count.setAttribute('aria-live', 'polite');
   const rows = make('div', undefined, 'case-rows'), empty = make('p', '該当するケースはありません。', 'case-empty');
   list.append(filters, count, rows, empty);
   const panel = make('section', undefined, 'case-editor'); panel.setAttribute('aria-label', 'ケース編集'); panel.hidden = true;
   const dirty = make('span', undefined, 'case-meta');
-  const heading = make('h2'); heading.tabIndex = -1;
+  const heading = make('h2'); heading.tabIndex = -1; heading.hidden = !!mode;
   const form = make('form'); form.noValidate = true;
   const fields = make('fieldset');
   const controls = {}, errors = {};
@@ -64,7 +68,7 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   const placeholder = make('div', 'ケースを選んで編集', 'case-placeholder');
   workspace.append(list, panel, placeholder);
   const notice = make('div', undefined, 'case-notice'); notice.setAttribute('role', 'status');
-  const discard = make('dialog'), continueEdit = button('編集を続ける'), discardChanges = button('破棄して移動');
+  const discard = make('dialog'), continueEdit = button('編集を続ける'), discardChanges = button(mode ? '破棄する' : '破棄して移動');
   const discardTitle = make('h2', '変更を破棄しますか？'); discardTitle.id = `${listId}-discard-title`; discard.setAttribute('aria-labelledby', discardTitle.id);
   const discardActions = make('div', undefined, 'case-dialog-actions'); discardActions.append(continueEdit, discardChanges);
   discard.append(discardTitle, make('p', '保存していない入力があります。'), discardActions);
@@ -87,19 +91,28 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
     else await action(false);
   }
   function layout(value) {
-    list.hidden = !value.sidebar; root.classList.toggle('case-sidebar-closed', !value.sidebar);
+    list.hidden = mode ? mode === 'create' || !!value.draft : !value.sidebar;
+    root.classList.toggle('case-sidebar-closed', !!mode || !value.sidebar);
     toggle.textContent = value.sidebar ? '一覧を閉じる' : '一覧を開く'; toggle.setAttribute('aria-expanded', String(value.sidebar));
-    panel.hidden = !value.draft; placeholder.hidden = !!value.draft;
+    panel.hidden = !value.draft; placeholder.hidden = !!mode || !!value.draft;
+    toolbar.hidden = !!mode && !!value.draft;
   }
   function renderRows(value) {
     const visible = editor.visibleCases(); rows.replaceChildren();
-    count.textContent = `${visible.length} / ${value.cases.length}件`; empty.hidden = visible.length !== 0;
+    count.textContent = mode === 'activate' ? `${visible.length}件` : `${visible.length} / ${value.cases.length}件`;
+    empty.hidden = visible.length !== 0;
     for (const record of visible) {
       const row = button('', 'case-row'); row.dataset.id = record.id;
       row.setAttribute('aria-label', `${record.id} ${record.title} ${record.status}`);
       if (value.selected === record.id) row.setAttribute('aria-current', 'true');
       row.append(make('span', record.id, 'case-id'), make('span', record.title, 'case-title'), make('span', record.status, `case-badge ${record.status}`));
-      row.onclick = () => request(discard => editor.select(record.id, { discard })); rows.append(row);
+      row.onclick = () => request(discard => {
+        if (editor.select(record.id, { discard }) && mode === 'activate') {
+          controls.status.value = 'Active';
+          editor.edit('status', controls.status.value);
+        }
+      });
+      rows.append(row);
     }
     rows.scrollTop = value.scrollTop;
   }
@@ -111,6 +124,10 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
     if (kind === 'load' || kind === 'saved') {
       category.replaceChildren(select([['', 'すべて']]).firstChild);
       categoryNames.replaceChildren();
+      if (mode === 'activate') {
+        const draftCategories = new Set(value.cases.filter(record => record.status === 'Draft').map(record => record.category));
+        filters.hidden = draftCategories.size < 2;
+      }
       for (const name of [...new Set([...value.categories, value.category].filter(Boolean))]) {
         for (const control of [category, categoryNames]) { const option = make('option', name); option.value = name; control.append(option); }
       }
@@ -125,7 +142,9 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
       }
       heading.textContent = `${value.draft.id}を編集`;
     }
-    fields.disabled = busy; add.disabled = busy || value.phase === 'load-error';
+    fields.disabled = busy; add.disabled = busy || value.phase === 'load-error'; close.disabled = busy;
+    if (mode === 'activate') controls.status.disabled = true;
+    if (mode === 'create') add.hidden = value.phase !== 'ready' || !value.error;
     for (const row of rows.children) row.disabled = busy;
     dirty.textContent = value.dirty ? '● 未保存' : '';
     save.textContent = value.phase === 'saving' ? '保存中…' : '保存';
@@ -142,13 +161,17 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
     if (kind === 'save-error') failure.focus();
     if (kind === 'select' || kind === 'focus') {
       if (kind === 'select') { optional.open = false; lastSelected = value.selected; notice.textContent = ''; win.clearTimeout(timer); }
-      if (win.matchMedia('(max-width:760px)').matches) editor.setSidebar(false);
-      heading.focus();
+      if (!mode && win.matchMedia('(max-width:760px)').matches) editor.setSidebar(false);
+      (mode ? controls.title : heading).focus();
     }
     if (kind === 'cancel') {
       const row = Array.from(rows.children).find(row => row.dataset.id === lastSelected); (row || add).focus();
     }
     if (kind === 'saved') {
+      if (mode) {
+        onSaved?.(value.cases.find(record => record.id === value.selected));
+        return;
+      }
       notice.textContent = `${value.selected}を保存しました`; win.clearTimeout(timer);
       timer = win.setTimeout(() => { notice.textContent = ''; }, 3500); save.focus({ preventScroll: true });
     }
@@ -162,9 +185,17 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   };
   rows.addEventListener('scroll', () => { if (!list.hidden) editor.setScroll(rows.scrollTop); });
   category.onchange = () => editor.filter({ category: category.value }); state.onchange = () => editor.filter({ status: state.value });
-  add.onclick = requestCreate; retry.onclick = () => editor.load();
+  async function load() {
+    await editor.load();
+    if (disposed || editor.snapshot().phase !== 'ready') return;
+    if (mode === 'create') await requestCreate();
+  }
+  const cancelEdit = () => request(discard => {
+    if (editor.cancel({ discard })) onCancel?.();
+  });
+  add.onclick = requestCreate; retry.onclick = load;
   form.onsubmit = event => { event.preventDefault(); void editor.save(); };
-  cancel.onclick = () => request(discard => editor.cancel({ discard }));
+  cancel.onclick = close.onclick = cancelEdit;
   continueEdit.onclick = () => { pending = null; discard.close(); };
   discard.addEventListener('cancel', () => { pending = null; });
   discardChanges.onclick = () => { const action = pending; pending = null; discard.close(); void action?.(true); };
@@ -178,5 +209,6 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   const beforeUnload = event => { if (editor.snapshot().dirty) { event.preventDefault(); event.returnValue = ''; } };
   win.addEventListener('beforeunload', beforeUnload);
   const unsubscribe = editor.subscribe(render); render('init');
-  return { editor, ready: editor.load(), dispose() { disposed = true; unsubscribe(); win.clearTimeout(timer); win.removeEventListener('beforeunload', beforeUnload); root.replaceChildren(); } };
+  if (mode === 'activate') editor.filter({ status: 'Draft' });
+  return { editor, ready: load(), cancel: cancelEdit, dispose() { disposed = true; unsubscribe(); win.clearTimeout(timer); win.removeEventListener('beforeunload', beforeUnload); root.replaceChildren(); } };
 }
