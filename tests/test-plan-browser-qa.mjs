@@ -74,6 +74,7 @@ async function setup(t, sequence, layout) {
     const cases = [seedCase(store)];
     plan = save(store, proposal(store, cases));
     if (sequence.seedDraft) seedCase(store, '予約の下書き', '予約', 'Draft');
+    if (sequence.seedActive) seedCase(store, '予約を取り消す', '予約');
     if (sequence.reloadRecovery === 'select') {
       anotherPlan = save(store, { ...proposal(store, cases), name: '通知の確認' });
     }
@@ -119,6 +120,81 @@ async function setPlanVersion(page, version) {
   await page.locator('#edit-basic').waitFor({ state: 'hidden' });
 }
 
+async function fillCase(dialog, title) {
+  await dialog.getByLabel('タイトル').fill(title);
+  await dialog.getByLabel('手順').fill('予約画面を開く');
+  await dialog.getByLabel('期待結果').fill('予約内容が表示される');
+}
+
+test('別タブで有効化したケースを候補に反映する', async t => {
+  const { editor: page, other, errors } = await setup(t, { id: 'latest-cases', seedDraft: true }, layouts[1]);
+  await saveNamedDraft(page, '予約の候補更新');
+  await page.locator('#add-cases').click();
+  const draftCandidate = page.locator('#pick-TC-2');
+  assert.equal(await draftCandidate.count(), 0);
+  await page.getByRole('searchbox', { name: 'ケースを検索' }).fill('予約');
+  await page.locator('#pick-TC-1').check();
+
+  await other.goto(new URL('/testing/', other.url()).href);
+  await other.getByRole('button', { name: /予約の下書き/ }).click();
+  await other.locator('select[name="status"]').selectOption('Active');
+  const saved = other.waitForResponse(response => response.url().endsWith('/api/testing/cases') &&
+    response.request().method() === 'PUT' && response.ok());
+  await other.getByRole('button', { name: '保存', exact: true }).click();
+  await saved;
+
+  await page.getByRole('button', { name: 'Draftを有効化' }).click();
+  const dialog = page.locator('#plan-case-modal');
+  await dialog.getByText('該当するケースはありません。', { exact: true }).waitFor();
+  await dialog.locator('button:focus').filter({ hasText: '閉じる' }).waitFor();
+  await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await draftCandidate.waitFor();
+  assert.equal(await page.locator('#case-search').inputValue(), '予約');
+  assert.equal(await page.locator('#pick-TC-1').isChecked(), true);
+  assert.deepEqual(errors, [], '画面のJavaScriptエラー');
+});
+
+test('追加の応答切断後にケースを登録しても元の保存を一度だけ再試行する', async t => {
+  const { editor: page, plan, errors } = await setup(t, { id: 'case-add-retry', seedActive: true }, layouts[1]);
+  await selectPlan(page, plan.id);
+  await page.locator('#add-cases').click();
+  await page.locator('#pick-TC-2').check();
+  const packets = [];
+  await page.route('**/api/testing/plans', async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    packets.push(route.request().postDataJSON());
+    if (packets.length > 1) return route.continue();
+    const committed = await route.fetch();
+    if (!committed.ok()) return route.fulfill({ response: committed });
+    await route.abort('connectionreset');
+  });
+  await page.getByRole('button', { name: '1ケースを追加', exact: true }).click();
+  const planDialog = page.locator('#modal');
+  const failure = planDialog.getByRole('alert').filter({ hasText: 'サーバーから応答を受け取れませんでした。' });
+  await failure.waitFor();
+  await page.getByRole('button', { name: 'ケースを登録' }).click();
+  const caseDialog = page.locator('#plan-case-modal');
+  await fillCase(caseDialog, '予約の締切を確認');
+  await caseDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await caseDialog.waitFor({ state: 'hidden' });
+  await failure.waitFor();
+  assert.equal(await page.locator('#pick-TC-2').isChecked(), true);
+  await planDialog.getByRole('button', { name: '再試行', exact: true }).click();
+  await planDialog.waitFor({ state: 'hidden' });
+  assert.equal(packets.length, 2);
+  assert.deepEqual(packets[1], packets[0]);
+  const savedPlan = await page.evaluate(async id => {
+    const response = await fetch('/api/testing/plans', { headers: { 'x-test-client': '1' } });
+    return (await response.json()).plans.find(item => item.id === id);
+  }, plan.id);
+  assert.deepEqual(savedPlan.caseIds, ['TC-1', 'TC-2']);
+  assert.equal(savedPlan.revision, plan.revision + 1);
+  assert.equal(savedPlan.results.filter(result => result.caseId === 'TC-2').length, 1);
+  assert.equal(savedPlan.history.filter(entry => entry.text === 'ケースを追加：TC-2').length, 1);
+  assert.deepEqual(errors, [], '画面のJavaScriptエラー');
+});
+
 for (const layout of layouts) {
   test('名前だけの下書きに条件とケースを足し、準備ができたら開始する (' + layout.id + ')', async t => {
     const { editor: page, errors } = await setup(t, { id: 'named-draft', seedDraft: true }, layout);
@@ -126,6 +202,7 @@ for (const layout of layouts) {
     await page.reload();
     await selectPlan(page, planId);
     assert.equal(await page.locator('#plan-title').innerText(), '予約アプリの試験');
+    assert.equal(await page.locator('#edit-plan').innerText(), '編集');
     await page.getByText('対象バージョンを入力してください。', { exact: true }).waitFor();
     const startPlan = page.getByRole('button', { name: '実施を開始', exact: true });
     const exportPlan = page.getByRole('button', { name: '書き出す', exact: true });
@@ -153,10 +230,8 @@ for (const layout of layouts) {
     await title.waitFor();
     await caseEditor.getByRole('button', { name: '保存', exact: true }).click();
     assert.equal(await title.getAttribute('aria-invalid'), 'true', '計画内でもケースの必須項目を検査');
-    await title.fill('予約の締切を確認');
-    await caseEditor.getByLabel('手順').fill('予約画面を開く');
-    await caseEditor.getByLabel('期待結果').fill('締切が表示される');
-    await caseEditor.locator('select[name="status"]').selectOption('Active');
+    await fillCase(caseEditor, '予約の締切を確認');
+    assert.equal(await caseEditor.locator('select[name="status"]').inputValue(), 'Active');
     await caseEditor.getByRole('button', { name: '保存', exact: true }).click();
     await newCase.waitFor();
     await page.locator('#plan-create-case:focus').waitFor();
@@ -164,15 +239,24 @@ for (const layout of layouts) {
     await newCase.check();
 
     await page.getByRole('button', { name: 'Draftを有効化' }).click();
+    await caseEditor.locator('.case-row:focus').waitFor();
+    await caseEditor.getByRole('button', { name: /予約の下書き/ }).click();
+    await caseEditor.getByRole('button', { name: 'キャンセル', exact: true }).click();
+    await caseEditor.waitFor({ state: 'hidden' });
+    assert.equal(await activatedCase.count(), 0, '選択しただけで状態を変えない');
+    await page.locator('#plan-activate-case:focus').waitFor();
+
+    await page.getByRole('button', { name: 'Draftを有効化' }).click();
     await caseEditor.getByRole('button', { name: /予約の下書き/ }).click();
     assert.equal(await caseEditor.locator('select[name="status"]').inputValue(), 'Active');
+    await caseEditor.getByLabel('タイトル').fill('予約の下書き・変更中');
     await page.route('**/api/testing/cases', route => {
       if (route.request().method() !== 'PUT') return route.continue();
       return route.fulfill({ status: 503, json: { error: 'store_unavailable' } });
     }, { times: 1 });
     await caseEditor.getByRole('button', { name: '保存', exact: true }).click();
     await caseEditor.getByRole('alert').filter({ hasText: '保存先を利用できません' }).waitFor();
-    assert.equal(await caseEditor.getByLabel('タイトル').inputValue(), '予約の下書き');
+    assert.equal(await caseEditor.getByLabel('タイトル').inputValue(), '予約の下書き・変更中');
     assert.equal(await newCase.isChecked(), true);
     await checkCaseSelection();
 
@@ -185,11 +269,24 @@ for (const layout of layouts) {
 
     await page.getByRole('button', { name: 'Draftを有効化' }).click();
     await caseEditor.getByRole('button', { name: /予約の下書き/ }).click();
+    assert.equal(await caseEditor.getByLabel('タイトル').inputValue(), '予約の下書き');
     await caseEditor.getByRole('button', { name: '保存', exact: true }).click();
     await activatedCase.waitFor();
     await activatedCase.check();
     await checkCaseSelection();
     assert.equal(await newCase.isChecked(), true);
+
+    await page.getByRole('button', { name: 'ケースを登録' }).click();
+    await fillCase(caseEditor, '予約の下書きを新規登録');
+    await caseEditor.locator('select[name="status"]').selectOption('Draft');
+    await caseEditor.getByRole('button', { name: '保存', exact: true }).click();
+    await page.locator('#plan-create-case:focus').waitFor();
+    assert.equal(await casePicker.locator('#pick-TC-4').count(), 0);
+    await page.getByRole('button', { name: 'Draftを有効化' }).click();
+    await caseEditor.getByRole('button', { name: /予約の下書きを新規登録/ }).waitFor();
+    await caseEditor.getByRole('button', { name: '閉じる', exact: true }).click();
+    await page.locator('#plan-activate-case:focus').waitFor();
+
     await page.getByRole('button', { name: '3ケースを追加', exact: true }).click();
     await page.locator('table.results tbody tr').last().waitFor();
     assert.equal(await page.locator('table.results tbody tr').count(), 3);

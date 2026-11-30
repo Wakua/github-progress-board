@@ -42,6 +42,9 @@ test('a name-only draft survives restart and can be filled before it starts',t=>
  const started=save(reopened,{...withCondition,version:configured.version,state:'In Progress'});
  assert.equal(started.state,'In Progress');
  assert.deepEqual(started.results,withCondition.results);
+ assert.ok(started.history.some(entry=>entry.text==='対象バージョンを設定：1.4.0'));
+ const updated=save(reopened,{...started,version:'1.4.1'});
+ assert.ok(updated.history.some(entry=>entry.text==='対象バージョンを変更：1.4.0 → 1.4.1'));
 });
 
 test('version 1 migration preserves every existing case and receipt',t=>{
