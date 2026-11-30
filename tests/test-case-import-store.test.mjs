@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { TestStore } from '../server/test-store.mjs';
 import { caseValues } from '../dist/testing/case-editor.mjs';
-import { seedCase, proposal, save } from './support/test-plan-fixture.mjs';
+import { seedCase, proposal, save, recordFixture } from './support/test-plan-fixture.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(path.join(tmpdir(),'case-imports-'));
@@ -114,6 +114,34 @@ test('an active plan emptied by undo retains its state but cannot complete witho
   assert.deepEqual(retained.caseIds,[]);
   assert.throws(()=>save(store,{...retained,state:'Completed'}),code('invalid_plan'));
   assert.equal(save(store,{...retained,name:'実施中の計画を保持'}).name,'実施中の計画を保持');
+});
+
+test('a deleted target neither protects imported cases from undo nor prevents adding them to a different plan',t=>{
+  const {store}=fixture(t), deleted=save(store,proposal(store,[])), other=save(store,proposal(store,[]));
+  const {id}=store.actOnCaseImport(importRequest([active('削除した計画に追加したケース')],deleted.id));
+  const [item]=store.load().cases;
+  save(store,currentPlan(store,deleted.id),{action:'delete'});
+  assert.equal(currentPlan(store,deleted.id),undefined);
+  const before=store.previewCaseImportUndo(id);
+  assert.deepEqual([before.count,before.planCount,before.kept],[1,0,0]);
+  assert.equal(store.listCaseImports().imports[0].available,1);
+  assert.equal(store.actOnCaseImport({action:'add',id,planId:other.id,requestId:'add-to-other-plan'}).added,1);
+  assert.deepEqual(currentPlan(store,other.id).caseIds,[item.id]);
+});
+
+test('a completed target keeps its recorded result while imported cases can be added to a different plan',t=>{
+  const {store}=fixture(t), target=save(store,proposal(store,[])), other=save(store,proposal(store,[]));
+  const {id}=store.actOnCaseImport(importRequest([active('実施済みのケース')],target.id));
+  const recorded=recordFixture(store,currentPlan(store,target.id));
+  const completed=save(store,{...recorded,state:'Completed'},{acknowledgeWarnings:true});
+  const [history]=store.listCaseImports().imports;
+  assert.equal(history.plan.available,false);
+  assert.equal(history.available,1);
+  assert.equal(store.actOnCaseImport({action:'add',id,planId:other.id,requestId:'continue-on-other-plan'}).added,1);
+  assert.deepEqual(currentPlan(store,other.id).caseIds,completed.caseIds);
+  assert.deepEqual(currentPlan(store,target.id),completed);
+  const preview=store.previewCaseImportUndo(id);
+  assert.deepEqual([preview.count,preview.planCount,preview.kept],[0,0,1]);
 });
 
 test('commit failure rolls back both import and plan; retry creates each case only once',t=>{

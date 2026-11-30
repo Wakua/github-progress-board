@@ -16,6 +16,17 @@ export function validatePlan(plan,{allowEmptyCases=false}={}) {
   if(plan.start&&plan.end&&plan.start>plan.end)return '完了日は開始日以降にしてください。';
   return '';
 }
+export const planCaseIncomplete = '手順と期待結果がそろっていないケースがあります。テストケースを確認してください。';
+
+export function caseHasInstructions(record) {
+  return Boolean(record?.steps?.trim()&&record?.expected?.trim());
+}
+
+export function planHasIncompleteCases(plan,cases) {
+  const available=new Set(cases.filter(caseHasInstructions).map(record=>record.id));
+  return plan.caseIds.some(id=>!available.has(id));
+}
+
 export function counts(plan) {
   const values=Object.fromEntries(RESULT_STATES.map(s=>[s,0]));
   for(const row of plan.results)values[row.status]++;

@@ -45,6 +45,16 @@ test('a name-only draft survives restart and can be filled before it starts',t=>
  assert.deepEqual(started.results,withCondition.results);
 });
 
+test('an assigned case with missing instructions blocks starting a plan',t=>{
+ const {store}=fixture(t), item=seedCase(store);
+ const draft=save(store,proposal(store,[item]));
+ const incomplete=store.save({values:{...caseValues(item),status:'Draft',steps:' '},revision:item.revision,requestId:'incomplete-assigned-case'});
+ assert.throws(()=>save(store,{...draft,state:'In Progress'}),code('case_incomplete'));
+ assert.deepEqual(store.loadPlans().plans,[draft]);
+ store.save({values:{...caseValues(incomplete),steps:item.steps},revision:incomplete.revision,requestId:'restore-case-instructions'});
+ assert.equal(save(store,{...draft,state:'In Progress'}).state,'In Progress');
+});
+
 test('version 1 migration preserves every existing case and receipt',t=>{
  const {store,open}=fixture(t),c=seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all(),receipts=store.db.prepare('SELECT * FROM case_receipts').all();
  store.db.exec(dropImportSchema+'DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; PRAGMA user_version=1;');store.close();const migrated=open();

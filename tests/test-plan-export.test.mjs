@@ -29,6 +29,16 @@ test('only complete sets of unrecorded units in open plans can be exported', () 
   assert.throws(() => exportPlan(plan, cases.slice(0, 1), 'xlsx'), /TC-2 が見つかりません/);
 });
 
+test('a saved case with missing instructions cannot be exported in either format', () => {
+  for (const field of ['steps','expected']) {
+    const incomplete = [{ ...cases[0], [field]: ' ' }, cases[1]];
+    assert.equal(canExportPlan(plan, incomplete), false);
+    for (const format of ['md','xlsx']) {
+      assert.throws(() => exportPlan(plan, incomplete, format), /手順と期待結果/);
+    }
+  }
+});
+
 test('Markdown keeps the saved condition and case order, excludes blank optional fields and quotes markup', async () => {
   const output = exportPlan(plan, cases, 'md');
   assert.equal(output.name, 'TP-1-予約 - 確認.md');

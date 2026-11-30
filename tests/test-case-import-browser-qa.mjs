@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { createProgressServer } from '../server.mjs';
 import { TestStore } from '../server/test-store.mjs';
 import { createWorkbook } from '../dist/testing/plan-workbook.mjs';
+import { proposal, save } from './support/test-plan-fixture.mjs';
 
 let browser;
 before(async()=>{
@@ -81,7 +82,7 @@ test('名前だけの計画にPICTのケースを追加し、取り消しと復�
   await page.reload();
   await page.locator('#plan-'+named.id).click();
   await page.getByRole('heading',{name,exact:true}).waitFor();
-  await page.getByRole('button',{name:'対象バージョンを入力',exact:true}).click();
+  await page.locator('#edit-plan').click();
   const version='2.1.0';
   await page.getByLabel('対象バージョン',{exact:true}).fill(version);
   await page.locator('#edit-basic').getByRole('button',{name:'保存',exact:true}).click();
@@ -172,4 +173,70 @@ test('狭い画面でExcelの列を対応づけ、Draftをプレビューでき�
   await page.getByRole('button',{name:'1件を登録',exact:true}).click();
   await page.getByText('1件を登録しました',{exact:true}).waitFor();
   assert.equal(store.load().cases.at(-1).category,'予約');
+});
+
+test('Excel貼り付けの列対応と、差し替え失敗後のシート選択を確認する',async t=>{
+  const {base,page,store,capture}=await setup(t,800);
+  await startImport(page,base);
+  await page.getByLabel('貼り付け元').selectOption('Excel');
+  const text='観点\t重要度\t調査メモ\n予約通知\t高\t取込対象外';
+  await page.getByLabel('PICTやExcelの表').fill(text);
+  await capture('after-06-excel-paste.jpg');
+  await page.getByRole('button',{name:'列を選ぶ',exact:true}).click();
+  assert.equal(await page.getByLabel('観点',{exact:true}).inputValue(),'title');
+  assert.equal(await page.getByLabel('重要度',{exact:true}).inputValue(),'priority');
+  assert.equal(await page.getByLabel('調査メモ',{exact:true}).inputValue(),'');
+  await page.getByRole('button',{name:'戻る',exact:true}).click();
+  assert.equal(await page.getByLabel('貼り付け元').inputValue(),'Excel');
+  assert.equal(await page.getByLabel('PICTやExcelの表').inputValue(),text);
+  const workbook=createWorkbook([{values:['観点','重要度']},{values:[]},{values:['通知','不正']}]);
+  const buffer=Buffer.from(await new Blob(workbook).arrayBuffer());
+  const excel=(name,bytes)=>({name,mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:bytes});
+  await page.getByLabel('Excelファイル（.xlsx）').setInputFiles(excel('観点.xlsx',buffer));
+  await page.getByLabel('ワークシート').waitFor();
+  await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).click();
+  await page.getByRole('button',{name:'プレビュー',exact:true}).click();
+  await page.getByText('3行目の優先度を確認してください。',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'戻る',exact:true}).click();
+
+  const brokenSheet=Buffer.from(buffer);
+  const entryName=Buffer.from('xl/worksheets/sheet1.xml');
+  const centralName=brokenSheet.lastIndexOf(entryName);
+  assert.equal(brokenSheet.readUInt32LE(centralName-46),0x02014b50);
+  brokenSheet.writeUInt16LE(8,centralName-46+10);
+  await page.getByLabel('別のExcelファイルを選ぶ').setInputFiles(excel('破損シート.xlsx',brokenSheet));
+  await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).click();
+  await page.getByText('Excelのシートを読み取れません。開けるシートを選び直してください。',{exact:true}).waitFor();
+  await page.getByLabel('別のExcelファイルを選ぶ').setInputFiles(excel('破損ファイル.xlsx',Buffer.from('broken')));
+  await page.getByLabel('Excelファイル（.xlsx）').waitFor();
+  assert.equal(await page.getByLabel('ワークシート').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).count(),0);
+  assert.deepEqual(store.listCaseImports().imports,[]);
+});
+
+test('取り消しの確認画面と保存結果が、実施済みと別の下書きで利用中のケースを守る',async t=>{
+  const {base,page,store,capture}=await setup(t,800);
+  const target=save(store,proposal(store,[]));
+  const active=title=>({title,steps:'予約を開く',expected:'一覧が見える',status:'Active'});
+  store.actOnCaseImport({
+    action:'import',source:'PICT',cases:[active('実施済み'),active('別の計画で利用'),active('未実施')],
+    planId:target.id,requestId:'browser-protected'
+  });
+  const [recorded,reused,unused]=store.load().cases;
+  const other=save(store,{...proposal(store,[reused],[]),name:'実施条件が未設定の下書き'});
+  const number=id=>Number(id.slice(3));
+  store.db.prepare("UPDATE plan_units SET status='Failed',performed_by='架空の担当者',performed_at='2026-11-30',recorded_at='2026-11-30' WHERE plan_id=? AND case_id=?")
+    .run(number(target.id),number(recorded.id));
+  await startImport(page,base);
+  await page.getByRole('button',{name:'この取込を取り消す',exact:true}).click();
+  await page.getByText('一覧から隠す 1件 · 計画から外す 1件 · 残す 2件',{exact:true}).waitFor();
+  await capture('after-07-protected-undo.jpg');
+  await page.getByRole('button',{name:'取り消す',exact:true}).click();
+  await page.getByText('1件を取り消しました',{exact:true}).waitFor();
+  const {plans}=store.loadPlans();
+  assert.deepEqual(plans.find(plan=>plan.id===other.id),other);
+  const updated=plans.find(plan=>plan.id===target.id);
+  assert.deepEqual(updated.caseIds,[recorded.id,reused.id]);
+  assert.equal(updated.results.find(row=>row.caseId===recorded.id).status,'Failed');
+  assert.equal(store.load().cases.some(item=>item.id===unused.id),false);
 });

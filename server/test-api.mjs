@@ -1,8 +1,9 @@
 import { TestStoreError } from './test-store.mjs';
+import { CASE_IMPORT_BODY_LIMIT } from '../dist/testing/case-import-model.mjs';
 
-function readJson(req, limit = 262144) {
+function readJson(req, limit = 262144, sizeError = 'invalid_request') {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type'] || '')) throw new TestStoreError(415, 'invalid_request');
-  if (Number(req.headers['content-length']) > limit) throw new TestStoreError(413, 'invalid_request');
+  if (Number(req.headers['content-length']) > limit) throw new TestStoreError(413, sizeError);
   return new Promise((resolve, reject) => {
     let size = 0, done = false; const chunks = [];
     const timer = setTimeout(() => finish(new TestStoreError(408, 'invalid_request')), 5000);
@@ -11,7 +12,7 @@ function readJson(req, limit = 262144) {
       req.off('data', data); req.off('end', end); req.off('error', fail); req.off('aborted', fail);
       req.resume(); error ? reject(error) : resolve(value);
     }
-    function data(chunk) { size += chunk.length; if (size > limit) finish(new TestStoreError(413, 'invalid_request')); else chunks.push(chunk); }
+    function data(chunk) { size += chunk.length; if (size > limit) finish(new TestStoreError(413, sizeError)); else chunks.push(chunk); }
     function fail() { finish(new TestStoreError(400, 'invalid_request')); }
     function end() { try { finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { fail(); } }
     req.on('data', data); req.on('end', end); req.on('error', fail); req.on('aborted', fail);
@@ -25,7 +26,7 @@ export async function handleTestApi(req, res, pathname, getStore) {
     if (pathname === '/api/testing/cases' && req.method === 'GET') { send(200, getStore().load()); return; }
     if (pathname === '/api/testing/case-imports') {
       if (req.method === 'GET') { send(200, getStore().listCaseImports()); return; }
-      if (req.method === 'POST') { send(200, getStore().actOnCaseImport(await readJson(req, 4 * 1024 * 1024))); return; }
+      if (req.method === 'POST') { send(200, getStore().actOnCaseImport(await readJson(req, CASE_IMPORT_BODY_LIMIT, 'case_import_too_large'))); return; }
       throw new TestStoreError(405, 'invalid_request');
     }
     const undo = pathname.match(/^\/api\/testing\/case-imports\/([1-9]\d{0,14})\/undo$/);

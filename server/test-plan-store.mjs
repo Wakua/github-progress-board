@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { TestStoreError } from './test-errors.mjs';
-import { PLAN_FIELDS,PLAN_STATES,validatePlan,counts,planValues } from '../dist/testing/plan-model.mjs';
+import { PLAN_FIELDS,PLAN_STATES,validatePlan,counts,planValues,caseHasInstructions } from '../dist/testing/plan-model.mjs';
 const fail=(code='invalid_plan',status=400,current)=>{throw new TestStoreError(status,code,current);};
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v,max=500)=>typeof v==='string'&&v.length<=max&&!v.includes('\0');
@@ -137,7 +137,9 @@ function writePlan(db,input,allowEmptyImport=false) {
       for(const caseId of v.caseIds){
         const row=readCase.get(number(caseId));
         if(!row||row.hidden)fail('case_missing',409,current);
-        if(!current?.caseIds.includes(caseId)&&JSON.parse(row.values_json).status!=='Active')fail('case_not_active',409,current);
+        const testCase=JSON.parse(row.values_json);
+        if(!current?.caseIds.includes(caseId)&&testCase.status!=='Active')fail('case_not_active',409,current);
+        if(v.state==='In Progress'&&current?.state!=='In Progress'&&!caseHasInstructions(testCase))fail('case_incomplete',409,current);
       }
       if(current)db.prepare('UPDATE test_plans SET values_json=?,revision=?,updated_at=? WHERE id=?').run(JSON.stringify(v),revision,now,id);
       else db.prepare('INSERT INTO test_plans(id,values_json,revision,created_at,updated_at) VALUES(?,?,?,?,?)').run(id,JSON.stringify(v),revision,now,now);

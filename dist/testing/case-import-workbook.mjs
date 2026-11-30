@@ -102,25 +102,33 @@ export async function openCaseWorkbook(file) {
     return {
       sheets:sheets.map(sheet=>sheet.name),
       async read(index) {
-        const sheet=sheets[index];
-        if (!sheet) invalid();
-        const root=xml(await zip.readPart(sheet.target));
-        const data=names(root,'sheetData')[0];
-        if (!data) invalid();
         const rows=[];
-        for (const row of direct(data,'row')) {
-          const cells=[];
-          for (const cell of direct(row,'c')) {
-            const at=columnIndex(cell,cells.length);
-            const type=cell.getAttribute('t'), saved=direct(cell,'v')[0]?.textContent || '';
-            const inline=direct(cell,'is')[0];
-            const value=type==='inlineStr' && inline ? inlineText(inline) : type==='s' ? strings[Number(saved)] || '' : saved;
-            if (!value.trim()) continue;
-            if (at>=50) throw new RangeError('一度に取り込める列は50列までです。');
-            cells[at]=value;
+        try {
+          const sheet=sheets[index];
+          if (!sheet) invalid();
+          const root=xml(await zip.readPart(sheet.target));
+          const data=names(root,'sheetData')[0];
+          if (!data) invalid();
+          let rowNumber=0;
+          for (const row of direct(data,'row')) {
+            const position=Number(row.getAttribute('r'));
+            rowNumber=Number.isSafeInteger(position)&&position>0?position:rowNumber+1;
+            const cells=[];
+            for (const cell of direct(row,'c')) {
+              const at=columnIndex(cell,cells.length);
+              const type=cell.getAttribute('t'), saved=direct(cell,'v')[0]?.textContent || '';
+              const inline=direct(cell,'is')[0];
+              const value=type==='inlineStr' && inline ? inlineText(inline) : type==='s' ? strings[Number(saved)] || '' : saved;
+              if (!value.trim()) continue;
+              if (at>=50) throw new RangeError('一度に取り込める列は50列までです。');
+              cells[at]=value;
+            }
+            if (cells.length) rows.push({number:rowNumber,cells});
+            if (rows.length>501) throw new RangeError('一度に取り込めるケースは500件までです。');
           }
-          if (cells.length) rows.push(cells);
-          if (rows.length>501) throw new RangeError('一度に取り込めるケースは500件までです。');
+        } catch (error) {
+          if (error instanceof RangeError && error.message.startsWith('一度に')) throw error;
+          throw new Error('Excelのシートを読み取れません。開けるシートを選び直してください。');
         }
         return normalizeTable(rows);
       }

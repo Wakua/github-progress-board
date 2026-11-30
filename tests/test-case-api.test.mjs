@@ -68,6 +68,17 @@ test('case imports and undo preview use the real API boundary',async t=>{
   assert.equal((await f.request(url,options)).status,403);
   assert.equal((await f.request('/testing/import.html')).status,200);
 });
+test('oversized case import has a distinct API error and leaves data unchanged',async t=>{
+  const f=await fixture(t), url='/api/testing/case-imports';
+  const response=await f.request(url,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({cases:['確'.repeat(Math.ceil(4*1024*1024/3))]})
+  });
+  assert.equal(response.status,413);
+  assert.deepEqual(await response.json(),{error:'case_import_too_large'});
+  assert.deepEqual(await f.repository.loadImports(),{imports:[]});
+});
+
 test('test DB cannot be created inside the public assets directory',async t=>{
   const dir=mkdtempSync(path.join(tmpdir(),'test-public-'));mkdirSync(path.join(dir,'dist'));const server=createProgressServer({repositories:[],root:path.join(dir,'dist'),dataDir:path.join(dir,'bugs'),testDataDir:path.join(dir,'dist','data')});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));await server.bugClosed;rmSync(dir,{recursive:true,force:true});});

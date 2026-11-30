@@ -1,4 +1,4 @@
-import { IMPORT_FIELDS, prepareImportRows, readTable, suggestMapping } from './case-import-model.mjs';
+import { IMPORT_FIELDS, caseImportRequestTooLarge, caseImportTooLargeMessage, prepareImportRows, readTable, suggestMapping } from './case-import-model.mjs';
 import { openCaseWorkbook } from './case-import-workbook.mjs';
 import { createCaseRepository } from './repository.mjs';
 
@@ -9,7 +9,7 @@ const error = document.querySelector('#error');
 const toggle = document.querySelector('#view-toggle');
 const dialog = document.querySelector('#action-dialog');
 
-let view='source', pasted='', workbook=null, sheetIndex=0, source='PICT', table, mapping, rows;
+let view='source', pasted='', pasteSource='PICT', workbook=null, sheetIndex=0, source='PICT', table, mapping, rows;
 let shared={steps:'',expected:''}, planId='', plans=[], imports=[], busy=false, pending=null;
 let allRows=false;
 
@@ -83,12 +83,14 @@ function openMapping(value,from) {
 }
 
 function sourceView(card) {
+  const inputSource=select([['PICT','PICT'],['Excel','Excel']],pasteSource);
+  inputSource.addEventListener('change',()=>{pasteSource=inputSource.value;});
   const paste=element('textarea',pasted,{placeholder:'列名のある表を貼り付け',rows:'5'});
   paste.addEventListener('input',()=>{pasted=paste.value;});
   const review=button('列を選ぶ',()=>{
-    try { openMapping(readTable(pasted),'PICT'); } catch (cause) { showError(cause); }
+    try { openMapping(readTable(pasted),pasteSource); } catch (cause) { showError(cause); }
   },true);
-  card.append(field('PICTやExcelの表',paste),actions(review));
+  card.append(field('貼り付け元',inputSource),field('PICTやExcelの表',paste),actions(review));
   const files=element('input',undefined,{type:'file',accept:'.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
   const fileArea=element('div',undefined,{class:'import-sheet import-form'});
   fileArea.append(field(workbook?'別のExcelファイルを選ぶ':'Excelファイル（.xlsx）',files));
@@ -97,7 +99,9 @@ function sourceView(card) {
     if (!file || busy) return;
     busy=true; files.disabled=true; review.disabled=true; toggle.disabled=true;
     try { workbook=await openCaseWorkbook(file); sheetIndex=0; message(error); render(); }
-    catch (cause) { showError(cause); }
+    catch (cause) {
+      workbook=null; sheetIndex=0; render(); showError(cause);
+    }
     finally { busy=false; files.disabled=false; review.disabled=false; toggle.disabled=false; }
   });
   if (workbook) {
@@ -136,7 +140,11 @@ function mappingView(card) {
   }
   const preview=button('プレビュー',async()=>{
     if (busy) return;
-    try { rows=prepareImportRows(table,mapping,shared); } catch (cause) { showError(cause); return; }
+    try {
+      rows=prepareImportRows(table,mapping,shared);
+      const request={action:'import',source,cases:rows,planId:planId||null,requestId:'0'.repeat(36)};
+      if (caseImportRequestTooLarge(request)) throw new Error(caseImportTooLargeMessage);
+    } catch (cause) { showError(cause); return; }
     busy=true; preview.disabled=true; back.disabled=true; toggle.disabled=true;
     message(error);
     try { await loadPlans(); }
@@ -210,7 +218,7 @@ function historyView(card) {
     entry.append(element('h3',title,{id:'import-heading-'+item.id,tabindex:'-1'}),element('p',item.total+'件'+(item.hidden?' · 取り消し '+item.hidden+'件':'')
       +(item.plan?' · '+item.plan.name:''),{class:'import-summary'}));
     const available=[];
-    if (item.available && (!item.plan || item.plan.available)) available.push(button('計画へ追加',()=>choosePlan(item)));
+    if (item.available) available.push(button('計画へ追加',()=>choosePlan(item)));
     if (item.hidden<item.total) available.push(button('この取込を取り消す',()=>confirmUndo(item)));
     if (item.hidden) available.push(button('取り消したケースを戻す',()=>restore(item)));
     entry.append(actions(...available));
@@ -248,12 +256,13 @@ async function choosePlan(item) {
   const {form,feedback,cancel}=actionDialog('Activeのケースを計画へ追加');
   form.append(actions(cancel));
   cancel.focus();
-  if (!item.plan) {
+  const locked=item.plan?.available ? item.plan : null;
+  if (!locked) {
     try { await loadPlans(); } catch (cause) { showError(cause,feedback); return; }
   }
   if (!dialog.open || !feedback.isConnected) return;
-  const control=planSelect('',item.plan);
-  if (!item.plan) control.options[0].text='計画を選ぶ';
+  const control=planSelect('',locked);
+  if (!locked) control.options[0].text='計画を選ぶ';
   const add=button(item.available+'件を追加',async()=>{
     if (!control.value) return;
     const result=await change({action:'add',id:item.id,planId:control.value},feedback);

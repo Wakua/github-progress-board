@@ -6,6 +6,12 @@ export const IMPORT_FIELDS = [
 
 const unsupported = message => { throw new Error(message); };
 const textLimit = 1024 * 1024;
+export const CASE_IMPORT_BODY_LIMIT = 4 * 1024 * 1024;
+export const caseImportTooLargeMessage = '取込データが4 MiBを超えています。行を分けるか、共通の手順・期待結果を短くしてください。';
+
+export function caseImportRequestTooLarge(payload) {
+  return new TextEncoder().encode(JSON.stringify(payload)).length > CASE_IMPORT_BODY_LIMIT;
+}
 const aliases = {
   title: ['title','ケース名','観点'], category: ['category','分類'], steps: ['steps','操作手順'],
   expected: ['expected','expected result','確認結果'], preconditions: ['preconditions','前提'],
@@ -14,10 +20,10 @@ const aliases = {
 };
 
 export function readTable(text) {
-  if (text.length > textLimit) unsupported('貼り付けられる表は1 MiBまでです。');
+  if (new TextEncoder().encode(text).length > textLimit) unsupported('貼り付けられる表は1 MiBまでです。');
   const input = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const rows = [];
-  let row = [], cell = '', quoted = false, closed = false;
+  let row = [], cell = '', quoted = false, closed = false, line = 1, rowStart = 1;
   for (let i = 0; i <= input.length; i++) {
     const current = input[i];
     if (quoted) {
@@ -27,7 +33,11 @@ export function readTable(text) {
       else cell += current;
     } else if (current === '\t' || current === '\n' || current === undefined) {
       row.push(cell);
-      if (current !== '\t') { rows.push(row); row = []; }
+      if (current !== '\t') {
+        rows.push({number:rowStart,cells:row});
+        row = [];
+        rowStart = line+1;
+      }
       cell = ''; closed = false;
     } else if (closed) {
       unsupported('引用符の後に余分な文字があります。');
@@ -36,27 +46,34 @@ export function readTable(text) {
     } else {
       cell += current;
     }
+    if (current === '\n') line++;
   }
   return normalizeTable(rows);
 }
 
 export function normalizeTable(rows) {
-  const nonEmpty = rows.filter(row => row.some(cell => cell?.trim()));
+  const nonEmpty = rows.filter(row => row.cells.some(cell => cell?.trim()));
   if (nonEmpty.length < 2) unsupported('1行目に列名、その下にケースの行がある表を選んでください。');
   if (nonEmpty.length > 501) unsupported('一度に取り込めるケースは500件までです。');
-  const width = Math.max(...nonEmpty.map(row => row.length));
+  const width = Math.max(...nonEmpty.map(row => row.cells.length));
   if (width > 50) unsupported('一度に取り込める列は50列までです。');
-  const headers = Array.from({length:width},(_,index)=>nonEmpty[0][index]?.trim() || '列 ' + (index+1));
-  return {headers,rows:nonEmpty.slice(1).map(row=>Array.from({length:width},(_,index)=>row[index] || ''))};
+  const headers = Array.from({length:width},(_,index)=>nonEmpty[0].cells[index]?.trim() || '列 ' + (index+1));
+  const dataRows = nonEmpty.slice(1);
+  return {
+    headers,
+    rows:dataRows.map(row=>Array.from({length:width},(_,index)=>row.cells[index] || '')),
+    rowNumbers:dataRows.map(row=>row.number)
+  };
 }
 
 export function suggestMapping(headers,source) {
+  if (source==='PICT') return headers.map(()=> 'parameters');
   const used = new Set();
   return headers.map(header => {
     const normalized = header.trim().toLowerCase();
     const field = IMPORT_FIELDS.find(([key,label])=>
       key!=='parameters' && !used.has(key) && [label,...(aliases[key]||[])].includes(normalized));
-    if (!field) return source==='PICT'?'parameters':'';
+    if (!field) return '';
     used.add(field[0]);
     return field[0];
   });
@@ -72,6 +89,7 @@ export function prepareImportRows(table, mapping, shared={}) {
   const unique = mapping.filter(key=>key && key!=='parameters');
   if (new Set(unique).size !== unique.length) unsupported('同じ項目に2つ以上の列を割り当てています。');
   return table.rows.map((row,index)=>{
+    const rowNumber = table.rowNumbers[index];
     const values = {};
     const parameters = [];
     for (let column=0; column<mapping.length; column++) {
@@ -79,10 +97,10 @@ export function prepareImportRows(table, mapping, shared={}) {
       if (!key || !field) continue;
       if (key==='parameters') { parameters.push(table.headers[column] + '=' + field); continue; }
       const options = choices[key];
-      if (options && !Object.hasOwn(options,field.toLowerCase())) unsupported((index+2) + '行目の' + IMPORT_FIELDS.find(([id])=>id===key)[1] + 'を確認してください。');
+      if (options && !Object.hasOwn(options,field.toLowerCase())) unsupported(rowNumber + '行目の' + IMPORT_FIELDS.find(([id])=>id===key)[1] + 'を確認してください。');
       values[key] = options ? options[field.toLowerCase()] : field;
     }
-    if (!Object.keys(values).length && !parameters.length) unsupported((index+2) + '行目に取り込む値がありません。');
+    if (!Object.keys(values).length && !parameters.length) unsupported(rowNumber + '行目に取り込む値がありません。');
     values.title ||= parameters.join(' / ').slice(0,500) || '取込ケース ' + (index+1);
     if (parameters.length) values.preconditions = [values.preconditions,...parameters].filter(Boolean).join('\n');
     values.steps ||= shared.steps?.trim() || '';
@@ -90,7 +108,7 @@ export function prepareImportRows(table, mapping, shared={}) {
     values.status = !values.steps || !values.expected ? 'Draft' : values.status || 'Active';
     for (const [key,value] of Object.entries(values)) {
       const limit = {title:500,category:120,reference:2000}[key] || 20000;
-      if (value.length > limit || value.includes('\0')) unsupported((index+2) + '行目の' + IMPORT_FIELDS.find(([id])=>id===key)[1] + 'が長すぎるか、無効な文字を含みます。');
+      if (value.length > limit || value.includes('\0')) unsupported(rowNumber + '行目の' + IMPORT_FIELDS.find(([id])=>id===key)[1] + 'が長すぎるか、無効な文字を含みます。');
     }
     return values;
   });

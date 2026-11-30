@@ -37,7 +37,11 @@ export function listCaseImports(db) {
     SELECT i.id,i.source,i.created_at,i.plan_id,COUNT(m.case_id) total,
       COUNT(m.hidden_at) hidden,
       SUM(CASE WHEN m.hidden_at IS NULL AND json_extract(c.values_json,'$.status')='Active'
-        AND NOT EXISTS (SELECT 1 FROM json_each(p.values_json,'$.caseIds') attached WHERE attached.value='TC-'||m.case_id)
+        AND NOT EXISTS (
+          SELECT 1 FROM json_each(p.values_json,'$.caseIds') attached
+          WHERE attached.value='TC-'||m.case_id AND p.deleted_at IS NULL
+            AND json_extract(p.values_json,'$.state') IN ('Draft','In Progress')
+        )
         THEN 1 ELSE 0 END) available,
       p.deleted_at,json_extract(p.values_json,'$.name') plan_name,json_extract(p.values_json,'$.state') plan_state
     FROM test_case_imports i JOIN test_case_import_members m ON m.import_id=i.id
@@ -58,9 +62,11 @@ function importRecord(db,id) {
   return record;
 }
 
+function canAddCases(plan) { return Boolean(plan && ['Draft','In Progress'].includes(plan.state)); }
+
 function openPlan(db,id) {
   const plan = loadPlan(db,id);
-  if (!plan || !['Draft','In Progress'].includes(plan.state)) fail(planChanged,409);
+  if (!canAddCases(plan)) fail(planChanged,409);
   return plan;
 }
 
@@ -69,6 +75,7 @@ function undoTargets(db,id) {
   const rows = db.prepare(`
     WITH membership AS (
       SELECT p.id plan_id, c.value case_id FROM test_plans p, json_each(p.values_json,'$.caseIds') c
+      WHERE p.deleted_at IS NULL
     )
     SELECT m.case_id,
       EXISTS (SELECT 1 FROM plan_units u WHERE u.case_id=m.case_id AND u.recorded_at IS NOT NULL) recorded,
@@ -77,7 +84,7 @@ function undoTargets(db,id) {
     FROM test_case_import_members m WHERE m.import_id=? AND m.hidden_at IS NULL ORDER BY m.case_id
   `).all(record.plan_id,record.plan_id,id);
   const plan = record.plan_id === null ? null : loadPlan(db,record.plan_id);
-  const editable = plan && ['Draft','In Progress'].includes(plan.state);
+  const editable = canAddCases(plan);
   const eligible = rows.filter(row => !row.recorded && !row.reused && (!row.attached || editable));
   const attached = eligible.filter(row => row.attached).map(row => row.case_id);
   const caseIds = eligible.map(row => row.case_id);
@@ -121,7 +128,7 @@ function importCases(db,input,now) {
 function addToPlan(db,input) {
   const record = importRecord(db,input.id);
   const target = planNumber(input.planId);
-  if (record.plan_id !== null && record.plan_id !== target) fail(planChanged,409);
+  if (record.plan_id !== null && record.plan_id !== target && canAddCases(loadPlan(db,record.plan_id))) fail(planChanged,409);
   const rows = db.prepare(`
     SELECT m.case_id FROM test_case_import_members m JOIN cases c ON c.id=m.case_id
     WHERE m.import_id=? AND m.hidden_at IS NULL AND json_extract(c.values_json,'$.status')='Active'
