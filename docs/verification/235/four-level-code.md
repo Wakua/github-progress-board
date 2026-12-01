@@ -14,8 +14,12 @@
 
 2026-12-02（JST）に、E1〜E3のファイルを含む3ファイルを `node --test tests/test-case-import-model.test.mjs tests/test-case-import-store.test.mjs tests/test-case-api.test.mjs` で実行した。
 23件が成功した。
-E4とE5はテストコードを確認した。
-今回のブラウザー実行結果は未確認である。
+4区分を反映した試行では、E4とE5のテストコードを読んで確認範囲を把握した。
+要求仕様からの見直しでは、E4とE5を含む既存の一括取込ブラウザー試験を、隔離した一時データとChromiumで再実行した。
+2026年12月2日（JST）に、`node --test tests/test-case-import-browser-qa.mjs` の4件が成功した。
+対象版は上記の製品の版と同じである。
+この実行で使ったE4・E5の画面操作と保存側の検証の内訳は[要求と既存試験の対応](requirements.md#要求成功条件既存のシステムテスト)に示す。
+追加のDraftは未実施である。
 
 
 ### テストコードの参照先
