@@ -22,7 +22,11 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   const listId = `case-list-${win.crypto.randomUUID()}`;
   toggle.setAttribute('aria-controls', listId);
   const title = make('h1', 'テストケース'), add = button('＋ ケース', 'primary');
-  toolbar.append(toggle, title, add);
+  if (!mode) {
+    const importCases = button('一括取込');
+    importCases.onclick = () => win.location.assign('/testing/import.html');
+    toolbar.append(toggle, title, importCases, add);
+  }
   const close = button('閉じる');
   if (mode) toolbar.replaceChildren(close);
   if (mode === 'create') toolbar.append(add);
@@ -42,7 +46,7 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   const heading = make('h2'); heading.tabIndex = -1; heading.hidden = !!mode;
   const form = make('form'); form.noValidate = true;
   const fields = make('fieldset');
-  const controls = {}, errors = {};
+  const controls = {}, errors = {}, labels = {};
   function input(name, label, { type = 'input', choices, required = false, rows: lineCount = 3, readonly = false } = {}) {
     const node = choices ? select(choices.map(value => [value, value || '未指定'])) : make(type);
     node.name = name; node.required = required; node.readOnly = readonly;
@@ -52,7 +56,7 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
     controls[name] = node; errors[name] = error;
     node.addEventListener('input', () => editor.edit(name, node.value));
     node.addEventListener('change', () => editor.edit(name, node.value));
-    const wrapper = field(label + (required ? ' *' : ''), node); wrapper.append(error); return wrapper;
+    const wrapper = field(label + (required ? ' *' : ''), node); labels[name] = wrapper.firstChild; wrapper.append(error); return wrapper;
   }
   const top = make('div', undefined, 'case-form-row');
   top.append(input('id', 'ID', { required: true, readonly: true }), input('status', '状態', { choices: CASE_STATES, required: true }), input('category', 'カテゴリ'));
@@ -139,6 +143,11 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
         controls[key].value = value.draft[key];
       }
       heading.textContent = `${value.draft.id}を編集`;
+    }
+    const needsDetails = value.draft?.status !== 'Draft';
+    for (const [name,label] of [['steps','手順'],['expected','期待結果']]) {
+      controls[name].required = needsDetails;
+      labels[name].nodeValue = label + (needsDetails ? ' *' : '');
     }
     fields.disabled = busy; add.disabled = busy || value.phase === 'load-error'; close.disabled = busy;
     if (mode === 'activate') controls.status.disabled = true;
