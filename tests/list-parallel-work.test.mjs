@@ -42,9 +42,14 @@ const options = { projectId: 'P1', milestone: 1, baseDate: '2026-10-05' };
 const report = async (specs, extra) => parallelWork(await scheduleSnapshot(fixture(specs, extra)), options);
 const lines = items => items.map(item => [item.title, ...(item.owner ? [item.owner] : []), ...item.notes].join(' | '));
 
-// ghの代わりに、同じfixtureのRESTとGraphQLの応答を返す。
+// ghの代わりに、同じfixtureのRESTとGraphQLの応答を返す。書き込みの呼び出しがあれば失敗させる。
 const fakeRun = data => async (command, args) => {
-  if (args[3] === 'graphql') return { stdout: JSON.stringify(data.hierarchyPages[0]) };
+  assert.equal(command, 'gh');
+  if (args[3] === 'graphql') {
+    assert.ok(args.some(arg => arg.startsWith('query=') && !/\bmutation\b/.test(arg)), 'GraphQLはqueryだけを送る');
+    return { stdout: JSON.stringify(data.hierarchyPages[0]) };
+  }
+  assert.deepEqual(args.slice(3, 5), ['--method', 'GET']);
   const route = args.at(-1);
   const pages = route.includes('/issues?') ? data.issuePages : route.includes('/pulls?') ? data.pullPages : data.milestonePages;
   return { stdout: JSON.stringify(pages[0]) };
@@ -82,7 +87,7 @@ test('コマンドは、ゴール、期日、取得時点を先頭に、着手�
     '- #5 作業5　担当: Claude　前提: #3、#4（進捗100%）',
     '- #6 作業6　担当: Claude　開始日: 2026-10-12',
     '',
-    '## 受入などを待つ（作業進捗率100%） 1件',
+    '## 受入などを待つ 1件',
     '- #4 作業4　担当: Claude',
     '',
     '## 判断できない 1件',

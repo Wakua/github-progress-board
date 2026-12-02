@@ -31,6 +31,7 @@ node scripts/list-parallel-work.mjs --repo owner/repository --project-id PVT_exa
 一覧に載るのは、マイルストーンの末端の作業と、その前提になる未完了の作業である。
 前提は、[ガントの日程計算](milestone-gantt-calculation.md)と同じく、親Issueの前提と集約Issueの子まで展開する。
 マイルストーンの完了した作業は、件数だけを出す。
+閉じたマイルストーンは、区分を出さずに閉じていることだけを示す。
 
 - 着手できる作業と作業中の作業にガントの日程がないときは、「日程なし」と理由を添える。
 - `仕様`ラベルのIssueには、「仕様の決定」と添える。
@@ -47,7 +48,7 @@ node scripts/list-parallel-work.mjs --repo owner/repository --project-id PVT_exa
 | 作業進捗率が100% | 受入などを待つ |
 | 前提が循環している | 判断できない |
 | 未完了の前提がある | 待っている |
-| Projectに未登録、Statusが`Todo`・`In Progress`以外、作業進捗率が未入力・不正、前提を確認しきれない | 判断できない |
+| Projectに未登録か取得できていない、Statusが`Todo`・`In Progress`以外、作業進捗率が未入力・不正、前提を確認しきれない | 判断できない |
 | Statusが`Todo`で、Iterationの開始日が今日（日本時間）より後 | 待っている |
 | Statusが`In Progress` | 作業中 |
 | Statusが`Todo` | 着手できる |

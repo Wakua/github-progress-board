@@ -10,7 +10,7 @@ import { todayInTokyo } from '../dist/engine.mjs';
 
 const USAGE = '使い方: node scripts/list-parallel-work.mjs --repo owner/repository --project-id <ProjectのID> --milestone <番号>';
 const SECTIONS = [['ready', '着手できる'], ['active', '作業中'], ['waiting', '待っている'],
-  ['acceptance', '受入などを待つ（作業進捗率100%）'], ['unknown', '判断できない']];
+  ['acceptance', '受入などを待つ'], ['unknown', '判断できない']];
 const SOURCE_PROBLEMS = { unselected: '対象repository外で、Projectの指定がない', 'not-member': '指定したProjectに未登録', unavailable: 'Projectを取得できていない' };
 // 日程計算の診断のうち、前提を全件たどれていないことを示す項目。
 const LINK_FIELDS = ['blockedBy', 'children', 'parent', 'issue'];
