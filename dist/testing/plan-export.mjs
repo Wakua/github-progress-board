@@ -1,20 +1,25 @@
 import { createWorkbook } from './plan-workbook.mjs';
+import { caseHasInstructions, planCaseIncomplete, planHasIncompleteCases } from './plan-model.mjs';
 
 const workbookType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const planExportUnavailable = '対象バージョン・実施条件・ケースがそろい、結果を記録していない計画だけ書き出せます。';
 
-export function canExportPlan(plan) {
+export function canExportPlan(plan,cases) {
   return !!plan && ['Draft', 'In Progress'].includes(plan.state) &&
+    !!plan.version?.trim() &&
     plan.caseIds.length > 0 && plan.conditions.length > 0 &&
     plan.results.length === plan.caseIds.length * plan.conditions.length &&
-    plan.results.every(result => result.status === 'Not Run' && result.recordedAt === null);
+    plan.results.every(result => result.status === 'Not Run' && result.recordedAt === null) &&
+    (!cases || !planHasIncompleteCases(plan,cases));
 }
 
 function exportContents(plan, cases) {
-  if (!canExportPlan(plan)) throw new Error('結果を記録していない計画だけ書き出せます。');
+  if (!canExportPlan(plan)) throw new Error(planExportUnavailable);
   const byId = new Map(cases.map(testCase => [testCase.id, testCase]));
   const caseSections = plan.caseIds.map(id => {
     const testCase = byId.get(id);
     if (!testCase) throw new Error(`${id} が見つかりません。計画を再取得してください。`);
+    if (!caseHasInstructions(testCase)) throw new Error(planCaseIncomplete);
     return {
       heading: `${id}　${testCase.title}`,
       fields: [

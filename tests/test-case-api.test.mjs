@@ -55,6 +55,30 @@ test('initialization failure is reported safely and can recover without stopping
   const response=await f.request('/api/testing/cases');assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:'store_unavailable'});
   assert.equal((await f.request('/')).status,200);rmSync(path.join(f.dir,'testing'));assert.deepEqual(await f.repository.load(),{cases:[],categories:[]});
 });
+test('case imports and undo preview use the real API boundary',async t=>{
+  const f=await fixture(t), repository=f.repository;
+  const request={action:'import',source:'Excel',cases:[{status:'Draft',title:'空欄のある観点'}],planId:null,requestId:'import'};
+  const batch=await repository.saveImport(request);
+  const [history]=(await repository.loadImports()).imports;
+  assert.equal(history.id,batch.id);
+  const preview=await repository.previewUndo(batch.id);
+  assert.equal(preview.count,1);
+  const url='/api/testing/case-imports';
+  const options={method:'POST',headers:{'Content-Type':'application/json',origin:'https://other.example'},body:JSON.stringify(request)};
+  assert.equal((await f.request(url,options)).status,403);
+  assert.equal((await f.request('/testing/import.html')).status,200);
+});
+test('oversized case import has a distinct API error and leaves data unchanged',async t=>{
+  const f=await fixture(t), url='/api/testing/case-imports';
+  const response=await f.request(url,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({cases:['確'.repeat(Math.ceil(4*1024*1024/3))]})
+  });
+  assert.equal(response.status,413);
+  assert.deepEqual(await response.json(),{error:'case_import_too_large'});
+  assert.deepEqual(await f.repository.loadImports(),{imports:[]});
+});
+
 test('test DB cannot be created inside the public assets directory',async t=>{
   const dir=mkdtempSync(path.join(tmpdir(),'test-public-'));mkdirSync(path.join(dir,'dist'));const server=createProgressServer({repositories:[],root:path.join(dir,'dist'),dataDir:path.join(dir,'bugs'),testDataDir:path.join(dir,'dist','data')});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));await server.bugClosed;rmSync(dir,{recursive:true,force:true});});

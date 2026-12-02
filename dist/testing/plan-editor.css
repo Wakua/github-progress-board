@@ -8,3 +8,38 @@
  .results td:first-child{overflow-wrap:anywhere}
  .admin{flex-wrap:wrap}.plan-navigation{padding:12px 16px 0;gap:16px;flex-wrap:wrap}
 }
+
+.plan-case-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.os-field {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+#plan-case-modal {
+  padding: clamp(12px, 3vw, 24px);
+}
+#plan-case-editor {
+  padding: 0;
+}
+#plan-case-editor .case-toolbar {
+  position: static;
+  justify-content: flex-end;
+  padding: 0;
+  margin-bottom: 12px;
+  background: transparent;
+}
+#plan-case-editor .case-list {
+  position: static;
+  margin-bottom: 0;
+}
+#plan-case-editor .case-editor {
+  padding: clamp(10px, 2vw, 16px);
+}
+#plan-case-editor .case-editor > .case-meta:empty {
+  display: none;
+}

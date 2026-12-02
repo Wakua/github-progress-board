@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { TestStoreError } from './test-errors.mjs';
-import { PLAN_FIELDS,PLAN_STATES,validatePlan,counts } from '../dist/testing/plan-model.mjs';
+import { PLAN_FIELDS,PLAN_STATES,validatePlan,counts,planValues,caseHasInstructions } from '../dist/testing/plan-model.mjs';
 const fail=(code='invalid_plan',status=400,current)=>{throw new TestStoreError(status,code,current);};
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v,max=500)=>typeof v==='string'&&v.length<=max&&!v.includes('\0');
@@ -35,16 +35,16 @@ function values(input) {
     const date=new Date(input[key]);
     if(!/^\d{4}-\d{2}-\d{2}$/.test(input[key])||!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==input[key])fail();
   }
-  if(!Array.isArray(input.conditions)||input.conditions.length<1||input.conditions.length>20)fail();
+  if(!Array.isArray(input.conditions)||input.conditions.length>20)fail();
   for(const e of input.conditions)if(!object(e)||Object.keys(e).sort().join()!=='id,model,os,version'||!token(e.id)||!['os','version','model'].every(k=>text(e[k],200)))fail();
   if(new Set(input.conditions.map(e=>e.id)).size!==input.conditions.length)fail();
-  if(!Array.isArray(input.caseIds)||input.caseIds.length<1||input.caseIds.length>500||input.caseIds.some(id=>typeof id!=='string'||!/^TC-[1-9]\d{0,9}$/.test(id))||new Set(input.caseIds).size!==input.caseIds.length)fail();
+  if(!Array.isArray(input.caseIds)||input.caseIds.length>500||input.caseIds.some(id=>typeof id!=='string'||!/^TC-[1-9]\d{0,9}$/.test(id))||new Set(input.caseIds).size!==input.caseIds.length)fail();
   if(!object(input.assignees)||Object.entries(input.assignees).some(([id,v])=>!input.caseIds.includes(id)||!text(v,200)))fail();
   const next=Object.fromEntries(PLAN_FIELDS.map(k=>[k,structuredClone(input[k])]));
   for(const key of ['name','version','build','owner','issue'])next[key]=next[key].trim();
   next.conditions=next.conditions.map(e=>({id:e.id,os:e.os.trim(),version:e.version.trim(),model:e.model.trim()}));
   next.assignees=Object.fromEntries(Object.entries(next.assignees).sort().map(([id,v])=>[id,v.trim()]));
-  if(validatePlan(next))fail();return next;
+  if(validatePlan(next,{allowEmptyCases:true}))fail();return next;
 }
 function packet(input) {
   if(!object(input)||Object.keys(input).sort().join()!=='acknowledgeWarnings,action,requestId,revision,values'||!['save','delete'].includes(input.action)||typeof input.acknowledgeWarnings!=='boolean'||!token(input.requestId))fail();
@@ -66,24 +66,46 @@ export function loadPlans(db) {
 }
 export function newPlan(db) { return {id:`TP-${db.prepare('INSERT INTO plan_ids DEFAULT VALUES').run().lastInsertRowid}`}; }
 function events(before,next) {
-  if(!before)return ['計画を作成',`ケースを追加：${next.caseIds.join('、')}`,`実施条件を設定：${next.conditions.map(e=>`${e.os} ${e.version} / ${e.model}`).join('、')}`];
+  if(!before){
+    const created=['計画を作成'];
+    if(next.caseIds.length)created.push(`ケースを追加：${next.caseIds.join('、')}`);
+    if(next.conditions.length)created.push(`実施条件を設定：${next.conditions.map(e=>`${e.os} ${e.version} / ${e.model}`).join('、')}`);
+    return created;
+  }
   const out=[],added=next.caseIds.filter(id=>!before.caseIds.includes(id)),removed=before.caseIds.filter(id=>!next.caseIds.includes(id));
   if(added.length)out.push(`ケースを追加：${added.join('、')}`);
   if(removed.length)out.push(`ケースを除外：${removed.join('、')}`);
   if(!same(before.conditions,next.conditions))out.push('実施条件を変更');
-  if(before.version!==next.version)out.push(`対象バージョンを変更：${before.version} → ${next.version}`);
+  if(before.version!==next.version)out.push(before.version
+    ? `対象バージョンを変更：${before.version} → ${next.version}`
+    : `対象バージョンを設定：${next.version}`);
   if(before.state!==next.state)out.push(next.state==='Completed'?'計画を完了':['Completed','Archived'].includes(before.state)&&next.state==='In Progress'?'計画を再開':`状態を変更：${before.state} → ${next.state}`);
   if(!same(before.assignees,next.assignees))out.push('計画内の担当者を変更');
   if(['name','build','owner','purpose','start','end','issue'].some(k=>before[k]!==next[k]))out.push('計画の項目を変更');
   return out.length?out:['計画を保存'];
 }
 export function savePlan(db,input) {
-  const p=packet(input),v=p.values,id=number(v.id);
-  const fingerprint=createHash('sha256').update(JSON.stringify([p.action,v,p.revision,p.acknowledgeWarnings])).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
+    const result=writePlan(db,input);
+    db.exec('COMMIT');
+    return result;
+  }catch(error){db.exec('ROLLBACK');throw error;}
+}
+
+// Imports already have a write transaction. Apply the same revision, result and history checks.
+export function replaceImportedPlanCases(db,plan,caseIds) {
+  const values=planValues(plan);
+  values.caseIds=caseIds;
+  values.assignees=Object.fromEntries(Object.entries(values.assignees).filter(([id])=>caseIds.includes(id)));
+  return writePlan(db,{values,revision:plan.revision,requestId:randomUUID(),action:'save',acknowledgeWarnings:false},true);
+}
+
+function writePlan(db,input,allowEmptyImport=false) {
+    const p=packet(input),v=p.values,id=number(v.id);
+    const fingerprint=createHash('sha256').update(JSON.stringify([p.action,v,p.revision,p.acknowledgeWarnings])).digest('hex');
     const receipt=db.prepare('SELECT * FROM plan_receipts WHERE request_id=?').get(p.requestId);
-    if(receipt){if(receipt.fingerprint!==fingerprint)fail('request_reused',409);db.exec('COMMIT');return JSON.parse(receipt.response_json);}
+    if(receipt){if(receipt.fingerprint!==fingerprint)fail('request_reused',409);return JSON.parse(receipt.response_json);}
     const stored=db.prepare('SELECT * FROM test_plans WHERE id=?').get(id),current=loadPlan(db,id);
     if(stored?.deleted_at)fail('plan_deleted',409);
     if((current?.revision??null)!==p.revision)fail('plan_conflict',409,current);
@@ -98,6 +120,9 @@ export function savePlan(db,input) {
       response={id:v.id,deleted:true,revision};
     }else{
       if(!current&&v.state!=='Draft')fail();
+      if(v.state!=='Draft'&&!v.caseIds.length) {
+        if(v.state!=='In Progress'||current?.state!=='In Progress'||(current.caseIds.length&&!allowEmptyImport))fail();
+      }
       if(current){
         // 記録済み条件の書換え・ID差替えも、除外による結果破棄と同じ境界で拒否する。
         for(const r of current.results.filter(r=>r.recordedAt!==null)){
@@ -108,7 +133,16 @@ export function savePlan(db,input) {
         if(current.state==='Archived'&&v.state!=='Archived')fail('invalid_transition',409,current);
         if(v.state==='Archived'&&!['Completed','Archived'].includes(current.state))fail('invalid_transition',409,current);
       }
-      for(const caseId of v.caseIds){const row=db.prepare('SELECT values_json FROM cases WHERE id=?').get(number(caseId));if(!row)fail('case_missing',409,current);if(!current?.caseIds.includes(caseId)&&JSON.parse(row.values_json).status!=='Active')fail('case_not_active',409,current);}
+      const readCase=db.prepare(`SELECT values_json, EXISTS (
+        SELECT 1 FROM test_case_import_members m WHERE m.case_id=cases.id AND m.hidden_at IS NOT NULL
+      ) hidden FROM cases WHERE id=?`);
+      for(const caseId of v.caseIds){
+        const row=readCase.get(number(caseId));
+        if(!row||row.hidden)fail('case_missing',409,current);
+        const testCase=JSON.parse(row.values_json);
+        if(!current?.caseIds.includes(caseId)&&testCase.status!=='Active')fail('case_not_active',409,current);
+        if(v.state==='In Progress'&&current?.state!=='In Progress'&&!caseHasInstructions(testCase))fail('case_incomplete',409,current);
+      }
       if(current)db.prepare('UPDATE test_plans SET values_json=?,revision=?,updated_at=? WHERE id=?').run(JSON.stringify(v),revision,now,id);
       else db.prepare('INSERT INTO test_plans(id,values_json,revision,created_at,updated_at) VALUES(?,?,?,?,?)').run(id,JSON.stringify(v),revision,now,now);
       const wanted=new Set();
@@ -124,6 +158,5 @@ export function savePlan(db,input) {
       response=loadPlan(db,id);
     }
     db.prepare('INSERT INTO plan_receipts VALUES(?,?,?)').run(p.requestId,fingerprint,JSON.stringify(response));
-    db.exec('COMMIT');return response;
-  }catch(error){db.exec('ROLLBACK');throw error;}
+    return response;
 }
