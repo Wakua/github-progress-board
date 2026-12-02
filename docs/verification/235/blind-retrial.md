@@ -3,6 +3,7 @@
 対象は、一括取込の取り消しについて、ブラインドレビューで見つかった3点である。
 元の製品仕様は 9116fb693a5c5a485f0ce53a75fc5335c3fe16fb、既存ケースとブラインドレビューの対象版は c5daedae059013be7e8282868da309334dfe35b3。
 ケース設計の採否は、4要求を検証できるかで判断する。
+この記録で扱うのはケース生成の試行である。[後に実施した製品試験](design-coverage.md#製品試験の結果)
 
 ## スキルの変更
 
@@ -66,7 +67,7 @@ E2・E5の既存の照合は結果状態までで、準備した実施者と日�
 現行版では計画の読み出しに実施者・日時が含まれるため、画面で読めない場合は結合側のE2の確認案で、同じケースと実施条件から取得した値を比較する。
 既存の結果履歴については、用意できる場合に、同じ履歴項目の記録者、日時、変更前後の結果を比べる。
 現行版で結果履歴の準備と確認に使える経路は未確認であり、計画の変更履歴は別の記録として扱う。
-既存試験の追加と実行はこの設計レビューの後工程である。[結果の履歴](https://github.com/Wakua/github-progress-board/blob/9116fb693a5c5a485f0ce53a75fc5335c3fe16fb/docs/test-management.md#履歴)・[計画の読み出しと結果入力の範囲](https://github.com/Wakua/github-progress-board/blob/9116fb693a5c5a485f0ce53a75fc5335c3fe16fb/docs/test-plan-editor.md#保存の内部契約)・[E2・E5の参照先](four-level-code.md)
+後の製品試験では実施者・日時と計画履歴の保持を確認した。結果訂正履歴の確認は #172 に引き継いだ。[結果の履歴](https://github.com/Wakua/github-progress-board/blob/9116fb693a5c5a485f0ce53a75fc5335c3fe16fb/docs/test-management.md#履歴)・[計画の読み出しと結果入力の範囲](https://github.com/Wakua/github-progress-board/blob/9116fb693a5c5a485f0ce53a75fc5335c3fe16fb/docs/test-plan-editor.md#保存の内部契約)・[E2・E5の参照先](four-level-code.md)
 
 ### 確認後に結果だけが変わる場合
 
@@ -78,7 +79,7 @@ I-D01の水準Bでは、Aが取消確認を開いた時点で、1件を取込先
 結合の既存試験E2は、別計画への追加と結果記録を両方行ってから古い確認値の拒否を確かめている。
 結果記録だけの水準をE2に加える場合は、変更後の区分と古い確認値の拒否を直接確認する。
 現行版の結果記録の準備にはE2の専用DBに架空結果を配置する方法を使う。
-I-D01で取消確認と組み合わせる準備は未実施である。[E2の確認箇所](https://github.com/Wakua/github-progress-board/blob/9116fb693a5c5a485f0ce53a75fc5335c3fe16fb/tests/test-case-import-store.test.mjs#L74-L91)
+後の製品試験では、専用DBで結果だけを変え、画面が再確認を求めることを確かめた。[E2の確認箇所](https://github.com/Wakua/github-progress-board/blob/9116fb693a5c5a485f0ce53a75fc5335c3fe16fb/tests/test-case-import-store.test.mjs#L74-L91)
 
 ### 手順と期待結果が空欄のDraftの復元
 
