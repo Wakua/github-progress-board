@@ -29,7 +29,7 @@ function scheduleProblem({ field, code }) {
   return name ? name + (code === 'missing-value' ? '未設定' : 'が不正') : '日付を計算できない';
 }
 
-export function parallelWork(snapshot, { projectId, milestone: number, baseDate = todayInTokyo() }) {
+function milestoneWork(snapshot, { projectId, milestone: number, baseDate = todayInTokyo() }) {
   const model = releaseGanttModel(snapshot, { selectedProjectId: projectId, baseDate });
   if (!model.result) {
     const known = model.projects.map(p => `${p.id}（${p.title}）`).join('、');
@@ -64,9 +64,9 @@ export function parallelWork(snapshot, { projectId, milestone: number, baseDate 
     const issue = issues.get(key), planning = issue.planning, target = milestone.targetTaskKeys.includes(key);
     if (issue.completion.value === 'done') { if (target) report.done++; continue; }
     const task = tasks.get(key), direct = task.directDiagnosticIds.map(id => diagnostics.get(id));
-    const item = { title: issue.title, owner: planning.sourceProblem ? null : planning.owner.value || '未設定', notes: specs.has(key) ? ['仕様の決定'] : [] };
+    const item = { key, title: issue.title, owner: planning.sourceProblem ? null : planning.owner.value || '未設定', notes: specs.has(key) ? ['仕様の決定'] : [] };
     const add = section => { if (!target) item.notes.push('マイルストーン外の前提'); report[section].push(item); };
-    const unknown = reasons => { item.notes.push(`理由: ${reasons.join('、')}`); add('unknown'); };
+    const unknown = reasons => { item.reasons = reasons; item.notes.push(`理由: ${reasons.join('、')}`); add('unknown'); };
     if (issue.completion.value === 'unknown') { unknown(issue.completion.reasons); continue; }
     if (validWorkProgress(planning.workProgressPercent) && planning.workProgressPercent.value === 100) { add('acceptance'); continue; }
     if (direct.some(d => d.code === 'dependency-cycle')) { unknown(['前提が循環している']); continue; }
@@ -89,7 +89,11 @@ export function parallelWork(snapshot, { projectId, milestone: number, baseDate 
     if (task.earliestStart === null) item.notes.push(`日程なし: ${task.diagnosticIds.map(id => scheduleProblem(diagnostics.get(id))).join('、')}`);
     add(status === 'In Progress' ? 'active' : 'ready');
   }
-  return report;
+  return { report, result, milestone };
+}
+
+export function parallelWork(snapshot, options) {
+  return milestoneWork(snapshot, options).report;
 }
 
 export function formatParallelWork(report) {
@@ -109,13 +113,21 @@ export function formatParallelWork(report) {
   return [...lines, '', `完了 ${report.done}件`].join('\n');
 }
 
-export async function main(args = process.argv.slice(2), { run, now = Date.now } = {}) {
+export async function readMilestoneWork(args, usage, { run, now = Date.now } = {}) {
   const { values } = parseArgs({ args, strict: true, options: { repo: { type: 'string' }, 'project-id': { type: 'string' }, milestone: { type: 'string' } } });
   const repositories = parseRepositoryList(values.repo);
-  if (repositories.length !== 1 || !values['project-id'] || !/^[1-9]\d*$/.test(values.milestone ?? '')) throw new Error(USAGE);
+  if (repositories.length !== 1 || !values['project-id'] || !/^[1-9]\d*$/.test(values.milestone ?? '')) throw new Error(usage);
   const refresher = createGithubRefresher({ repositories, now, ...(run ? { run } : {}) });
   const snapshot = await refresher.refresh(repositoryKey(repositories[0]));
-  return formatParallelWork(parallelWork(snapshot, { projectId: values['project-id'], milestone: Number(values.milestone), baseDate: todayInTokyo(new Date(now())) }));
+  return milestoneWork(snapshot, {
+    projectId: values['project-id'], milestone: Number(values.milestone),
+    baseDate: todayInTokyo(new Date(snapshot.fetchedAt)),
+  });
+}
+
+export async function main(args = process.argv.slice(2), options) {
+  const { report } = await readMilestoneWork(args, USAGE, options);
+  return formatParallelWork(report);
 }
 
 export function errorMessage(error) {
