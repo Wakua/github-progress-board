@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { main as ganttSummary } from '../scripts/gantt-summary.mjs';
+import { releaseGanttModel } from '../dist/release-gantt-model.mjs';
 import { main, parallelWork, formatParallelWork, errorMessage } from '../scripts/list-parallel-work.mjs';
 import { RefreshError } from '../scripts/local-github-refresh.mjs';
 import { hierarchyFixture } from './local-github-fixture.mjs';
@@ -169,4 +171,80 @@ test('閉じたマイルストーンは区分を出さず、指定の誤りと�
   assert.equal(failure, 'GitHubから取得できませんでした（gh_unavailable）。');
   assert.equal(errorMessage(new Error('指定の誤り')), '指定の誤り');
   assert.equal(errorMessage(new RefreshError('rate_limited', now)), 'GitHubから取得できませんでした（rate_limited、再開: 2026-10-05T00:00:00.000Z）。');
+});
+
+test('JSONは同じsnapshotのガントの完了位置・下限・クリティカルパスと、着手できるIssueを返す', async () => {
+  const data = fixture([
+    { number: 1 },
+    { number: 2, milestone: true, fields: { estimate: 0.5 } },
+    { number: 3, milestone: true, blockers: [1, 2] },
+    { number: 4, fields: { estimate: null } },
+  ], { dueOn: '2026-10-05T00:00:00Z' });
+  const line = await ganttSummary(args, { run: fakeRun(data), now: () => now });
+  assert.doesNotMatch(line, /[\r\n]/);
+  const snapshot = await scheduleSnapshot(data);
+  const { result } = releaseGanttModel(snapshot, { selectedProjectId: options.projectId, baseDate: options.baseDate });
+  const milestone = result.milestones[0];
+  const ref = key => key.replace(repo + '/issues/', 'qa-local/board#');
+  assert.deepEqual(JSON.parse(line), {
+    fetchedAt: new Date(now).toISOString(),
+    dueDate: milestone.dueDate,
+    completionForecast: {
+      state: 'calculated', dependencyFinish: milestone.finish,
+      minimumWorkdays: milestone.completionBounds.bound.days, overdueWorkdays: milestone.completionBounds.overdue.days,
+    },
+    readyIssues: [
+      { issue: 'qa-local/board#1', title: '#1 作業1', owner: 'Claude' },
+      { issue: 'qa-local/board#2', title: '#2 作業2', owner: 'Claude' },
+    ],
+    criticalPath: {
+      issues: milestone.criticalTaskKeys.map(ref),
+      dependencies: result.edges.filter(edge => milestone.criticalEdgeIds.includes(edge.id)).map(edge => [ref(edge.from), ref(edge.to)]),
+    },
+    missingInformation: { schedule: [], workload: [], start: [] },
+  });
+});
+
+test('JSONは日程・担当別の下限・着手可否の不足を返し、日程がないときにも着手候補を残す', async () => {
+  const data = fixture([
+    { number: 1, milestone: true, fields: { estimate: null } },
+    { number: 2, milestone: true, fields: { status: null, owner: null } },
+    { number: 3, milestone: true, blockers: [4] },
+    { number: 4, milestone: true, blockers: [3] },
+  ], { dueOn: null });
+  const summary = JSON.parse(await ganttSummary(args, { run: fakeRun(data), now: () => now }));
+  assert.equal(summary.dueDate, null);
+  assert.deepEqual(summary.completionForecast, {
+    state: 'incomplete', dependencyFinish: null, minimumWorkdays: 2, overdueWorkdays: null,
+  });
+  assert.deepEqual(summary.readyIssues, [{ issue: 'qa-local/board#1', title: '#1 作業1', owner: 'Claude' }]);
+  assert.equal(summary.criticalPath, null);
+  assert.deepEqual(summary.missingInformation, {
+    schedule: [
+      { target: 'qa-local/board#1', field: 'estimatePoints', code: 'missing-value' },
+      { target: 'qa-local/board#3', field: 'blockedBy', code: 'dependency-cycle', issues: ['qa-local/board#3', 'qa-local/board#4'] },
+      { target: 'qa-local/board/milestone/1', field: 'dueDate', code: 'missing-value' },
+    ],
+    workload: [
+      { issue: 'qa-local/board#1', reasons: ['remaining-work-unknown'] },
+      { issue: 'qa-local/board#2', reasons: ['owner-unknown'] },
+    ],
+    start: [
+      { issue: 'qa-local/board#2', reasons: ['Status未設定'] },
+      { issue: 'qa-local/board#3', reasons: ['前提が循環している'] },
+      { issue: 'qa-local/board#4', reasons: ['前提が循環している'] },
+    ],
+  });
+});
+
+test('閉じたマイルストーンのJSONに着手候補と将来日程を含めず、指定不足に新しいコマンドの使い方を返す', async () => {
+  const data = fixture([{ number: 1, milestone: true }], { milestoneState: 'closed' });
+  const summary = JSON.parse(await ganttSummary(args, { run: fakeRun(data), now: () => now }));
+  assert.deepEqual(summary.completionForecast, {
+    state: 'excluded', dependencyFinish: null, minimumWorkdays: null, overdueWorkdays: null,
+  });
+  assert.deepEqual(summary.readyIssues, []);
+  assert.equal(summary.criticalPath, null);
+  assert.deepEqual(summary.missingInformation, { schedule: [], workload: [], start: [] });
+  await assert.rejects(ganttSummary([], { run: async () => assert.fail('取得しない') }), /使い方: node scripts\/gantt-summary.mjs/);
 });
