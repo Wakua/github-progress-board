@@ -31,6 +31,8 @@ PowerShellの環境変数は、そのウィンドウを閉じるまで残る。
 
 検証には次のコマンドを使う。
 各検証の対象、ブラウザ検証、クラウド用ビルドは[開発と検証](docs/development.md#検証手順)を参照する。
+Windowsで24系を使う場合は24.16.0以降にする。
+それより前の版は、試験中のTCP接続でNodeが強制終了することがある（[修正](https://github.com/nodejs/node/pull/62561)）。
 
 ```sh
 npm test
