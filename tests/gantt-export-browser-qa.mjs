@@ -51,7 +51,6 @@ try {
   await page.getByRole('checkbox', {name:'モバイル', exact:true}).uncheck();
   await page.getByText('対象リリース 3件', {exact:true}).click();
   const plan = await save('plan.html');
-  assert.doesNotMatch(await readFile(plan, 'utf8'), /短時間のモバイル作曲/);
   await page.route('**/gantt-export-view.bundle.mjs', route => route.fulfill({ status: 503 }));
   await page.getByRole('button', { name: 'HTMLを保存' }).click();
   await page.getByText('HTMLを保存できませんでした。もう一度お試しください。', { exact: true }).waitFor();

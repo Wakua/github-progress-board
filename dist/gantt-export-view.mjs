@@ -1,3 +1,4 @@
+import { filterGanttGroups } from './gantt-export-data.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 
@@ -41,27 +42,12 @@ const view = {
   },
 };
 
-function matchingGroups(entries, query, ownerIndex) {
-  const matches = [];
-  for (const entry of entries) {
-    if (entry.task) {
-      const issue = source.get(entry.key);
-      const taskOwner = issue?.planning.owner.value ?? null;
-      const ownerMatches = ownerIndex === '' || taskOwner === ownerNames[Number(ownerIndex)];
-      if (ownerMatches && (issue?.title ?? entry.key).toLocaleLowerCase('ja').includes(query)) matches.push(entry);
-    } else {
-      const children = matchingGroups(entry.children, query, ownerIndex);
-      if (children.length) matches.push({ ...entry, children });
-    }
-  }
-  return matches;
-}
-
 let controller;
 function draw() {
-  const query = search.value.trim().toLocaleLowerCase('ja');
-  const filtered = Boolean(query || owner.value !== '');
-  const visible = filtered ? matchingGroups(groups, query, owner.value) : groups;
+  const query = search.value.trim();
+  const selectedOwner = owner.value === '' ? undefined : ownerNames[Number(owner.value)];
+  const filtered = Boolean(query || selectedOwner !== undefined);
+  const visible = filtered ? filterGanttGroups(groups, source, query, selectedOwner) : groups;
   controller?.destroy();
   controller = null;
   chart.classList.remove('goals-only');
