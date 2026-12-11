@@ -1,6 +1,6 @@
 import { skipHtml } from '../dist/release-lifecycle.mjs';
 
-// AGENTS.md specifies a standalone Refs or Closes line in the PR body.
+// Read the issue references documented in the pull request template.
 function* issueReferences(body) {
   if (typeof body !== 'string') return;
   const html = [];
@@ -23,13 +23,13 @@ function* issueReferences(body) {
 }
 
 export function mainMergedIssueKeys(repositoryUrl, pullRequests) {
-  const merged = new Set(), open = new Set();
+  const merged = new Set(), unmerged = new Set();
   const prefix = repositoryUrl.toLowerCase() + '/issues/';
   for (const pr of pullRequests) {
     if (pr.base.ref !== 'main') continue;
-    const keys = pr.state === 'open' ? open : pr.merged_at ? merged : null;
-    if (keys) for (const number of issueReferences(pr.body)) keys.add(prefix + number);
+    const keys = pr.merged_at ? merged : unmerged;
+    for (const number of issueReferences(pr.body)) keys.add(prefix + number);
   }
-  for (const key of open) merged.delete(key);
+  for (const key of unmerged) merged.delete(key);
   return merged;
 }

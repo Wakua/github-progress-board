@@ -140,6 +140,24 @@ test('コマンドは100%かつmainにマージ済みの前提を着手可否に
   assert.match(output, /完了 0件$/);
 });
 
+test('部分PRだけをmainにマージし、最後のPRを未マージで閉じた前提を待つ', async () => {
+  const data = fixture([
+    { number: 1, fields: { status: 'In Progress', progress: 100 } },
+    { number: 2, milestone: true, blockers: [1] },
+  ]);
+  const finalClosedAt = '2026-10-03T12:00:00Z';
+  data.pullPages[0].push(pullRequest(3, '部分実装\n\nRefs #1'), {
+    ...pullRequest(4, '残りの実装\n\nRefs #1', { mergedAt: null }),
+    updated_at: finalClosedAt, closed_at: finalClosedAt,
+  });
+  data.issuePages[0].push({ number: 3, pull_request: {} }, { number: 4, pull_request: {} });
+
+  const output = await main(args, { run: fakeRun(data), now: () => now });
+  assert.match(output, /## 着手できる 0件\n/);
+  assert.match(output, /## 待っている 1件\n- #2 作業2　担当: Claude　前提: #1（進捗100%・mainへの取り込み確認待ち）\n/);
+  assert.match(output, /## 受入などを待つ 1件\n- #1 作業1/);
+});
+
 test('親の前提とマイルストーン外の前提を引き継ぎ、仕様の決定、作業中、先の開始日を添える', async () => {
   const result = await report([
     { number: 10, blockers: [20] },
