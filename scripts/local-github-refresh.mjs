@@ -45,6 +45,7 @@ function limitedUntil({ status, headers, data, stderr }, at) {
   if (after > 0) times.push(at + after * 1000);
   return Math.max(at + 1000, times.length ? Math.max(...times) : at + RATE_LIMIT_FALLBACK_MS);
 }
+// onPullRequests runs once per successful fetch. Concurrent callers and cache hits reuse the snapshot without calling it again.
 export function createGithubRefresher({ repositories: urls = configuredRepositories(), run = runFile, now = Date.now, timeoutMs = 90000, commandTimeoutMs = 20000, cacheMs = 15000, reserve = GRAPHQL_RESERVE, onPullRequests } = {}) {
   const repositories = new Map(urls.map(url => [repositoryKey(url), url]));
   const cache = new Map();

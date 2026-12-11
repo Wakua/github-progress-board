@@ -103,22 +103,37 @@ test('コマンドは、ゴール、期日、取得時点を先頭に、着手�
   ].join('\n'));
 });
 
-test('mainにマージ済みのPRの明示参照を使い、同じIssueを参照するmain向けの開いたPRがあれば除く', () => {
+test('mainにマージしたClosesを使い、同じIssueを閉じるmain向けの未マージPRがあれば除く', () => {
   const prs = [
     pullRequest(180, '## 目的\r\n\r\n- #171\r\n\r\nRefs #171\r\nCloses #173\r\n'),
-    pullRequest(181, 'Refs #174', { branch: 'trial' }),
-    pullRequest(182, 'Refs #175', { mergedAt: null }),
-    pullRequest(183, 'Refs #176'),
-    pullRequest(184, 'Refs #176', { state: 'open', mergedAt: null }),
-    pullRequest(185, 'Refs #171', { branch: 'trial', state: 'open', mergedAt: null }),
+    pullRequest(181, 'Closes #174', { branch: 'trial' }),
+    pullRequest(182, 'Closes #175', { mergedAt: null }),
+    pullRequest(183, 'Closes #176'),
+    pullRequest(184, 'Closes #176', { state: 'open', mergedAt: null }),
+    pullRequest(185, 'Closes #173', { branch: 'trial', state: 'open', mergedAt: null }),
     pullRequest(186, null),
     pullRequest(187, [
-      '次の例', '```md', 'Refs #177', '```', '', '> 引用', 'Closes #178', '',
-      '<!--', 'Refs #179', '-->', '', 'Refs other/repo#180', '',
-      '複数行のコード例 `', 'Refs #181', '`',
+      '次の例', '```md', 'Closes #177', '```', '', '> 引用', 'Closes #178', '',
+      '<!--', 'Closes #179', '-->', '', 'Closes other/repo#180', '',
+      '複数行のコード例 `', 'Closes #181', '`',
     ].join('\n')),
+    pullRequest(188, '検証用のPR\n\nRefs #173', { mergedAt: null }),
+    pullRequest(189, '別件のPR\n\nRefs #173', { state: 'open', mergedAt: null }),
   ];
-  assert.deepEqual(mainMergedIssueKeys(repo, prs), new Set([url(171), url(173)]));
+  assert.deepEqual(mainMergedIssueKeys(repo, prs), new Set([url(173)]));
+});
+
+test('インラインコードのHTMLとテンプレートのコメントの外にある正式なPR参照を読む', () => {
+  const prs = [
+    pullRequest(6, 'テンプレートの `<!--` を更新\n\nCloses #1'),
+    pullRequest(7, '証跡を `<details>` に畳む\n\nCloses #2'),
+    pullRequest(8, '説明\r\n\r\n<!-- コメント内の ` はコードを始めない\r\nCloses #8\r\n-->\r\nCloses #3'),
+    pullRequest(9, '<details>\n\nCloses #9\n\n</details>\n\nCloses #4'),
+    pullRequest(10, '複数行の例 ``\n`<details>`\nCloses #10\n``\n\nCloses #5'),
+    pullRequest(11, '説明 <!-- 本文中のコメントに ` を含む -->\n\nCloses #6'),
+    pullRequest(12, '説明 \\` と実際のコメント <!--\nCloses #12\n-->\n\nCloses #7'),
+  ];
+  assert.deepEqual(mainMergedIssueKeys(repo, prs), new Set([1, 2, 3, 4, 5, 6, 7].map(n => url(n))));
 });
 
 test('コマンドは100%かつmainにマージ済みの前提を着手可否にだけ使う', async () => {
@@ -131,7 +146,7 @@ test('コマンドは100%かつmainにマージ済みの前提を着手可否に
     { number: 175, fields: { status: 'In Progress', progress: 50 } },
     { number: 176, milestone: true, blockers: [175] },
   ]);
-  data.pullPages[0].push(pullRequest(180, 'Refs #171\nRefs #175'));
+  data.pullPages[0].push(pullRequest(180, 'Closes #171\nCloses #175'));
   data.issuePages[0].push({ number: 180, pull_request: {} });
   const output = await main(args, { run: fakeRun(data), now: () => now });
   assert.match(output, /## 着手できる 1件\n- #172 作業172　担当: Claude\n/);
@@ -140,22 +155,55 @@ test('コマンドは100%かつmainにマージ済みの前提を着手可否に
   assert.match(output, /完了 0件$/);
 });
 
-test('部分PRだけをmainにマージし、最後のPRを未マージで閉じた前提を待つ', async () => {
+test('分割提出の途中と別件の関連参照だけがmainにマージされた前提を待つ', async () => {
   const data = fixture([
     { number: 1, fields: { status: 'In Progress', progress: 100 } },
     { number: 2, milestone: true, blockers: [1] },
+    { number: 3, fields: { status: 'In Progress', progress: 100 } },
+    { number: 4, milestone: true, blockers: [3] },
+    { number: 194, fields: { status: 'In Progress', progress: 100 } },
+    { number: 196, milestone: true, blockers: [194] },
   ]);
-  const finalClosedAt = '2026-10-03T12:00:00Z';
-  data.pullPages[0].push(pullRequest(3, '部分実装\n\nRefs #1'), {
-    ...pullRequest(4, '残りの実装\n\nRefs #1', { mergedAt: null }),
-    updated_at: finalClosedAt, closed_at: finalClosedAt,
-  });
-  data.issuePages[0].push({ number: 3, pull_request: {} }, { number: 4, pull_request: {} });
+  data.pullPages[0].push(
+    pullRequest(10, '部分実装\n\nRefs #1'),
+    pullRequest(195, '別件の実装\n\nCloses #194\nRefs #3'),
+  );
+  data.issuePages[0].push(...[10, 195].map(number => ({ number, pull_request: {} })));
 
   const output = await main(args, { run: fakeRun(data), now: () => now });
-  assert.match(output, /## 着手できる 0件\n/);
-  assert.match(output, /## 待っている 1件\n- #2 作業2　担当: Claude　前提: #1（進捗100%・mainへの取り込み確認待ち）\n/);
-  assert.match(output, /## 受入などを待つ 1件\n- #1 作業1/);
+  assert.match(output, /## 着手できる 1件\n- #196 作業196　担当: Claude\n/);
+  assert.match(output, /## 待っている 2件\n- #2 作業2　担当: Claude　前提: #1（進捗100%・mainへの取り込み確認待ち）\n- #4 作業4　担当: Claude　前提: #3（進捗100%・mainへの取り込み確認待ち）\n/);
+  assert.match(output, /## 受入などを待つ 3件\n- #1 作業1/);
+
+  const finalClosedAt = '2026-10-03T12:00:00Z';
+  data.pullPages[0].push({
+    ...pullRequest(11, '残りの実装\n\nCloses #1', { mergedAt: null }),
+    updated_at: finalClosedAt, closed_at: finalClosedAt,
+  });
+  data.issuePages[0].push({ number: 11, pull_request: {} });
+  assert.equal(await main(args, { run: fakeRun(data), now: () => now }), output);
+});
+
+test('残りの未マージPRにインラインコードやテンプレートコメントがあっても後続は待つ', async t => {
+  const cases = [
+    ['開いたPRとインラインコード', 'open', '証跡を `<details>` に畳む\n\nCloses #1'],
+    ['未マージで閉じたPRとテンプレートコメント', 'closed', '<!-- 対応Issueを書く -->\nCloses #1'],
+  ];
+  for (const [label, state, body] of cases) {
+    await t.test(label, async () => {
+      const data = fixture([
+        { number: 1, fields: { status: 'In Progress', progress: 100 } },
+        { number: 2, milestone: true, blockers: [1] },
+      ]);
+      data.pullPages[0].push(pullRequest(3, '先にマージされたPR\n\nCloses #1'), pullRequest(4, body, { state, mergedAt: null }));
+      data.issuePages[0].push({ number: 3, pull_request: {} }, { number: 4, pull_request: {} });
+
+      const output = await main(args, { run: fakeRun(data), now: () => now });
+      assert.match(output, /## 着手できる 0件\n/);
+      assert.match(output, /## 待っている 1件\n- #2 作業2/);
+      assert.match(output, /## 受入などを待つ 1件\n- #1 作業1/);
+    });
+  }
 });
 
 test('親の前提とマイルストーン外の前提を引き継ぎ、仕様の決定、作業中、先の開始日を添える', async () => {
