@@ -84,7 +84,8 @@ UI変更の必須レビューと提出条件は、[UI/UXレビューの手順](d
   新たに見つかった作業の記録先と、作業の区切りでProjectとガントを更新する担当は、[作業の区切りで更新する](docs/development-workflow.md#作業の区切りで更新する)に従う。
 - IssueとPRの本文は「目的」から始め、誰が何をできるようになるかを書く。実装の手段は「手段」として分けて書く。
 - PRの「目的」の先頭に、対応するIssueを `- #番号` の箇条書きで置く。GitHubがIssueのタイトルを表示する。
-- PRの本文では、対応するIssueを `Closes #番号` か `Refs #番号` で示す。対応するIssueのないPRは作らない。
+- PRの本文では、対応するIssueを [作業の完了手順](docs/development.md#作業担当とレビューによる確認)に従って `Closes #番号` か `Refs #番号` で示す。
+  対応するIssueのないPRは作らない。
 - PRは作業中はDraftにし、作業を終えてユーザーの承認を求めるときにReadyにする。承認待ちの定義と上限は [承認待ちのPR](docs/specification.md#承認待ちのpr) に従う。
 - Readyにする直前に、接続済みのクラウド版の `read_approval_limit` へ対象のGitHubリポジトリのURLを渡して最新の上限を読む。
   同じチャットで以前に読んだ値も読み直す。
