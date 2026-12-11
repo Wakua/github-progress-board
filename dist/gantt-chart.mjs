@@ -191,8 +191,9 @@ function load() {
       const id = options.arrowId + '-group-' + groupIndex++;
       const expanded = !fold.parents.has(entry.key);
       const goal = depth === 0 && entry.key !== 'other-work';
-      const range = goal || insideGoal ? goalSchedule(entry) : null;
-      const counts = options.tasksByKey ? goalTaskCounts(entry, options.tasksByKey) : null;
+      const fullEntry = options.fullGroups?.get(entry.key) ?? entry;
+      const range = goal || insideGoal ? goalSchedule(fullEntry) : null;
+      const counts = options.tasksByKey ? goalTaskCounts(fullEntry, options.tasksByKey) : null;
       const metrics = range ? completionCount(range, counts) : '';
       const parentLink = goal && source(entry.key) && !source(entry.key).external
         ? '<a class="goal-issue" href="'+escape(entry.key)+'" target="_blank" rel="noopener noreferrer">子Issueの追加はGitHubで ↗</a>' : '';

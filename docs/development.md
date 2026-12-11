@@ -157,6 +157,12 @@ PLAYWRIGHT_MODULE=/path/to/playwright/index.mjs CHROMIUM_PATH=/path/to/chromium 
 
 画面変更と試作の提出前の確認は、[UI/UXレビューの手順](ui-ux-review.md)に従う。
 
+### ガントのHTML書き出し
+
+書き出すHTMLに既存のガントの表示処理を埋め込む。
+`dist/gantt-export-view.mjs` またはその依存を変更したら、`npm ci` 後に `npm run build:gantt-export` を実行し、生成した `dist/gantt-export-view.bundle.mjs` も変更に含める。
+生成済みのファイルを使うため、ローカル起動に追加の依存はない。
+
 ### クラウドのビルドと隔離QA
 
 実行時のnpm依存は0件、開発依存はesbuild・drizzle-kit・drizzle-ormの固定3件である。
