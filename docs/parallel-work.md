@@ -47,7 +47,7 @@ node scripts/list-parallel-work.mjs --repo owner/repository --project-id PVT_exa
 | 完了したかを判定できない | 判断できない |
 | 作業進捗率が100% | 受入などを待つ |
 | 前提が循環している | 判断できない |
-| 未完了の前提がある | 待っている |
+| [受入待ちの前提](#受入待ちの前提)の条件を満たさない未完了の前提がある | 待っている |
 | Projectに未登録か取得できていない、Statusが`Todo`・`In Progress`以外、作業進捗率が未入力・不正、前提を確認しきれない | 判断できない |
 | Statusが`Todo`で、Iterationの開始日が今日（日本時間）より後 | 待っている |
 | Statusが`In Progress` | 作業中 |
@@ -55,3 +55,13 @@ node scripts/list-parallel-work.mjs --repo owner/repository --project-id PVT_exa
 
 IterationかEstimateがなくても、着手の可否は変わらない。
 対象repositoryの外の作業はProjectを指定していないため、「Projectに未登録」と同じに扱う。
+
+### 受入待ちの前提
+
+未完了の前提でも、作業進捗率が100%で、対応するPRのmainへのマージを確認できれば、後続の着手の前提を満たす。
+対応するPRは、同じrepositoryのPR本文で、`Refs #番号` または `Closes #番号` を1件1行で照合する。
+参照の段落を本文の先頭に置くか、その前に空行を置く。
+同じIssueを参照するmain向けの開いたPRがある場合や、マージを確認できない場合は、後続を「待っている」に残す。
+
+前提の作業は「受入などを待つ」に残る。
+ガントの日程は[ガントの日程計算](milestone-gantt-calculation.md)の規則に従う。

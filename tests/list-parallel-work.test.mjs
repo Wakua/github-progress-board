@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { main, parallelWork, formatParallelWork, errorMessage } from '../scripts/list-parallel-work.mjs';
+import { mainMergedIssueKeys } from '../scripts/main-merged-issues.mjs';
 import { RefreshError } from '../scripts/local-github-refresh.mjs';
 import { hierarchyFixture } from './local-github-fixture.mjs';
 import { scheduleSnapshot, connection, repo, external, url } from './github-schedule-fixture.mjs';
@@ -55,6 +56,11 @@ const fakeRun = data => async (command, args) => {
   return { stdout: JSON.stringify(pages[0]) };
 };
 const args = ['--repo', 'qa-local/board', '--project-id', 'P1', '--milestone', '1'];
+function pullRequest(number, body, { branch = 'main', state = 'closed', mergedAt = updatedAt } = {}) {
+  return { number, body, state, html_url: `${repo}/pull/${number}`, title: `PR ${number}`, draft: false,
+    base: { ref: branch, repo: { html_url: repo } }, updated_at: updatedAt,
+    merged_at: mergedAt, closed_at: state === 'closed' ? updatedAt : null };
+}
 
 test('コマンドは、ゴール、期日、取得時点を先頭に、着手の可否で分けた作業と担当を出す', async () => {
   const data = fixture([
@@ -84,7 +90,7 @@ test('コマンドは、ゴール、期日、取得時点を先頭に、着手�
     '- #3 作業3　担当: Codex',
     '',
     '## 待っている 2件',
-    '- #5 作業5　担当: Claude　前提: #3、#4（進捗100%）',
+    '- #5 作業5　担当: Claude　前提: #3、#4（進捗100%・mainへの取り込み確認待ち）',
     '- #6 作業6　担当: Claude　開始日: 2026-10-12',
     '',
     '## 受入などを待つ 1件',
@@ -95,6 +101,43 @@ test('コマンドは、ゴール、期日、取得時点を先頭に、着手�
     '',
     '完了 1件',
   ].join('\n'));
+});
+
+test('mainにマージ済みのPRの明示参照を使い、同じIssueを参照するmain向けの開いたPRがあれば除く', () => {
+  const prs = [
+    pullRequest(180, '## 目的\r\n\r\n- #171\r\n\r\nRefs #171\r\nCloses #173\r\n'),
+    pullRequest(181, 'Refs #174', { branch: 'trial' }),
+    pullRequest(182, 'Refs #175', { mergedAt: null }),
+    pullRequest(183, 'Refs #176'),
+    pullRequest(184, 'Refs #176', { state: 'open', mergedAt: null }),
+    pullRequest(185, 'Refs #171', { branch: 'trial', state: 'open', mergedAt: null }),
+    pullRequest(186, null),
+    pullRequest(187, [
+      '次の例', '```md', 'Refs #177', '```', '', '> 引用', 'Closes #178', '',
+      '<!--', 'Refs #179', '-->', '', 'Refs other/repo#180', '',
+      '複数行のコード例 `', 'Refs #181', '`',
+    ].join('\n')),
+  ];
+  assert.deepEqual(mainMergedIssueKeys(repo, prs), new Set([url(171), url(173)]));
+});
+
+test('コマンドは100%かつmainにマージ済みの前提を着手可否にだけ使う', async () => {
+  const data = fixture([
+    { number: 169, closed: true },
+    { number: 171, fields: { status: 'In Progress', progress: 100 } },
+    { number: 172, milestone: true, blockers: [169, 171] },
+    { number: 173, fields: { status: 'In Progress', progress: 100 } },
+    { number: 174, milestone: true, blockers: [171, 173] },
+    { number: 175, fields: { status: 'In Progress', progress: 50 } },
+    { number: 176, milestone: true, blockers: [175] },
+  ]);
+  data.pullPages[0].push(pullRequest(180, 'Refs #171\nRefs #175'));
+  data.issuePages[0].push({ number: 180, pull_request: {} });
+  const output = await main(args, { run: fakeRun(data), now: () => now });
+  assert.match(output, /## 着手できる 1件\n- #172 作業172　担当: Claude\n/);
+  assert.match(output, /## 待っている 2件\n- #174 作業174　担当: Claude　前提: #173（進捗100%・mainへの取り込み確認待ち）\n- #176 作業176　担当: Claude　前提: #175\n/);
+  assert.match(output, /## 受入などを待つ 2件\n- #171 作業171　担当: Claude　マイルストーン外の前提\n- #173 作業173/);
+  assert.match(output, /完了 0件$/);
 });
 
 test('親の前提とマイルストーン外の前提を引き継ぎ、仕様の決定、作業中、先の開始日を添える', async () => {
