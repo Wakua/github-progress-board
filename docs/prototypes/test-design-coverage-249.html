@@ -35,6 +35,13 @@
   .action { color:var(--blue); text-decoration:underline; text-underline-offset:.19em; }
   .action:hover { text-decoration-thickness:.15em; }
   .minor { margin-top:10px; }
+  .resolved { border-left:3px solid #9cdbbb; }
+  .resolved strong { color:#b6edd0; }
+  .edit-form { display:grid; gap:8px; margin:8px 0; }
+  .edit-form select { display:block; width:min(100%,21rem); margin-top:4px; padding:7px; font:inherit; border:1px solid var(--line); border-radius:5px; }
+  .edit-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+  .save { background:#304e7a; padding:5px 10px; border-radius:4px; }
+  .save:hover { background:#3d5c88; }
   .frame { padding:9px 11px; margin-top:7px; border:1px solid var(--line); border-radius:7px; }
   .frame p { margin-top:4px; }
   .row-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:1px 10px; }
@@ -64,19 +71,21 @@ const requirements = {
       {
         id:'factor', type:'試す条件が未検討', topic:'午前のA・Bと午後のC・Dが同じ一覧にある',
         goal:'午後分を取り消しても、午前のA・Bが一覧に残るか。',
-        action:'比べる条件を確認',
-        detail:'比べる条件の候補　午後のC・Dだけがある／午前のA・Bもある。',
-        observe:'観察する場所　午後分の取り消し後のケース一覧。'
+        action:'直す要因を確認',
+        repair:'R-01の要因表で「他の回のケースが一覧にあるか」を検討する。',
+        detail:'水準の候補　午後のC・Dだけ／午前のA・Bもある。',
+        observe:'午後分の取り消し後、午前のA・Bが一覧に残るかを見る。'
       },
       {
         id:'expected', type:'期待結果が不足', topic:'午後のCを下書き計画「回帰確認」で使っている',
         goal:'取り消し後も、その計画にCが残るか。回帰確認のOSなどは未設定。',
-        action:'ケースの期待結果を確認', caseId:'TC-19'
+        action:'TC-19の期待結果を直す', caseId:'TC-19'
       },
       {
         id:'missing', type:'ケース未作成', topic:'取り消しを確認した後、Cに結果を記録する',
         goal:'別の計画へは追加しない。件数を確認し直すよう求められ、Cと結果が残るか。',
-        action:'試すケースを確認', filter:true
+        action:'必要なケースを確認', filter:true,
+        repair:'この条件を試す手順と期待結果があるケースを作るか、対応する既存ケースを選ぶ。'
       }
     ],
     policy:'必須シナリオ。確認してから確定するまでにケースCの扱いが変わると、古い件数のままでは結果を失うおそれがある。',
@@ -87,7 +96,7 @@ const requirements = {
         scope:'CはWindows 11で実施する計画と、OSなどが未設定の下書き計画「回帰確認」の両方に入っている。',
         steps:'午後分を取り消す。二つの計画を開き、前後でCが残るかを比べる。',
         expected:'Windows 11で実施する計画にCが残る。',
-        missingExpected:'下書き計画「回帰確認」にもCが残る。',
+        planExpectation:{ required:'present', saved:'' },
         result:'未実施', gap:'expected'
       },
       {
@@ -106,9 +115,10 @@ const requirements = {
       {
         id:'level', type:'試す値が不足', topic:'午後のCの手順と期待結果が空欄',
         goal:'Cを復元したとき、IDが同じで手順と期待結果も空欄のままか。',
-        action:'足りない値を確認',
-        detail:'復元前のケースC　下書き。手順も期待結果も入力なし。',
-        observe:'観察する場所　取り消し履歴から復元したCの詳細。'
+        action:'直す水準を確認',
+        repair:'R-03の「復元前のケースの内容」に、「手順も期待結果も空欄」を加える。',
+        detail:'試すデータ　手順と期待結果を入力していない下書きのC。',
+        observe:'取り消し履歴から復元したCの詳細で、IDと空欄を確認する。'
       }
     ],
     policy:'必須シナリオ。復元した直後と、利用者が指定の計画に追加した後を確認する。',
@@ -123,12 +133,23 @@ let view = 'analysis';
 let openedGap = '';
 let openedCase = '';
 let filtered = false;
+let editingExpectation = false;
+let savedMessage = '';
 const button = (id, text) => '<button type="button" class="action" id="' + id + '">' + text + '</button>';
 
+function expectationFor(data, gap) {
+  return data.cases.find(item => item.id === gap.caseId)?.planExpectation;
+}
+function openGaps(data) {
+  return data.gaps.filter(gap => {
+    const check = expectationFor(data, gap);
+    return !check || check.saved !== check.required;
+  });
+}
 function render(focusId) {
   const data = requirements[selected];
   list.innerHTML = Object.entries(requirements).map(([id, r]) =>
-    '<button type="button" class="request" id="' + id + '" aria-pressed="' + (selected === id) + '"><strong>' + r.cardTitle + '</strong><small>設計の不足 ' + r.gaps.length + '件</small></button>').join('');
+    '<button type="button" class="request" id="' + id + '" aria-pressed="' + (selected === id) + '"><strong>' + r.cardTitle + '</strong><small>設計の不足 ' + openGaps(r).length + '件</small></button>').join('');
   detail.innerHTML = '<h2>' + data.title + '</h2>'
     + '<div class="tabs" aria-label="表示">' + ['analysis','cases'].map((key, i) =>
        '<button type="button" id="tab-' + key + '" aria-pressed="' + (view === key) + '">' + ['設計の不足','テストケース'][i] + '</button>').join('') + '</div>'
@@ -136,11 +157,20 @@ function render(focusId) {
   if (focusId) document.getElementById(focusId)?.focus();
 }
 function analysis(data) {
-  return '<ul aria-label="足りない確認">' + data.gaps.map(gap =>
-    '<li><div class="row-heading"><span class="flag">' + gap.type + '</span><strong>' + gap.topic + '</strong></div>'
-    + '<p class="muted">' + gap.goal + '</p>'
-    + ((openedGap === gap.id && gap.detail) ? '<div class="frame"><p>' + gap.detail + '</p><p class="muted">' + gap.observe + '</p></div>' : '')
-    + button(gap.filter ? 'open-empty' : 'gap-' + gap.id, gap.action) + '</li>').join('')
+  const open = openGaps(data);
+  const resolved = data.gaps.find(gap => gap.caseId && !open.includes(gap));
+  const evidence = resolved
+    ? '<section class="frame resolved" aria-label="解消した不足"><strong>解消した不足　下書き計画「回帰確認」の期待結果</strong>'
+      + '<p>' + resolved.caseId + 'に「午後分を取り消しても回帰確認にCが残る」を保存した。</p>'
+      + '<p>' + button('gap-' + resolved.id, resolved.caseId + 'で保存内容を確認') + '</p></section>' : '';
+  return evidence + '<ul aria-label="足りない確認">' + open.map(gap => {
+    const check = expectationFor(data, gap);
+    const type = check?.saved ? '期待結果が要求と不一致' : gap.type;
+    return '<li data-gap="' + gap.id + '"><div class="row-heading"><span class="flag">' + type + '</span><strong>' + gap.topic + '</strong></div>'
+      + '<p class="muted">' + gap.goal + '</p>'
+      + ((openedGap === gap.id && gap.detail) ? '<div class="frame"><p>直す場所　' + gap.repair + '</p><p>' + gap.detail + '</p><p class="muted">' + gap.observe + '</p></div>' : '')
+      + button(gap.filter ? 'open-empty' : 'gap-' + gap.id, gap.action) + '</li>';
+  }).join('')
     + '</ul><details class="minor"' + (openedGap === 'policy' ? ' open' : '') + '><summary id="policy">この試験の範囲と理由</summary><p>' + data.policy + '</p>'
     + (openedGap === 'policy' ? '<p class="muted">対応する条件　確認後にCを別の計画へ追加する。</p>' : '')
     + '<p class="muted">' + data.omitted + '</p></details>';
@@ -149,7 +179,8 @@ function cases(data) {
   if (filtered) {
     const gap = data.gaps.find(item => item.filter);
     return '<h3 id="empty-title" tabindex="-1">' + gap.topic + '</h3><div class="frame"><strong>試作用データの対応ケース 0件</strong>'
-      + '<p>' + gap.goal + '</p><p>' + button('back-gap','この条件の設計に戻る') + '</p><small>設計記録の参照　I-D01 B</small></div>';
+      + '<p>' + gap.goal + '</p><p>直す場所　この条件に対応するテストケース。</p><p>' + gap.repair + '</p>'
+      + '<p>' + button('back-gap','この条件の設計に戻る') + '</p><small>設計記録の参照　I-D01 B</small></div>';
   }
   const item = data.cases.find(c => c.id === openedCase);
   return '<small>架空の実施結果 · 試作版 / Windows 11</small><ul>' + data.cases.map(c =>
@@ -157,12 +188,48 @@ function cases(data) {
     + '</small></div><small>実施結果　' + c.result + '</small></li>').join('') + '</ul>'
     + (item ? '<section class="frame" aria-label="ケース詳細"><h3 id="case-title" tabindex="-1">' + item.title + '</h3>'
       + '<p class="muted">' + item.scope + '</p><p>手順　' + item.steps + '</p><p>期待結果　' + item.expected + '</p>'
-      + (item.missingExpected ? '<p class="flag">足りない期待結果　' + item.missingExpected + '</p>' : '')
-      + '<p>' + button('back-case','この条件の設計に戻る') + '</p></section>' : '');
+      + (item.planExpectation ? planExpectation(item.planExpectation) : '')
+      + '<p>' + button('back-case', item.planExpectation ? '設計の不足を再確認' : 'この条件の設計に戻る') + '</p></section>' : '');
 }
+const outcomes = { '':'未設定', present:'ケースCが残る', absent:'ケースCが残らない' };
+
+function planExpectation(check) {
+  const matches = check.saved === check.required;
+  const outcome = '<p>下書き計画「回帰確認」の期待結果　<strong>' + outcomes[check.saved] + '</strong></p>'
+    + (matches ? '<p class="resolved">要求との照合　午後分を取り消しても回帰確認にCが残る。</p>'
+      : '<p class="flag">' + (check.saved ? '要求と不一致' : '不足') + '　午後分を取り消しても、回帰確認にCが残ることを確かめる。</p>');
+  if (editingExpectation) {
+    return outcome + '<form class="edit-form" id="expectation-form"><label for="plan-outcome">午後分を取り消した後の回帰確認のケースC'
+      + '<select id="plan-outcome" name="outcome">' + Object.entries(outcomes).map(([value, label]) =>
+         '<option value="' + value + '"' + (value === check.saved ? ' selected' : '') + '>' + label + '</option>').join('')
+      + '</select></label><div class="edit-actions"><button class="save" type="submit">期待結果を保存</button>'
+      + button('cancel-expected','変更を取り消す') + '</div></form><small>保存はこの試作を開いている間だけ。</small>';
+  }
+  const notice = savedMessage ? '<p id="save-status" tabindex="-1" role="status">' + savedMessage + '</p>' : '';
+  return outcome + notice + '<p>' + button('edit-expected','回帰確認の期待結果を編集') + '</p>';
+}
+document.addEventListener('submit', event => {
+  if (event.target.id !== 'expectation-form') return;
+  event.preventDefault();
+  const check = requirements[selected].cases.find(item => item.id === openedCase)?.planExpectation;
+  const value = new FormData(event.target).get('outcome');
+  if (!editingExpectation || !check || !Object.hasOwn(outcomes, value)) return;
+  check.saved = value;
+  editingExpectation = false;
+  savedMessage = value ? 'TC-19に保存しました。' : 'TC-19の期待結果を未設定として保存しました。';
+  render('save-status');
+});
 document.addEventListener('click', event => {
   const id = event.target.closest('button')?.id;
-  if (!id) return;
+  if (!id || id === 'expectation-form') return;
+  if (id === 'edit-expected') {
+    editingExpectation = true; savedMessage = ''; render('plan-outcome'); return;
+  }
+  if (id === 'cancel-expected') {
+    editingExpectation = false; render('edit-expected'); return;
+  }
+  editingExpectation = false;
+  savedMessage = '';
   if (id in requirements) {
     selected = id; view = 'analysis'; openedGap = ''; openedCase = ''; filtered = false;
     render(id); return;
