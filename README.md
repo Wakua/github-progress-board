@@ -54,10 +54,12 @@ npm run check
 | [開発と検証](docs/development.md) | 内部構造、試験の分担、ビルドと検証、実装状況、バージョン、公開対象 |
 | [開発手順と実施記録](docs/development-workflow.md) | 着手から受入までの工程、証拠、提出前の照合 |
 | [並行して着手できる作業の一覧](docs/parallel-work.md) | 着手できる作業・待っている作業を調べるコマンドと区分の規則 |
+| [ガントの日程と着手判断をJSONで取得する](docs/parallel-work.md#ガントの日程と着手判断をjsonで取得する) | 指定したマイルストーンの完了見込み・クリティカルパス・着手可能なIssueなどを1行で取得するコマンド |
 | [クラウド共有保存](docs/cloud-workspace.md) | 認証、端末間の共有、移行と障害時の操作 |
 | [クラウドの本番確認](docs/cloud-release-verification.md#本番で残る確認) | 公開前に必要な確認と未確認事項 |
 | [テスト計画の作成・変更](docs/test-plan-editor.md) | 対象版・実施条件とケースの選択、担当、完了・再開・履歴 |
 | [テストケースの登録・編集](docs/test-case-editor.md) | ローカルDBへのケース保存、カテゴリ絞込み、競合時の操作 |
+| [要求とテストの点検](docs/test-design-coverage.md) | 要因・水準と必要な組を、保存済みのケース・結果と照合 |
 | [テストケース作成の方針](docs/test-case-design.md) | テストレベルごとの対象、良いケースの基準、観点から組み合わせを絞ってケースを導く手順 |
 | [バグ報告](docs/bug-reporting.md) | 報告の初期設定、GitHub登録、修正版の確認 |
 

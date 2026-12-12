@@ -24,6 +24,14 @@ export async function handleTestApi(req, res, pathname, getStore) {
   try {
     if (req.headers['x-test-client'] !== '1' || req.method !== 'GET' && req.headers.origin !== `http://${req.headers.host}`) throw new TestStoreError(403, 'forbidden');
     if (pathname === '/api/testing/cases' && req.method === 'GET') { send(200, getStore().load()); return; }
+    if (pathname === '/api/testing/coverage') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.method === 'GET') { send(200, getStore().loadCoverage()); return; }
+      if (req.method === 'PUT') {
+        send(200, getStore().saveCoverage(await readJson(req, 262144, 'coverage_too_large'))); return;
+      }
+      throw new TestStoreError(405, 'invalid_request');
+    }
     if (pathname === '/api/testing/case-imports') {
       if (req.method === 'GET') { send(200, getStore().listCaseImports()); return; }
       if (req.method === 'POST') { send(200, getStore().actOnCaseImport(await readJson(req, CASE_IMPORT_BODY_LIMIT, 'case_import_too_large'))); return; }

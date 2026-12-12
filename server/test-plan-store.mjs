@@ -51,17 +51,21 @@ function packet(input) {
   if(input.revision!==null&&(!Number.isSafeInteger(input.revision)||input.revision<1))fail();
   return {...input,values:values(input.values)};
 }
-export function loadPlan(db,id,{includeDeleted=false}={}) {
+export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
   const row=db.prepare('SELECT * FROM test_plans WHERE id=?').get(id);
   if(!row||row.deleted_at&&!includeDeleted)return null;
   const plan={...JSON.parse(row.values_json),revision:row.revision};
   plan.results=db.prepare('SELECT * FROM plan_units WHERE plan_id=? ORDER BY case_id,condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at}));
-  plan.history=db.prepare('SELECT id,at,event,before_json,after_json FROM plan_history WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
+  if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json FROM plan_history WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
   return plan;
+}
+export function readPlans(db, { includeHistory = true } = {}) {
+  return { plans: db.prepare('SELECT id FROM test_plans WHERE deleted_at IS NULL ORDER BY id DESC')
+    .all().map(row => loadPlan(db, row.id, { includeHistory })) };
 }
 export function loadPlans(db) {
   db.exec('BEGIN');
-  try { const result={plans:db.prepare('SELECT id FROM test_plans WHERE deleted_at IS NULL ORDER BY id DESC').all().map(r=>loadPlan(db,r.id))};db.exec('COMMIT');return result; }
+  try { const result = readPlans(db); db.exec('COMMIT'); return result; }
   catch(error){db.exec('ROLLBACK');throw error;}
 }
 export function newPlan(db) { return {id:`TP-${db.prepare('INSERT INTO plan_ids DEFAULT VALUES').run().lastInsertRowid}`}; }
