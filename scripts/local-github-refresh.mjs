@@ -45,7 +45,8 @@ function limitedUntil({ status, headers, data, stderr }, at) {
   if (after > 0) times.push(at + after * 1000);
   return Math.max(at + 1000, times.length ? Math.max(...times) : at + RATE_LIMIT_FALLBACK_MS);
 }
-export function createGithubRefresher({ repositories: urls = configuredRepositories(), run = runFile, now = Date.now, timeoutMs = 90000, commandTimeoutMs = 20000, cacheMs = 15000, reserve = GRAPHQL_RESERVE } = {}) {
+// onPullRequests runs once per successful fetch. Concurrent callers and cache hits reuse the snapshot without calling it again.
+export function createGithubRefresher({ repositories: urls = configuredRepositories(), run = runFile, now = Date.now, timeoutMs = 90000, commandTimeoutMs = 20000, cacheMs = 15000, reserve = GRAPHQL_RESERVE, onPullRequests } = {}) {
   const repositories = new Map(urls.map(url => [repositoryKey(url), url]));
   const cache = new Map();
   // 直近のGraphQL応答が示した、全体の残りポイントとリセット時刻。応答がなければnull。
@@ -121,6 +122,7 @@ export function createGithubRefresher({ repositories: urls = configuredRepositor
       } });
       const snapshot = buildSnapshot({ repositoryUrl, fetchedAt: new Date(now()).toISOString(), issuePages, pullPages, planning });
       if (Buffer.byteLength(JSON.stringify(snapshot)) > MAX_IMPORT_BYTES) throw new RefreshError('invalid_snapshot');
+      onPullRequests?.(pullPages.flat());
       cache.set(key, { snapshot, expires: now() + cacheMs });
       return snapshot;
     } catch (error) { throw error instanceof RefreshError ? error : new RefreshError(error instanceof ScheduleFetchError ? error.code : 'invalid_snapshot'); }
