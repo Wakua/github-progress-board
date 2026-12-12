@@ -75,7 +75,7 @@ async function setup(t, sequence, layout) {
     if (sequence.runPass) cases.push(seedCase(store, '予約を取り消す'));
     const setupPlan = proposal(store, cases);
     if (sequence.runPass) setupPlan.conditions.push({id:'ios',os:'iOS',version:'18',model:'iPhone'});
-    plan = save(store, setupPlan);
+    if (!sequence.empty) plan = save(store, setupPlan);
     if (sequence.runPass) plan = save(store, {...plan, state:'In Progress'});
     if (sequence.seedDraft) seedCase(store, '予約の下書き', '予約', 'Draft');
     if (sequence.seedActive) seedCase(store, '予約を取り消す', '予約');
@@ -273,6 +273,57 @@ for (const unavailable of [false,true]) {
 });
 }
 
+test('初回不合格のタイトルと他条件の手順はケース編集後も変わらない', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'frozen-failure',runPass:true},layouts[0]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('QA');
+ await page.locator('#toggle-failure').click();
+ await page.locator('#run-actual').fill('予約が見えない');
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal').getByText('予約が見えない',{exact:true}).waitFor();
+ editFirstCase(testDataDir,{title:'変更後の名前',steps:'変更後の手順',expected:'変更後の結果'});
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#failure-TC-1-windows').click();
+ assert.equal(await page.locator('#dialog-title').innerText(),'予約を確認');
+ assert.ok(await page.locator('#modal').getByText('予約が見えない',{exact:true}).isVisible());
+ await page.keyboard.press('Escape');
+ await page.locator('#run-TC-1-ios').click();
+ assert.match(await page.locator('#modal').innerText(),/予約を確認[\s\S]*一覧を開く[\s\S]*登録した内容が見える/);
+ assert.deepEqual(errors,[]);
+});
+
+test('未到達の不合格を合格に切り替えたら旧判定の再試行からは送信しない', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'switch-failed',runPass:true},layouts[1]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('QA');
+ await page.locator('#toggle-failure').click();
+ await page.locator('#run-actual').fill('予約が見えない');
+ const sent=[];
+ await page.route('**/api/testing/plan-results/*',async route=>{
+  sent.push(route.request().url().split('/').at(-1));
+  if(sent.length===1) await route.abort();
+  else await route.continue();
+ });
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal #retry').waitFor();
+ await page.locator('#toggle-failure').click();
+ if (await page.locator('#modal #retry').isVisible()) {
+  const response = page.waitForResponse(r=>r.url().includes('/plan-results/'));
+  await page.locator('#modal #retry').click();
+  await response;
+ }
+ assert.deepEqual(sent,['fail']);
+ assert.equal(await page.locator('#modal .global-error').count(),0);
+ assert.deepEqual(withStore(testDataDir,store=>store.loadPlans().plans[0]),plan);
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal').getByRole('heading',{name:'予約を取り消す'}).waitFor();
+ assert.deepEqual(sent,['fail','pass']);
+ assert.deepEqual(errors,[]);
+});
+
 for (const layout of layouts) {
  test(`one pass saves before advancing within the same condition (${layout.id})`, async t => {
   const {editor, plan, errors} = await setup(t, {id:'pass',runPass:true}, layout);
@@ -281,15 +332,24 @@ for (const layout of layouts) {
   await editor.locator('#run-' + first + '-windows').click();
   await editor.getByLabel('実施者', {exact:true}).fill('テスト担当');
   assert.ok(await editor.locator('#modal').getByText('登録した内容が見える').isVisible());
+  const destination = editor.locator('#pass-destination');
+  const expected = await destination.innerText();
+  assert.ok(expected.includes(second + '　予約を取り消す'));
+  assert.match(expected, /Windows 11/);
+  assert.doesNotMatch(expected, /iOS/);
+  assert.ok(await editor.locator('#modal').evaluate(el => el.scrollWidth <= el.clientWidth));
   const route = '**/api/testing/plan-results/pass';
   // Simulate a lost response after SQLite has committed.
   await editor.route(route, async handler => { await handler.fetch(); await handler.abort(); }, {times:1});
   await editor.getByRole('button',{name:'合格で保存して次へ'}).click();
   await editor.locator('#modal .global-error').waitFor();
   assert.equal(await editor.locator('#dialog-title').innerText(),'予約を確認');
+  assert.equal(await destination.innerText(), expected);
   await editor.locator('#retry').click();
   await editor.locator('#modal').getByRole('heading',{name:'予約を取り消す'}).waitFor();
   assert.equal(await editor.getByLabel('実施者', {exact:true}).inputValue(),'テスト担当');
+  assert.match(await destination.innerText(), /合格後はこのケースに留まります/);
+  assert.doesNotMatch(await destination.innerText(), /iOS|→/);
   await editor.getByRole('button',{name:'合格で保存',exact:true}).click();
   await editor.locator('#modal').getByText('合格を保存しました。').waitFor();
   assert.equal(await editor.locator('#dialog-title').innerText(), '予約を取り消す');
@@ -299,8 +359,13 @@ for (const layout of layouts) {
   await editor.locator('#modal').getByRole('heading', {name:'予約を確認'}).waitFor();
   assert.match(await editor.locator('#modal').innerText(), /iOS 18/);
   assert.equal(await editor.getByLabel('実施者', {exact:true}).inputValue(), '');
+  assert.match(await destination.innerText(), /予約を取り消す[\s\S]*iOS 18/);
+  await editor.keyboard.press('Escape');
+  await editor.locator('#run-' + first + '-ios:focus').waitFor();
+  await editor.locator('#run-' + second + '-ios').click();
+  assert.match(await destination.innerText(), /予約を確認[\s\S]*iOS 18/);
   await editor.reload();
-  await editor.locator('#plan-' + plan.id).click();
+  await editor.getByRole('button',{name:/2ケース × 2条件.*未実施 2\/4/}).click();
   for (const id of [first,second]) {
    const row = editor.locator('tr').filter({has:editor.locator('#assignee-' + id)});
    assert.equal(await row.locator('.badge.Passed').count(),1);
@@ -309,6 +374,89 @@ for (const layout of layouts) {
   assert.deepEqual(errors,[]);
  });
 }
+
+for (const layout of layouts) {
+ test(`failure is saved only with an actual outcome and can be reopened (${layout.id})`, async t => {
+  const {editor,plan,errors} = await setup(t,{id:'failure',runPass:true},layout);
+  const first = plan.caseIds[0];
+  const modal = editor.locator('#modal');
+  await editor.locator('#plan-'+plan.id).click();
+  await editor.locator('#run-'+first+'-windows').click();
+  await modal.getByLabel('実施者').fill('テスト担当');
+  await modal.getByRole('button',{name:'不合格を記録'}).click();
+  const destination = modal.locator('#pass-destination');
+  const submit = modal.locator('#record-pass .primary');
+  assert.ok(await destination.isHidden());
+  assert.equal(await submit.getAttribute('aria-describedby'), null);
+  await modal.getByRole('button',{name:'合格に戻す'}).click();
+  assert.ok(await destination.isVisible());
+  assert.equal(await submit.getAttribute('aria-describedby'), 'pass-destination');
+  await modal.getByRole('button',{name:'不合格を記録'}).click();
+  await modal.getByLabel('実際の結果').fill('   ');
+  await modal.getByRole('button',{name:'不合格で保存'}).click();
+  assert.equal(await modal.getByLabel('実際の結果').evaluate(e=>e.validity.valid),false);
+  await modal.getByLabel('実際の結果').fill('保存後も予約が表示されない');
+  await modal.getByLabel('コメント（任意）').fill('予約番号は発行済み');
+  await modal.getByRole('button',{name:'不合格で保存'}).click();
+  await modal.getByRole('button',{name:'閉じる'}).waitFor();
+  await editor.reload();
+  await editor.locator('#plan-'+plan.id).click();
+  await editor.locator('#failure-'+first+'-windows').press('Enter');
+  assert.ok(await modal.getByText('保存後も予約が表示されない',{exact:true}).isVisible());
+  assert.ok(await modal.getByText('予約番号は発行済み',{exact:true}).isVisible());
+  await editor.keyboard.press('Escape');
+  assert.ok(await editor.locator('#run-'+first+'-ios').isVisible());
+  assert.deepEqual(errors,[]);
+ });
+}
+
+for (const layout of layouts) {
+  test(`既存計画を一覧からキーボードで開き、新規作成から戻れる (${layout.id})`, async t => {
+    const { editor: page, plan, anotherPlan, errors } = await setup(t, {
+      id: 'entry-list', runPass: true, reloadRecovery: 'select',
+    }, layout);
+    const rows = page.locator('.plan-list .plan-row');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 2);
+    await page.locator('.plan-list .plan-row:focus').waitFor();
+    assert.equal(await page.getByRole('button', { name: /計画を作る/ }).count(), 1);
+    assert.equal(await page.locator('.empty').count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const active = page.getByRole('button', { name: /予約アプリの確認.*2ケース × 2条件.*未実施 4\/4.*開く/ });
+    assert.ok(await page.getByRole('button', { name: /通知の確認.*2ケース × 1条件.*未実施 2\/2/ }).isVisible());
+    await active.press('Enter');
+    await page.locator('#plan-title:focus').waitFor();
+    assert.equal(await page.locator('#plan-title').innerText(), plan.name);
+    await page.locator('#run-' + plan.caseIds[0] + '-windows').press('Enter');
+    await page.locator('#modal').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#run-' + plan.caseIds[0] + '-windows:focus').waitFor();
+    await selectPlan(page, anotherPlan.id);
+    assert.equal(await page.locator('#plan-title').innerText(), anotherPlan.name);
+    await page.reload();
+    await rows.first().waitFor();
+    await page.locator('#new').click();
+    await page.locator('#cancel-create').click();
+    await page.getByRole('button', { name: '破棄する', exact: true }).click();
+    await page.locator('.plan-list .plan-row:focus').waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('計画がないときは最初の1件を作成し、再読込後に開ける', async t => {
+  const { editor: page, errors } = await setup(t, { id: 'entry-empty', empty: true }, layouts[0]);
+  await page.locator('.empty #new:focus').waitFor();
+  assert.equal(await page.getByRole('button', { name: /計画を作る/ }).count(), 1);
+  const id = await saveNamedDraft(page, '初回の計画');
+  await page.reload();
+  await page.locator('#plan-' + id + ':focus').waitFor();
+  assert.doesNotMatch(await page.locator('#plan-' + id).innerText(), /未実施|×/);
+  await page.keyboard.press('Enter');
+  await page.locator('#plan-title:focus').waitFor();
+  assert.equal(await page.locator('#plan-title').innerText(), '初回の計画');
+  assert.deepEqual(errors, []);
+});
 
 async function saveNamedDraft(page, name) {
   await page.locator('#new').click();
@@ -580,7 +728,7 @@ for (const layout of layouts) {
 
 async function showPlanList(page) {
   const toggle = page.locator('#toggle');
-  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
 }
 
 async function failNextReload(page) {
