@@ -1,0 +1,1140 @@
+[
+  {
+    "id": "R1-protection",
+    "name": "対象だけ取り消し、結果と2種類の他計画を保持",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "取込と計画の初期データは製品の保存処理で準備。結果は画面操作でなく専用DBに1行を設定。",
+        "value": {
+          "batch": 1,
+          "target": "TP-1",
+          "cancel": "TC-1",
+          "done": "TC-2",
+          "shared": "TC-3",
+          "unrelated": "TC-4",
+          "ordinary": "TP-2",
+          "draft": "TP-3"
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "3件数1・1・2。取消対象だけが一覧と取込先から消え、別取込・保持2件が残る。結果は不合格のままで、実施者・日時も変更なし。両方の別計画に同じケースIDが残る。"
+      },
+      {
+        "layer": "http",
+        "description": "同じケース・条件の結果行（status・performer・date・recordedAt、その他）と既存計画履歴の全値、2つの別計画全体、一覧IDを前後で照合。",
+        "value": {
+          "beforeResult": {
+            "caseId": "TC-2",
+            "envId": "windows",
+            "status": "Failed",
+            "retest": false,
+            "performer": "試験専用の実施者 甲",
+            "date": "2026-11-30T01:15:10Z",
+            "recordedAt": "2026-11-30T01:20:30Z"
+          },
+          "afterResult": {
+            "caseId": "TC-2",
+            "envId": "windows",
+            "status": "Failed",
+            "retest": false,
+            "performer": "試験専用の実施者 甲",
+            "date": "2026-11-30T01:15:10Z",
+            "recordedAt": "2026-11-30T01:20:30Z"
+          },
+          "beforePlanHistory": [
+            {
+              "id": 3,
+              "at": "2026-12-02T13:36:36.149Z",
+              "text": "ケースを追加：TC-1、TC-2、TC-3",
+              "before": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-1",
+                  "TC-2",
+                  "TC-3"
+                ],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 2,
+              "at": "2026-12-02T13:36:36.134Z",
+              "text": "実施条件を設定：Windows 11 / なし（共通）",
+              "before": null,
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 1,
+              "at": "2026-12-02T13:36:36.134Z",
+              "text": "計画を作成",
+              "before": null,
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            }
+          ],
+          "afterPlanHistory": [
+            {
+              "id": 9,
+              "at": "2026-12-02T13:36:38.239Z",
+              "text": "ケースを除外：TC-1",
+              "before": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-1",
+                  "TC-2",
+                  "TC-3"
+                ],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-2",
+                  "TC-3"
+                ],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 3,
+              "at": "2026-12-02T13:36:36.149Z",
+              "text": "ケースを追加：TC-1、TC-2、TC-3",
+              "before": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-1",
+                  "TC-2",
+                  "TC-3"
+                ],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 2,
+              "at": "2026-12-02T13:36:36.134Z",
+              "text": "実施条件を設定：Windows 11 / なし（共通）",
+              "before": null,
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 1,
+              "at": "2026-12-02T13:36:36.134Z",
+              "text": "計画を作成",
+              "before": null,
+              "after": {
+                "id": "TP-1",
+                "name": "取消対象の取込先",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            }
+          ],
+          "otherPlanIds": [
+            "TP-2",
+            "TP-3"
+          ],
+          "planCaseIds": [
+            "TC-2",
+            "TC-3"
+          ],
+          "visibleIds": [
+            "TC-2",
+            "TC-3",
+            "TC-4"
+          ]
+        }
+      },
+      {
+        "layer": "scope",
+        "description": "この版で取得できたのは同じ現行結果行と計画変更履歴。過去の結果訂正履歴を作る製品操作は対象版にないため、既存の結果変更履歴は未確認。",
+        "value": {
+          "tables": [
+            "case_ids",
+            "case_receipts",
+            "cases",
+            "plan_history",
+            "plan_ids",
+            "plan_receipts",
+            "plan_units",
+            "sqlite_sequence",
+            "test_case_import_members",
+            "test_case_import_receipts",
+            "test_case_imports",
+            "test_plans"
+          ],
+          "planResponseKeys": [
+            "id",
+            "name",
+            "version",
+            "build",
+            "owner",
+            "purpose",
+            "start",
+            "end",
+            "issue",
+            "state",
+            "conditions",
+            "caseIds",
+            "assignees",
+            "revision",
+            "results",
+            "history"
+          ]
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R1-stale-result",
+    "name": "取消確認後に結果記録だけが変わる",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "確認前の計画・取込・ケースを製品の保存処理から準備。",
+        "value": {
+          "target": "TP-1",
+          "other": "TP-2",
+          "batch": 1,
+          "newResult": "TC-1",
+          "stillCancel": "TC-2",
+          "shared": "TC-3"
+        }
+      },
+      {
+        "layer": "fixture",
+        "description": "確認画面を開いた後に、既存の未実施結果1行の値だけを専用DBで変更。計画関連・履歴・他の結果は変えていない。",
+        "value": {
+          "before": {
+            "caseId": "TC-1",
+            "envId": "windows",
+            "status": "Not Run",
+            "retest": false,
+            "performer": null,
+            "date": null,
+            "recordedAt": null
+          },
+          "after": {
+            "caseId": "TC-1",
+            "envId": "windows",
+            "status": "Failed",
+            "retest": false,
+            "performer": "試験専用の実施者 甲",
+            "date": "2026-11-30T01:15:10Z",
+            "recordedAt": "2026-11-30T01:20:30Z"
+          }
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "古い確認で確定すると再確認を求められ、2・2・1から1・1・2へ表示が変わる。"
+      },
+      {
+        "layer": "http",
+        "description": "409 case_import_preview_changed。再確定する前はケースも計画も取消前のまま。"
+      },
+      {
+        "layer": "browser",
+        "description": "再確認して確定すると、未実施の対照だけが一覧から消え、結果記録したケースは残る。"
+      },
+      {
+        "layer": "http",
+        "description": "確定後も結果行の実施者・日時を含む値と他計画を保持。",
+        "value": {
+          "retainedResult": {
+            "caseId": "TC-1",
+            "envId": "windows",
+            "status": "Failed",
+            "retest": false,
+            "performer": "試験専用の実施者 甲",
+            "date": "2026-11-30T01:15:10Z",
+            "recordedAt": "2026-11-30T01:20:30Z"
+          },
+          "planCaseIds": [
+            "TC-1",
+            "TC-3"
+          ]
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R2-resume",
+    "name": "0件の同じ計画に別のActiveケースを足して実施開始",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "取込先と別の実施可能なケースを用意。",
+        "value": {
+          "plan": "TP-1",
+          "batch": 1,
+          "removed": "TC-1",
+          "next": "TC-2"
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "元名、条件、計画作成履歴を確認。0件では開始ボタン無効。別のActiveを追加して、同じ計画で実施を開始できる。"
+      },
+      {
+        "layer": "http",
+        "description": "同じID・名前・対象版・条件・既存計画履歴。同じIDの状態はIn Progress。",
+        "value": {
+          "id": "TP-1",
+          "state": "In Progress",
+          "conditions": [
+            {
+              "id": "windows",
+              "os": "Windows",
+              "version": "11",
+              "model": "なし（共通）"
+            }
+          ],
+          "caseIds": [
+            "TC-2"
+          ],
+          "history": [
+            {
+              "id": 6,
+              "at": "2026-12-02T13:36:40.606Z",
+              "text": "状態を変更：Draft → In Progress",
+              "before": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-2"
+                ],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "In Progress",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-2"
+                ],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 5,
+              "at": "2026-12-02T13:36:40.524Z",
+              "text": "ケースを追加：TC-2",
+              "before": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-2"
+                ],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 4,
+              "at": "2026-12-02T13:36:40.141Z",
+              "text": "ケースを除外：TC-1",
+              "before": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-1"
+                ],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 3,
+              "at": "2026-12-02T13:36:39.799Z",
+              "text": "ケースを追加：TC-1",
+              "before": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              },
+              "after": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [
+                  "TC-1"
+                ],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 2,
+              "at": "2026-12-02T13:36:39.794Z",
+              "text": "実施条件を設定：Windows 11 / なし（共通）",
+              "before": null,
+              "after": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            },
+            {
+              "id": 1,
+              "at": "2026-12-02T13:36:39.794Z",
+              "text": "計画を作成",
+              "before": null,
+              "after": {
+                "id": "TP-1",
+                "name": "0件後も続ける計画",
+                "version": "1.4.0",
+                "build": "",
+                "owner": "",
+                "purpose": "",
+                "start": "",
+                "end": "",
+                "issue": "",
+                "state": "Draft",
+                "conditions": [
+                  {
+                    "id": "windows",
+                    "os": "Windows",
+                    "version": "11",
+                    "model": "なし（共通）"
+                  }
+                ],
+                "caseIds": [],
+                "assignees": {}
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R3-restore-add",
+    "name": "同じActiveケースを復元し、元の計画へ明示追加",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "取込済みのActive1件と、選ばない対照計画。",
+        "value": {
+          "batch": 1,
+          "plan": "TP-1",
+          "other": "TP-2",
+          "caseId": "TC-1"
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "復元後のケース詳細で同じID・タイトル・手順・期待結果を照合。元計画は0件のまま。状態は観察値。",
+        "value": {
+          "observedState": "Active"
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "追加先を確認して明示追加すると、元計画に同じIDが未実施で表示される。"
+      },
+      {
+        "layer": "http",
+        "description": "復元前と同じケースレコード、復元だけで計画は空、明示追加後は選んだ計画にだけ同じIDとNot Run。",
+        "value": {
+          "case": {
+            "id": "TC-1",
+            "title": "同じ内容で戻すケース",
+            "purpose": "試験専用の目的",
+            "preconditions": "試験専用の前提",
+            "steps": "対象の予約を開く",
+            "expected": "対象の予約が表示される",
+            "cleanup": "",
+            "category": "",
+            "priority": "",
+            "type": "",
+            "status": "Active",
+            "reference": "",
+            "notes": "",
+            "revision": 1
+          },
+          "afterResult": {
+            "caseId": "TC-1",
+            "envId": "windows",
+            "status": "Not Run",
+            "retest": false,
+            "performer": null,
+            "date": null,
+            "recordedAt": null
+          },
+          "untouchedPlanId": "TP-2"
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R3-draft",
+    "name": "空欄のDraftを実際に取り消して復元",
+    "events": [
+      {
+        "layer": "browser",
+        "description": "Excel貼り付けで実際にDraftを登録。1・0・0の取消で一覧から消え、復元で同じID・タイトルと両方の空欄を確認。計画は0件。",
+        "value": {
+          "observedState": "Draft"
+        }
+      },
+      {
+        "layer": "http",
+        "description": "復元前後で状態を除くケースレコードを全項目照合。状態は合否に含めていない。",
+        "value": {
+          "before": {
+            "id": "TC-1",
+            "title": "空欄の試験用Draft",
+            "purpose": "",
+            "preconditions": "",
+            "steps": "",
+            "expected": "",
+            "cleanup": "",
+            "category": "試験専用",
+            "priority": "",
+            "type": "",
+            "status": "Draft",
+            "reference": "",
+            "notes": "",
+            "revision": 1
+          },
+          "after": {
+            "id": "TC-1",
+            "title": "空欄の試験用Draft",
+            "purpose": "",
+            "preconditions": "",
+            "steps": "",
+            "expected": "",
+            "cleanup": "",
+            "category": "試験専用",
+            "priority": "",
+            "type": "",
+            "status": "Draft",
+            "reference": "",
+            "notes": "",
+            "revision": 1
+          }
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R4-completed",
+    "name": "元計画が完了でも復元して別計画へ追加",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "新規元計画・別計画と独立した取込。完了・保管に必要な対照ケースだけ後で結果を用意する。",
+        "value": {
+          "state": "Completed",
+          "batch": 1,
+          "origin": "TP-1",
+          "other": "TP-2",
+          "caseId": "TC-2",
+          "companion": "TC-1"
+        }
+      },
+      {
+        "layer": "fixture",
+        "description": "取消対象の結果は付けず、元計画を完了にできるよう対照ケースにだけ架空の合格結果を専用DBで準備。"
+      },
+      {
+        "layer": "browser",
+        "description": "元計画が利用できない状態で、取消済みケースを履歴で復元。同じケースを確認。",
+        "value": {
+          "observedState": "Active",
+          "deleteBeforeUndo": false
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "元計画は追加先として使えず、別計画を選択・追加できる。指定先には同じIDと未実施を表示。",
+        "value": {
+          "options": [
+            {
+              "value": "",
+              "name": "計画を選ぶ",
+              "disabled": false
+            },
+            {
+              "value": "TP-2",
+              "name": "別の追加先―完了 · TP-2",
+              "disabled": false
+            }
+          ]
+        }
+      },
+      {
+        "layer": "http",
+        "description": "元計画の状態・内容は復元と再追加で変わらず、指定先にのみ同じIDを追加。Not Runの実施者・日時は空。",
+        "value": {
+          "originState": "Completed",
+          "target": "TP-2",
+          "caseIds": [
+            "TC-2"
+          ],
+          "result": {
+            "caseId": "TC-2",
+            "envId": "mac",
+            "status": "Not Run",
+            "retest": false,
+            "performer": null,
+            "date": null,
+            "recordedAt": null
+          }
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R4-archived",
+    "name": "元計画が保管済みでも復元して別計画へ追加",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "新規元計画・別計画と独立した取込。完了・保管に必要な対照ケースだけ後で結果を用意する。",
+        "value": {
+          "state": "Archived",
+          "batch": 1,
+          "origin": "TP-1",
+          "other": "TP-2",
+          "caseId": "TC-2",
+          "companion": "TC-1"
+        }
+      },
+      {
+        "layer": "fixture",
+        "description": "取消対象の結果は付けず、元計画を完了にできるよう対照ケースにだけ架空の合格結果を専用DBで準備。"
+      },
+      {
+        "layer": "browser",
+        "description": "元計画が利用できない状態で、取消済みケースを履歴で復元。同じケースを確認。",
+        "value": {
+          "observedState": "Active",
+          "deleteBeforeUndo": false
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "元計画は追加先として使えず、別計画を選択・追加できる。指定先には同じIDと未実施を表示。",
+        "value": {
+          "options": [
+            {
+              "value": "",
+              "name": "計画を選ぶ",
+              "disabled": false
+            },
+            {
+              "value": "TP-2",
+              "name": "別の追加先―保管済み · TP-2",
+              "disabled": false
+            }
+          ]
+        }
+      },
+      {
+        "layer": "http",
+        "description": "元計画の状態・内容は復元と再追加で変わらず、指定先にのみ同じIDを追加。Not Runの実施者・日時は空。",
+        "value": {
+          "originState": "Archived",
+          "target": "TP-2",
+          "caseIds": [
+            "TC-2"
+          ],
+          "result": {
+            "caseId": "TC-2",
+            "envId": "mac",
+            "status": "Not Run",
+            "retest": false,
+            "performer": null,
+            "date": null,
+            "recordedAt": null
+          }
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R4-deleted",
+    "name": "元計画が削除でも復元して別計画へ追加",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "新規元計画・別計画と独立した取込。完了・保管に必要な対照ケースだけ後で結果を用意する。",
+        "value": {
+          "state": "Deleted",
+          "batch": 1,
+          "origin": "TP-1",
+          "other": "TP-2",
+          "caseId": "TC-1"
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "元計画が利用できない状態で、取消済みケースを履歴で復元。同じケースを確認。",
+        "value": {
+          "observedState": "Active",
+          "deleteBeforeUndo": false
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "元計画は追加先として使えず、別計画を選択・追加できる。指定先には同じIDと未実施を表示。",
+        "value": {
+          "options": [
+            {
+              "value": "",
+              "name": "計画を選ぶ",
+              "disabled": false
+            },
+            {
+              "value": "TP-2",
+              "name": "別の追加先―削除 · TP-2",
+              "disabled": false
+            }
+          ]
+        }
+      },
+      {
+        "layer": "http",
+        "description": "元計画の状態・内容は復元と再追加で変わらず、指定先にのみ同じIDを追加。Not Runの実施者・日時は空。",
+        "value": {
+          "originState": "not present",
+          "target": "TP-2",
+          "caseIds": [
+            "TC-1"
+          ],
+          "result": {
+            "caseId": "TC-1",
+            "envId": "mac",
+            "status": "Not Run",
+            "retest": false,
+            "performer": null,
+            "date": null,
+            "recordedAt": null
+          }
+        }
+      }
+    ],
+    "result": "pass"
+  },
+  {
+    "id": "R4-deleted-before-undo",
+    "name": "元計画が取消前に削除でも復元して別計画へ追加",
+    "events": [
+      {
+        "layer": "fixture",
+        "description": "新規元計画・別計画と独立した取込。完了・保管に必要な対照ケースだけ後で結果を用意する。",
+        "value": {
+          "state": "Deleted",
+          "batch": 1,
+          "origin": "TP-1",
+          "other": "TP-2",
+          "caseId": "TC-1"
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "取込先を先に削除したときも一覧から隠す1・計画から外す0・残す0で取消対象になる。"
+      },
+      {
+        "layer": "browser",
+        "description": "元計画が利用できない状態で、取消済みケースを履歴で復元。同じケースを確認。",
+        "value": {
+          "observedState": "Active",
+          "deleteBeforeUndo": true
+        }
+      },
+      {
+        "layer": "browser",
+        "description": "元計画は追加先として使えず、別計画を選択・追加できる。指定先には同じIDと未実施を表示。",
+        "value": {
+          "options": [
+            {
+              "value": "",
+              "name": "計画を選ぶ",
+              "disabled": false
+            },
+            {
+              "value": "TP-2",
+              "name": "別の追加先―取消前に削除 · TP-2",
+              "disabled": false
+            }
+          ]
+        }
+      },
+      {
+        "layer": "http",
+        "description": "元計画の状態・内容は復元と再追加で変わらず、指定先にのみ同じIDを追加。Not Runの実施者・日時は空。",
+        "value": {
+          "originState": "not present",
+          "target": "TP-2",
+          "caseIds": [
+            "TC-1"
+          ],
+          "result": {
+            "caseId": "TC-1",
+            "envId": "mac",
+            "status": "Not Run",
+            "retest": false,
+            "performer": null,
+            "date": null,
+            "recordedAt": null
+          }
+        }
+      }
+    ],
+    "result": "pass"
+  }
+]
