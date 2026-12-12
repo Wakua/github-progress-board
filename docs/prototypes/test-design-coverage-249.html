@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一括取込の取り消し｜テスト設計の試作</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui,sans-serif; --page:#121720; --surface:#1a2433; --line:#394b62; --text:#edf3fc; --muted:#bdc9db; --blue:#a3c4ff; --orange:#ffcb90; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--page); color:var(--text); }
+  main { max-width:960px; margin:auto; padding:20px clamp(14px,4vw,32px); }
+  h1,h2,h3,p { margin:0; }
+  h1 { font-size:clamp(22px,4vw,28px); }
+  h2 { font-size:19px; }
+  h3 { font-size:15px; }
+  .muted, small { color:var(--muted); }
+  .runs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0 16px; }
+  .run { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:8px 12px; border:1px solid var(--line); border-radius:7px; }
+  .run strong { grid-row:span 2; align-self:center; font-size:17px; white-space:nowrap; }
+  .run-target { border-color:var(--orange); }
+  .run-target small { color:var(--orange); }
+  .requirements { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:6px 0 12px; }
+  button { background:none; font:inherit; text-align:left; color:inherit; cursor:pointer; padding:0; border:0; }
+  button:focus-visible, summary:focus-visible, [tabindex="-1"]:focus-visible { outline:2px solid var(--blue); outline-offset:3px; }
+  .request,.surface { border:1px solid var(--line); border-radius:9px; background:var(--surface); }
+  .request { padding:8px 12px; min-width:0; display:grid; gap:3px; }
+  .request[aria-pressed="true"] { border-color:var(--blue); }
+  .request:hover { background:#253750; }
+  .surface { padding:14px; }
+  .tabs { display:flex; gap:20px; border-bottom:1px solid var(--line); margin:4px 0 10px; }
+  .tabs button { padding:7px 0; border-bottom:2px solid transparent; }
+  .tabs [aria-pressed="true"] { border-bottom-color:var(--blue); color:var(--blue); font-weight:700; }
+  ul { list-style:none; padding:0; margin:5px 0 0; }
+  li { border-top:1px solid var(--line); padding:8px 0; display:grid; gap:2px; }
+  .flag { color:var(--orange); font-size:.86em; }
+  .action { color:var(--blue); text-decoration:underline; text-underline-offset:.19em; }
+  .action:hover { text-decoration-thickness:.15em; }
+  .minor { margin-top:10px; }
+  .resolved { border-left:3px solid #9cdbbb; }
+  .resolved strong { color:#b6edd0; }
+  .edit-form { display:grid; gap:8px; margin:8px 0; }
+  .edit-form select,.edit-form input[type="text"],.edit-form textarea { display:block; width:min(100%,28rem); margin-top:4px; padding:7px; font:inherit; border:1px solid var(--line); border-radius:5px; }
+  .edit-form fieldset { min-width:0; margin:0; padding:5px 10px 8px; border:1px solid var(--line); border-radius:5px; }
+  .edit-form fieldset label { display:block; padding:3px 0; }
+  .edit-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+  .save { background:#304e7a; padding:5px 10px; border-radius:4px; }
+  .save:hover { background:#3d5c88; }
+  .frame { padding:9px 11px; margin-top:7px; border:1px solid var(--line); border-radius:7px; }
+  .frame p { margin-top:4px; }
+  .row-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:1px 10px; }
+  summary { cursor:pointer; color:var(--blue); }
+  @media(max-width:540px) { .requirements { grid-template-columns:1fr; } }
+  @media(max-width:360px) { .runs { grid-template-columns:1fr; } }
+</style>
+<main>
+  <header>
+    <small>テスト担当者の設計確認 · 架空データ · この画面内だけ保存</small>
+    <h1>一括取込の取り消し</h1>
+    <div class="runs" aria-label="取り消す登録と残すケース">
+      <div class="run"><span>午前の一括登録</span><strong>ケースA・B</strong><small>午後分を取り消しても残る</small></div>
+      <div class="run run-target"><span>午後の一括登録</span><strong>ケースC・D</strong><small>今回取り消す回</small></div>
+    </div>
+  </header>
+  <h3>確認する要求</h3>
+  <div class="requirements" id="requirements" aria-label="要求"></div>
+  <section class="surface" id="detail" aria-label="選んだ要求"></section>
+</main>
+<script>
+const requirements = {
+  'R-01': {
+    title: '午後分だけを取り消し、記録済みの結果と他の計画で使うケースを守る',
+    cardTitle: '午後分だけを取り消す',
+    gaps: [
+      {
+        id:'factor', type:'試す条件が未検討', topic:'午前のA・Bと午後のC・Dが同じ一覧にある',
+        goal:'午後分を取り消しても、午前のA・Bが一覧に残るか。',
+        action:'条件と観察先を入力',
+        savedLevels:[], savedPlace:''
+      },
+      {
+        id:'expected', type:'期待結果が不足', topic:'午後のCを下書き計画「回帰確認」で使っている',
+        goal:'取り消し後も、その計画にCが残るか。回帰確認のOSなどは未設定。',
+        action:'TC-19の期待結果を直す', caseId:'TC-19'
+      },
+      {
+        id:'missing', type:'ケース未作成', topic:'取り消しを確認した後、Cに結果を記録する',
+        goal:'別の計画へは追加しない。件数を確認し直すよう求められ、Cと結果が残るか。',
+        action:'手順と期待結果を書く', filter:true, newCaseId:'試作-TC-01', reference:'I-D01 B',
+        scope:'取消確認を開いた後にCの結果だけを記録する。別の計画への追加なし。',
+        checks:{
+          reconfirm:'古い内訳で取り消されず、新しい件数の再確認を求められる。',
+          preserve:'再確認後、Cと記録した結果が残る。'
+        }
+      }
+    ],
+    policy:'必須シナリオ。確認してから確定するまでにケースCの扱いが変わると、古い件数のままでは結果を失うおそれがある。',
+    omitted:'対象外　Excelファイルに変える条件は、形式固有の差が見つかったときに追加する。',
+    unreviewed:'未点検　午前のA・Bが残ることは試す条件と観察先まで確認し、既存ケースとの対応は照合していない。',
+    cases: [
+      {
+        id:'TC-19', title:'取り消し後も他の計画にCが残るか',
+        scope:'CはWindows 11で実施する計画と、OSなどが未設定の下書き計画「回帰確認」の両方に入っている。',
+        steps:'午後分を取り消す。二つの計画を開き、前後でCが残るかを比べる。',
+        expected:'Windows 11で実施する計画にCが残る。',
+        planExpectation:{ required:'present', saved:'' },
+        result:'未実施', gap:'expected'
+      },
+      {
+        id:'I-D01 A', title:'確認後にCを別の計画へ追加する',
+        scope:'確認を開いた後にCを別の計画へ追加する。結果は記録しない。',
+        steps:'午後分の取消確認を開く。Cを別の計画へ追加し、元の画面で取り消しを確定する。',
+        expected:'件数を確認し直すよう求められ、再確認するまで取り消されない。',
+        result:'失敗', gap:'policy'
+      }
+    ]
+  },
+  'R-03': {
+    title: '午後分のケースを同じ内容で復元し、指定の計画へ追加する',
+    cardTitle: '同じケースを復元して追加する',
+    gaps:[
+      {
+        id:'level', type:'試す値が不足', topic:'午後のCの手順と期待結果が空欄',
+        goal:'Cを復元したとき、IDが同じで手順と期待結果も空欄のままか。',
+        action:'復元前のケースの値を追加',
+        savedLevels:['filled']
+      },
+      {
+        id:'restore-case', type:'ケース未作成', topic:'手順と期待結果が空欄のケースCを復元する',
+        goal:'取り消し前と同じIDと空欄を保ち、復元だけでは計画に追加されないか。',
+        action:'空欄の復元ケースを書く', filter:true, newCaseId:'試作-TC-02', afterLevel:'level',
+        scope:'午後分のCは、取り消す前から手順と期待結果が空欄。',
+        existingCaseNote:'この試作のTC-16は、手順と期待結果を入力したC用。',
+        checks:{
+          identity:'取り消したCと同じIDで復元される。',
+          blank:'手順と期待結果は両方とも空欄のまま。',
+          noAutoAdd:'復元しただけでは、指定先の計画にCが追加されない。'
+        }
+      }
+    ],
+    policy:'必須シナリオ。空欄のCを復元した直後に、同じID・空欄・計画への未追加を確かめる。',
+    unreviewed:'未点検　指定計画への追加後の動作は、この試作では確認しない。',
+    omitted:'仕様上成立しない条件　復元だけで、指定先に新しくCが追加される。',
+    cases:[{id:'TC-16',title:'同じID・内容でCを復元する',scope:'Cの手順と期待結果は入力済み。空欄のCは対象外。',steps:'手順と期待結果を入力済みのCを取り消し、履歴から復元する。',expected:'同じIDと入力内容が表示される。',result:'未実施',gap:'level'}]
+  }
+};
+const list = document.querySelector('#requirements');
+const detail = document.querySelector('#detail');
+let selected = 'R-01';
+let view = 'analysis';
+let openedGap = '';
+let openedCase = '';
+let filtered = false;
+let editingExpectation = false;
+let creatingCase = false;
+let savedMessage = '';
+const button = (id, text) => '<button type="button" class="action" id="' + id + '">' + text + '</button>';
+
+function expectationFor(data, gap) {
+  return data.cases.find(item => item.id === gap.caseId)?.planExpectation;
+}
+const factorLevels = { afternoon:'午後のC・Dだけがある', mixed:'午前のA・Bもある' };
+const factorPlaces = { '':'選択してください', list:'取り消し後のケース一覧', history:'取込履歴の件数' };
+const restoreLevels = { filled:'手順も期待結果も入力済み', blank:'手順も期待結果も空欄', 'blank-steps':'手順だけが空欄', 'blank-outcome':'期待結果だけが空欄' };
+const escapeText = value => String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const savedLabels = (values, labels) => values.map(value => labels[value]).join('／');
+const linkedCase = (data, gap) => data.cases.find(item => item.conditionId === gap.id);
+const options = (labels, saved) => Object.entries(labels).map(([value, label]) =>
+  '<option value="' + value + '"' + (value === saved ? ' selected' : '') + '>' + label + '</option>').join('');
+const checkbox = (name, value, label, checked) => '<label><input type="checkbox" id="' + name + '-' + value + '" name="' + name + '" value="' + value + '"' + (checked ? ' checked' : '') + '> ' + label + '</label>';
+
+function isResolved(data, gap) {
+  if (gap.filter) return Boolean(linkedCase(data, gap));
+  switch (gap.id) {
+    case 'factor': return Object.keys(factorLevels).every(key => gap.savedLevels.includes(key)) && gap.savedPlace === 'list';
+    case 'level': return gap.savedLevels.includes('blank');
+    case 'expected': {
+      const check = expectationFor(data, gap);
+      return check.saved === check.required;
+    }
+  }
+}
+function reviewedGaps(data) {
+  return data.gaps.filter(gap => !gap.afterLevel || isResolved(data, data.gaps.find(item => item.id === gap.afterLevel)));
+}
+function openGaps(data) {
+  return reviewedGaps(data).filter(gap => !isResolved(data, gap));
+}
+function render(focusId) {
+  const data = requirements[selected];
+  list.innerHTML = Object.entries(requirements).map(([id, r]) =>
+    '<button type="button" class="request" id="' + id + '" aria-pressed="' + (selected === id) + '"><strong>' + r.cardTitle + '</strong><small>点検範囲の不足 ' + openGaps(r).length + '件</small></button>').join('');
+  detail.innerHTML = '<h2>' + data.title + '</h2>'
+    + '<div class="tabs" aria-label="表示">' + ['analysis','cases'].map((key, i) =>
+       '<button type="button" id="tab-' + key + '" aria-pressed="' + (view === key) + '">' + ['設計の不足','テストケース'][i] + '</button>').join('') + '</div>'
+    + (view === 'analysis' ? analysis(data) : cases(data));
+  if (focusId) document.getElementById(focusId)?.focus();
+}
+function repairForm(gap) {
+  if (gap.id === 'factor') {
+    return '<form class="frame edit-form" id="factor-form"><strong>R-01の要因　他の回のケースが一覧にあるか</strong>'
+      + '<fieldset><legend>試す条件</legend>' + Object.entries(factorLevels).map(([value,label]) =>
+          checkbox('levels', value, label, gap.savedLevels.includes(value))).join('') + '</fieldset>'
+      + '<label for="factor-place">午前のA・Bが残ることをどこで確認するか'
+      + '<select id="factor-place" name="place">' + options(factorPlaces, gap.savedPlace) + '</select></label>'
+      + '<div class="edit-actions"><button type="submit" class="save">条件と観察先を保存</button>'
+      + button('cancel-analysis-edit','変更を取り消す') + '</div></form>';
+  }
+  if (gap.id === 'level') {
+    return '<form class="frame edit-form" id="level-form"><strong>R-03の要因　復元前のケースCの内容</strong>'
+      + '<small>登録済み　' + savedLabels(gap.savedLevels, restoreLevels) + '</small>'
+      + '<label for="restore-level">復元前に追加で試す値<select id="restore-level" name="level" required>'
+      + options({'':'選択してください', ...Object.fromEntries(Object.entries(restoreLevels).filter(([key])=>!gap.savedLevels.includes(key)))},'')
+      + '</select></label><p>復元後のケース詳細で、IDと入力内容を照合する。</p>'
+      + '<div class="edit-actions"><button type="submit" class="save">この値を追加</button>'
+      + button('cancel-analysis-edit','変更を取り消す') + '</div></form>';
+  }
+  return '';
+}
+function resolution(data, gap) {
+  const id = gap.filter ? 'open-empty' : 'gap-' + gap.id;
+  let title, evidence, action;
+  switch (gap.id) {
+    case 'factor':
+      title = '他の回のケースがある場合の試す条件';
+      evidence = '登録した条件　' + savedLabels(gap.savedLevels, factorLevels) + '。観察先　' + factorPlaces[gap.savedPlace] + '。';
+      action = '登録した条件を確認'; break;
+    case 'level':
+      title = '復元前の値「手順も期待結果も空欄」';
+      evidence = '登録した値　復元前のケースCの内容は「' + restoreLevels.blank + '」。';
+      action = '登録した値を確認'; break;
+    case 'missing':
+    case 'restore-case': {
+      const item = linkedCase(data, gap);
+      title = gap.topic;
+      evidence = item.id + '「' + escapeText(item.title) + '」をこの条件に対応付けた。実施結果は未実施。';
+      action = '作成したケースを確認'; break;
+    }
+    case 'expected':
+      title = '下書き計画「回帰確認」の期待結果';
+      evidence = gap.caseId + 'に「午後分を取り消しても回帰確認にCが残る」を保存した。';
+      action = gap.caseId + 'で保存内容を確認'; break;
+  }
+  return '<section class="frame resolved" data-resolved="' + gap.id + '" aria-label="解消した不足"><strong>解消した不足　' + title + '</strong>'
+    + '<p>' + evidence + '</p><p>' + button(id, action) + '</p>' + (openedGap === gap.id ? repairForm(gap) : '') + '</section>';
+}
+function analysis(data) {
+  const open = openGaps(data);
+  const notice = savedMessage ? '<p id="analysis-status" tabindex="-1" role="status">' + savedMessage + '</p>' : '';
+  return notice + reviewedGaps(data).filter(gap => !open.includes(gap)).map(gap => resolution(data,gap)).join('')
+    + (open.length ? '<ul aria-label="足りない確認">' + open.map(gap => {
+      const check = expectationFor(data, gap);
+      const type = check?.saved ? '期待結果が要求と不一致' : gap.type;
+      return '<li data-gap="' + gap.id + '"><div class="row-heading"><span class="flag">' + type + '</span><strong>' + gap.topic + '</strong></div>'
+        + '<p class="muted">' + gap.goal + '</p>' + button(gap.filter ? 'open-empty' : 'gap-' + gap.id, gap.action)
+        + (openedGap === gap.id ? repairForm(gap) : '') + '</li>';
+    }).join('') + '</ul>' : '<p class="minor">この要求で点検した不足は0件。</p><p class="muted">' + data.unreviewed + '</p>')
+    + '<details class="minor"' + (openedGap === 'policy' ? ' open' : '') + '><summary id="policy">この試験の範囲と理由</summary><p>' + data.policy + '</p>'
+    + (openedGap === 'policy' ? '<p class="muted">対応する条件　確認後にCを別の計画へ追加する。</p>' : '')
+    + '<p class="muted">' + data.omitted + '</p></details>';
+}
+function newCaseForm(gap) {
+  return '<form class="frame edit-form" id="create-case-form"><strong>この条件の新しいケース</strong>'
+    + '<label for="new-case-title">ケース名<input id="new-case-title" name="title" type="text" maxlength="120" required></label>'
+    + '<label for="new-case-steps">手順<textarea id="new-case-steps" name="steps" maxlength="500" rows="3" required></textarea></label>'
+    + '<fieldset><legend>この条件で確かめる期待結果（すべて選ぶ）</legend>'
+    + Object.entries(gap.checks).map(([value,label]) => checkbox('checks',value,label,false)).join('') + '</fieldset>'
+    + '<div class="edit-actions"><button class="save" type="submit">この条件にケースを登録</button>'
+    + button('cancel-create','入力を取り消す') + '</div><p id="create-error" class="flag" role="status"></p></form>';
+}
+function cases(data) {
+  if (filtered) {
+    const gap = data.gaps.find(item => item.filter);
+    return '<h3 id="empty-title" tabindex="-1">' + gap.topic + '</h3><div class="frame"><strong>試作用データの対応ケース 0件</strong>'
+      + '<p>' + gap.goal + '</p>'
+      + (gap.reference ? '<small>設計記録の参照　' + gap.reference + '</small>' : '<p class="muted">' + gap.existingCaseNote + '</p>')
+      + (creatingCase ? newCaseForm(gap) : '<p>' + button('create-case','手順と期待結果の入力を開く') + '</p>')
+      + '<p>' + button('back-gap','この条件の設計に戻る') + '</p></div>';
+  }
+  const item = data.cases.find(c => c.id === openedCase);
+  const notice = savedMessage && item?.conditionId ? '<p id="case-status" tabindex="-1" role="status">' + savedMessage + '</p>' : '';
+  return notice + '<small>架空の実施結果 · 試作版 / Windows 11</small><ul>' + data.cases.map(c =>
+    '<li><div>' + button('case-' + c.id.replace(/ /g,'-'), escapeText(c.title)) + ' <small>' + c.id
+    + '</small></div><small>実施結果　' + c.result + '</small></li>').join('') + '</ul>'
+    + (item ? '<section class="frame" aria-label="ケース詳細"><h3 id="case-title" tabindex="-1">' + escapeText(item.title) + '</h3>'
+      + '<p class="muted">' + item.scope + '</p><p>手順　' + escapeText(item.steps) + '</p><p>期待結果　' + item.expected + '</p>'
+      + (item.planExpectation ? planExpectation(item.planExpectation) : '')
+      + '<p>' + button('back-case', item.planExpectation || item.conditionId ? '設計の不足を再確認' : 'この条件の設計に戻る') + '</p></section>' : '');
+}
+const outcomes = { '':'未設定', present:'ケースCが残る', absent:'ケースCが残らない' };
+
+function planExpectation(check) {
+  const matches = check.saved === check.required;
+  const outcome = '<p>下書き計画「回帰確認」の期待結果　<strong>' + outcomes[check.saved] + '</strong></p>'
+    + (matches ? '<p class="resolved">要求との照合　午後分を取り消しても回帰確認にCが残る。</p>'
+      : '<p class="flag">' + (check.saved ? '要求と不一致' : '不足') + '　午後分を取り消しても、回帰確認にCが残ることを確かめる。</p>');
+  if (editingExpectation) {
+    return outcome + '<form class="edit-form" id="expectation-form"><label for="plan-outcome">午後分を取り消した後の回帰確認のケースC'
+      + '<select id="plan-outcome" name="outcome">' + options(outcomes,check.saved)
+      + '</select></label><div class="edit-actions"><button class="save" type="submit">期待結果を保存</button>'
+      + button('cancel-expected','変更を取り消す') + '</div></form><small>保存はこの試作を開いている間だけ。</small>';
+  }
+  const notice = savedMessage ? '<p id="save-status" tabindex="-1" role="status">' + savedMessage + '</p>' : '';
+  return outcome + notice + '<p>' + button('edit-expected','回帰確認の期待結果を編集') + '</p>';
+}
+document.addEventListener('submit', event => {
+  const form = event.target;
+  const input = new FormData(form);
+  const data = requirements[selected];
+  event.preventDefault();
+  if (form.id === 'expectation-form') {
+    const check = data.cases.find(item => item.id === openedCase)?.planExpectation;
+    const value = input.get('outcome');
+    if (!editingExpectation || !check || !Object.hasOwn(outcomes, value)) return;
+    check.saved = value;
+    editingExpectation = false;
+    savedMessage = value ? 'TC-19に保存しました。' : 'TC-19の期待結果を未設定として保存しました。';
+    render('save-status');
+    return;
+  }
+  if (form.id === 'factor-form' || form.id === 'level-form') {
+    const gap = data.gaps.find(item => item.id === openedGap);
+    if (!gap) return;
+    if (form.id === 'factor-form') {
+      gap.savedLevels = input.getAll('levels').filter(key => Object.hasOwn(factorLevels,key));
+      gap.savedPlace = Object.hasOwn(factorPlaces,input.get('place')) ? input.get('place') : '';
+      savedMessage = isResolved(data,gap) ? '条件と観察先を登録しました。' : '選んだ内容を保存しました。二つの条件とケース一覧がそろうまで不足は残ります。';
+    } else {
+      const level = input.get('level');
+      if (!Object.hasOwn(restoreLevels,level) || gap.savedLevels.includes(level)) return;
+      gap.savedLevels.push(level);
+      savedMessage = isResolved(data,gap) ? '復元前の値を追加しました。次は空欄のCを復元するケースを書きます。' : '選んだ値を追加しました。両方空欄の値はまだ不足しています。';
+    }
+    if (isResolved(data,gap)) openedGap = '';
+    render('analysis-status');
+    return;
+  }
+  if (form.id === 'create-case-form' && creatingCase) {
+    const gap = reviewedGaps(data).find(item => item.filter);
+    if (!gap || linkedCase(data,gap)) return;
+    const title = input.get('title').trim();
+    const steps = input.get('steps').trim();
+    const checks = input.getAll('checks').filter(key => Object.hasOwn(gap.checks,key));
+    if (!title || !steps || !Object.keys(gap.checks).every(key => checks.includes(key))) {
+      form.querySelector('#create-error').textContent = 'ケース名・手順を入力し、必要な期待結果をすべて選んでください。';
+      return;
+    }
+    const item = {
+      id:gap.newCaseId, title, steps,
+      expected:checks.map(key=>gap.checks[key]).join(' '),
+      scope:gap.scope,
+      result:'未実施', gap:gap.id, conditionId:gap.id
+    };
+    data.cases.push(item);
+    creatingCase = false; filtered = false; openedCase = item.id;
+    savedMessage = item.id + 'をこの条件に登録しました。実施結果は未実施です。';
+    render('case-status');
+  }
+});
+document.addEventListener('click', event => {
+  const id = event.target.closest('button')?.id;
+  if (!id) return;
+  if (id === 'edit-expected') {
+    editingExpectation = true; savedMessage = ''; render('plan-outcome'); return;
+  }
+  if (id === 'cancel-expected') {
+    editingExpectation = false; render('edit-expected'); return;
+  }
+  editingExpectation = false;
+  savedMessage = '';
+  if (id === 'cancel-analysis-edit') {
+    const gap = openedGap; openedGap = ''; render('gap-' + gap); return;
+  }
+  if (id === 'create-case') {
+    creatingCase = true; render('new-case-title'); return;
+  }
+  if (id === 'cancel-create') {
+    creatingCase = false; render('create-case'); return;
+  }
+  creatingCase = false;
+  if (id in requirements) {
+    selected = id; view = 'analysis'; openedGap = ''; openedCase = ''; filtered = false;
+    render(id); return;
+  }
+  if (id.startsWith('tab-')) {
+    view = id.slice(4); openedCase = ''; filtered = false;
+    render(id); return;
+  }
+  if (id === 'open-empty') {
+    const data = requirements[selected];
+    const item = linkedCase(data, reviewedGaps(data).find(gap => gap.filter));
+    view = 'cases'; filtered = !item; creatingCase = !item; openedCase = item?.id || '';
+    render(item ? 'case-title' : 'new-case-title'); return;
+  }
+  if (id === 'back-gap') {
+    view = 'analysis'; filtered = false; openedGap = 'missing'; render('open-empty'); return;
+  }
+  if (id === 'back-case') {
+    view = 'analysis'; openedGap = requirements[selected].cases.find(c => c.id === openedCase).gap;
+    if (requirements[selected].gaps.find(gap => gap.id === openedGap)?.filter) {
+      render('open-empty'); return;
+    }
+    render(openedGap === 'policy' ? 'policy' : 'gap-' + openedGap); return;
+  }
+  if (id.startsWith('gap-')) {
+    const gap = requirements[selected].gaps.find(candidate => candidate.id === id.slice(4));
+    if (gap.caseId) {
+      openedCase = gap.caseId; view = 'cases'; filtered = false; render('case-title');
+    } else {
+      openedGap = gap.id; render(gap.id === 'factor' ? 'levels-afternoon' : 'restore-level');
+    }
+    return;
+  }
+  if (id.startsWith('case-')) {
+    openedCase = requirements[selected].cases.find(c => 'case-' + c.id.replace(/ /g,'-') === id).id;
+    view = 'cases'; filtered = false; render('case-title');
+  }
+});
+render();
+</script>
+</html>

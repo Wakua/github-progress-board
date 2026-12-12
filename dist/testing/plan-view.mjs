@@ -483,4 +483,12 @@ modal.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
 modal.addEventListener('close',()=>{if(dialogTriggerId&&el(dialogTriggerId))focus(dialogTriggerId);});
 window.addEventListener('beforeunload',e=>{if(view==='create'||busy||saveError||modal.open){e.preventDefault();e.returnValue='';}});
 app.innerHTML = '<h1>テスト計画</h1>';
-load();
+const params = new URLSearchParams(location.search);
+const requirementId = params.get('requirement');
+if (requirementId) {
+ const point = document.createElement('a');
+ point.href = '/testing/coverage.html?requirement=' + encodeURIComponent(requirementId) + '#cases';
+ point.textContent = '点検していた要求に戻る';
+ document.querySelector('.plan-navigation').prepend(point);
+}
+load(params.get('plan'));
