@@ -109,17 +109,17 @@ R-03の不足1件と、TC-19・I-D01 Aの架空の実施結果「未実施」「
 残る3件は修正できる操作がなく、確認を終えられなかった。
 [旧版のHTML](https://github.com/Wakua/github-progress-board/blob/0f99ec4af0104dbcc2b130534e0848348840cd50/docs/prototypes/test-design-coverage-249.html)
 
-[初見確認用HTML](../../prototypes/test-design-coverage-249.html)をダウンロードしてChromeで新しく開く。
+[4種類の修正を試した版のHTML](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/prototypes/test-design-coverage-249.html)をダウンロードしてChromeで新しく開く。
 保存先は開いている試作の画面内である。
 確認HTMLのSHA-256は `7fdc51597d9d15e7e03a8f5e7aef7cdb1610ccc2cdc9d669338438d54c44ccef`。
 再読み込みすると、入力と保存済みの変更が初期の架空データに戻る。
 
 | 不足 | 入力して保存した内容 | 再確認した根拠 |
 | --- | --- | --- |
-| TC-19の期待結果不足 | 下書き計画「回帰確認」にCが残るという期待結果 | ケースに保存した値が表示され、R-01は3件から2件になった。[保存前](../../screens/249/after-05-edit-expectation.jpg)・[保存後](../../screens/249/after-06-expectation-resolved.jpg) |
-| 午前分もある条件が未検討 | 午後のC・Dだけの場合と、午前のA・Bもある場合の2条件。観察先は取り消し後のケース一覧 | 登録した条件と観察先が表示され、R-01は2件から1件になった。[入力画面](../../screens/249/after-04-factor-detail.jpg)・[登録後](../../screens/249/after-07-conditions-saved.jpg) |
-| 確認後に結果だけを記録する条件のケースが未作成 | ケース名と手順、および件数の再確認とC・結果の保持の二つの期待結果を同じ条件に登録 | 新規の試作-TC-01を同じ条件から開けた。実施結果は未実施で、R-01は1件から0件になった。[登録前](../../screens/249/after-02-missing-case.jpg)・[登録後](../../screens/249/after-08-case-created.jpg) |
-| 復元時に空欄のCを試す値が不足 | R-03の復元前のケースCに、手順も期待結果も空欄という値を追加 | 登録済みの値が表示され、R-03は1件から0件になった。[追加後](../../screens/249/after-09-restore-level-saved.jpg) |
+| TC-19の期待結果不足 | 下書き計画「回帰確認」にCが残るという期待結果 | ケースに保存した値が表示され、R-01は3件から2件になった。[保存前](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-05-edit-expectation.jpg)・[保存後](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-06-expectation-resolved.jpg) |
+| 午前分もある条件が未検討 | 午後のC・Dだけの場合と、午前のA・Bもある場合の2条件。観察先は取り消し後のケース一覧 | 登録した条件と観察先が表示され、R-01は2件から1件になった。[入力画面](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-04-factor-detail.jpg)・[登録後](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-07-conditions-saved.jpg) |
+| 確認後に結果だけを記録する条件のケースが未作成 | ケース名と手順、および件数の再確認とC・結果の保持の二つの期待結果を同じ条件に登録 | 新規の試作-TC-01を同じ条件から開けた。実施結果は未実施で、R-01は1件から0件になった。[登録前](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-02-missing-case.jpg)・[登録後](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-08-case-created.jpg) |
+| 復元時に空欄のCを試す値が不足 | R-03の復元前のケースCに、手順も期待結果も空欄という値を追加 | 登録済みの値が表示され、R-03は1件から0件になった。[追加後](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/screens/249/after-09-restore-level-saved.jpg) |
 
 作成担当がChromeの800px・390pxで、初期状態から4件を直し、保存前後を確認した。
 取り消して戻る、条件が片方しかない、観察先が取込履歴の件数、期待結果が一つしかない、手順だけ空欄を追加する場合には、該当する不足が残った。
@@ -127,9 +127,44 @@ R-03の不足1件と、TC-19・I-D01 Aの架空の実施結果「未実施」「
 再読み込み後はR-01が3件、R-03が1件に戻り、新規ケースも初期データには存在しないことを確認した。
 
 判定はこの架空例に用意した条件・保存値・ケースの対応を照合する。
-自由記述の内容が十分かの判定、製品の保存・実施、別担当での最新版の初見確認は未確認。
+当時の範囲は画面内の修正まで。この版は後から別の初見AI担当も操作した。
+
+## 復元前の値と実施用ケースを分ける
+
+旧版 `10ec3b3` では、初見のQA担当のペルソナでAIが4件を修正した。
+既存の失敗、新規の未実施、別タブで初期化されることも区別できた。
+最初に迷ったのは、試す条件の登録とケース作成の違いだった。
+また、空欄の値を追加すると0件になったが、試作のTC-16は入力済みのC用で、空欄のCを明日どのケースで実施するかを特定できなかった。
+[旧版の操作記録](https://github.com/Wakua/github-progress-board/blob/10ec3b36ae1bf3798dd78c0fe426a8ef48266e89/docs/verification/249/test-design-coverage-ui.md#4種類の不足を直して再確認する試行)
+
+空欄のCを同じIDと空欄のまま復元し、自動で計画に追加されないことは、今回の試作で確認する必須シナリオにした。
+#235の実際の設計では、TC-16に空欄のDraftを復元する水準が補われている。
+この試作に置いた入力済み用TC-16は、その水準を実行するケースには数えない。
+保存する値や残す観察先が同じ既存ケースがあれば、その証拠を対応付けて使える。
+[#248の手順案](https://github.com/Wakua/github-progress-board/blob/1cb0fe7ceca7a09a2d1cfd45a6217c9100a112fe/docs/test-process.md#ボード設計への受け渡し)・[#235の空欄Draftの設計と結果](https://github.com/Wakua/github-progress-board/blob/c7c4b82209dbee7428de2d0bfde297c8ff6c7388/docs/verification/235/blind-retrial.md#手順と期待結果が空欄のdraftの復元)
+
+| 操作 | 確認した結果 |
+| --- | --- |
+| R-03で「手順も期待結果も空欄」の値を追加 | 値の不足は解消し、空欄のCを復元する「ケース未作成」が1件残る。入力済み用TC-16を開いても件数は減らない。[値を登録した直後](../../screens/249/after-09-restore-level-saved.jpg) |
+| 空欄の復元ケースを書く | その条件に試作-TC-02を作成する。同じID、空欄の保持、計画に自動追加されないことを期待結果に保存する。作成後は手順・期待結果を表示し、結果は未実施になる。[実施用ケース](../../screens/249/after-10-restore-case-ready.jpg) |
+| 不足を再確認してケースを開き直す | この条件に試作-TC-02が対応し、点検範囲の不足が0件になる。指定計画への追加後は未点検と示す。作成済みケースから手順と期待結果を読み直せる。[点検範囲とケースへのリンク](../../screens/249/after-11-scoped-coverage.jpg) |
+
+作成担当がChromeの800px・390pxで、値の追加前後、既存TC-16の対象、必要な期待結果が足りない場合の登録拒否、試作-TC-02の作成と再表示を確認した。
+R-01の経路と、再読み込みで保存内容が初期状態に戻ることも再確認した。
+0件は試作が点検対象にした不足の件数である。
+R-01で午前のA・Bが残る場合の既存ケースとの対応と、R-03で指定計画へ追加した後の動作は未点検と表示する。
+自由記述の手順の十分性判定、実際の試験、製品の保存、最新版の別担当による初見確認は未確認。
+
+### 初見再確認
+
+対象のペルソナは、要求を読んでテスト条件・手順・期待結果を書けるQA担当で、この画面は初見とする。
+課題は「明日の試験に向け、画面から不足を見つけ、必要な修正をした上で、実施するケースの手順・期待結果と、残る未確認点を示してください」とする。
+操作経路や正解は事前に伝えない。
+[確認用HTML](../../prototypes/test-design-coverage-249.html)をダウンロードして、Chromeで新しく開く。
+確認HTMLのSHA-256は `e004f7842650eda2e60dcbcd4e3228960c6958d93ab182f2e1fc622bd285a3d3`。
+保存は開いた画面内だけであり、再読み込みすると初期状態に戻る。
 
 ## 次の判断
 
-別の初見担当が、見つけた不足を修正して、解消した点と残る点を確認する。その結果をもとに、Wakuaが製品設計の土台にするかを判断する。
+別の初見担当が、修正後に実施するケースと、点検範囲に残る未確認を確認する。その結果をもとに、Wakuaが製品設計の土台にするかを判断する。
 その判断後にCodexが識別子の保存、組み合わせの計算、既存ケースとの対応付けを設計し、見積を更新する。
