@@ -151,7 +151,7 @@ function bindCreate(){
  });
  on('cancel-create','click',()=>navigation(()=>{view=current()?'detail':'empty';draft=null;render(view==='empty' ? entryFocus() : 'new');}));
 }
-function openCaseEditor(mode, triggerId, onClose) {
+function openCaseEditor(mode, triggerId, onClose, draftId) {
   const title = el('plan-case-title');
   title.textContent = mode === 'create' ? 'ケースを登録' : 'Draftを有効化';
   let savedRecord;
@@ -164,6 +164,20 @@ function openCaseEditor(mode, triggerId, onClose) {
       caseModal.close();
     },
   });
+  // 計画から直接開いたときは、再取得後も指定した下書きだけを編集する。
+  const unsubscribe = draftId && editor.editor.subscribe(kind => {
+    if (kind !== 'load' || !caseModal.open) return;
+    const draftCase = editor.editor.visibleCases().find(item => item.id === draftId);
+    if (!draftCase) {
+      caseModal.close();
+      notify(`${draftId} は下書きではなくなりました。最新の内容を確認してください。`);
+      return;
+    }
+    title.textContent = `${draftId} の下書きを有効化`;
+    editor.editor.select(draftId, {initialStatus:'Active'});
+    const field = !draftCase.steps.trim() ? 'steps' : !draftCase.expected.trim() ? 'expected' : 'title';
+    caseModal.querySelector(`[name="${field}"]`).focus();
+  });
   const cancel = event => {
     event.preventDefault();
     editor.cancel();
@@ -173,6 +187,7 @@ function openCaseEditor(mode, triggerId, onClose) {
     caseModal.removeEventListener('cancel', cancel);
     const { phase, cases: refreshed } = editor.editor.snapshot();
     if (phase === 'ready') cases = refreshed;
+    unsubscribe?.();
     editor.dispose();
     onClose(savedRecord);
     focus(triggerId);
@@ -188,6 +203,15 @@ function bindPicker(ids,update,excluded,redraw){
  on('select-visible','click',()=>{const visible=visibleCases(excluded).map(c=>c.id);update(visible.every(id=>ids.includes(id))?ids.filter(id=>!visible.includes(id)):[...new Set([...ids,...visible])]);focus('select-visible');});
 }
 function summaryTotals(p){const c=counts(p);return `<div class="totals">${statuses.map(s=>`<span class="total ${s==='Not Run'?'notrun':''}"><b>${c[s]}</b>${statusNames[s]}</span>`).join('')}<span class="total"><b>${c.retest}</b>再テスト待ち</span></div>`;}
+function resumeAction(plan,tc) {
+ if (plan.state !== 'In Progress' || tc.status !== 'Draft') return '';
+ const missing = [];
+ if (!tc.steps.trim()) missing.push('手順');
+ if (!tc.expected.trim()) missing.push('期待結果');
+ const label = missing.length ? '編集して有効化' : '有効化';
+ return `<div><small>下書き${missing.length ? ' · '+missing.join('・')+'が未入力' : ''}</small>
+   <button type="button" id="resume-${tc.id}" data-resume-case="${tc.id}" aria-label="${esc(tc.title)}の下書きを${label}">${label}</button></div>`;
+}
 function detailView(p){
  const summary = planResultSummary(p);
  const c=counts(p),done=['Completed','Archived'].includes(p.state);
@@ -195,7 +219,7 @@ function detailView(p){
  return `<div class="panel-head"><div><small>${p.id} · ${planVersion(p)}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="edit-plan">編集</button></div></div>
  ${summary?`<div class="summary"><span>${summary.breakdown} <strong>全${summary.total}件</strong></span><span>${done?'計画を完了':'未実施'} <strong>${done?`合格 ${c.Passed}件`:`${summary.remaining}件`}</strong></span></div>${summaryTotals(p)}`:''}
  <div class="section-head"><h3>ケース</h3><button id="add-cases" ${done?'disabled':''}>＋ ケースを追加</button></div>
- ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=executionCase(p,id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? tc.unavailable ? `<span>未実施 · ${esc(tc.unavailable)}</span>` : `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : r.status==='Failed' && r.actual ? `<button class="quiet" data-failure-case="${r.caseId}" data-failure-env="${esc(r.envId)}">不合格 · 記録を見る</button>` : badge(r.status)}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
+ ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=executionCase(p,id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${resumeAction(p,tc)}${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? tc.unavailable ? `<span>未実施${tc.status==='Draft'?'':' · '+esc(tc.unavailable)}</span>` : `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : r.status==='Failed' && r.actual ? `<button class="quiet" data-failure-case="${r.caseId}" data-failure-env="${esc(r.envId)}">不合格 · 記録を見る</button>` : badge(r.status)}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
  <div class="section"><div class="section-head"><h3>実施条件 <span class="muted">${p.conditions.length}</span></h3><button id="manage-env" ${done?'disabled':''}>${p.conditions.length?'条件を編集':'＋ 条件を追加'}</button></div>${p.conditions.length?`<p class="muted">${p.conditions.map(envName).map(esc).join(' ／ ')}</p>`:''}</div>
  <details class="optional"><summary>履歴 ${p.history.length}件・実施記録</summary><ul class="history">${p.history.map(h=>`<li><time>${esc(new Date(h.at).toLocaleString('ja-JP'))}</time>${esc(h.text)}<details><summary>変更内容</summary><pre>${esc(historyDetails(h))}</pre></details></li>`).join('')}</ul><h3>実施者・実施日時</h3>${p.results.map(r=>`<p class="hint">${r.caseId} · ${esc(envName(p.conditions.find(e=>e.id===r.envId)))}：${r.recordedAt===null?'未実施（実施者・日時なし）':`${esc(r.performer)} · ${esc(r.date)}`}</p>`).join('')}</details>
  <div class="admin">${canDelete(p)?'<button id="delete-plan" class="danger">下書きを削除</button>':`<span class="lock">${p.results.some(r=>r.recordedAt!==null)?'結果を記録した計画は削除できません':'削除できるのは結果のない下書きです'}</span>`}<div class="right">${done?`${p.state==='Completed'?'<button id="archive">保管する</button> <button id="reopen" class="primary">再開する</button>':''}`:`${p.state==='Draft'?`<button id="start-plan" ${startError?'disabled':c['Not Run']?'class="primary"':''}>実施を開始</button>`:''}
@@ -434,6 +458,15 @@ function showFailure(plan,id,envId) {
  focus('dialog-title');
 }
 function bindDetail(p){
+ app.querySelectorAll('[data-resume-case]').forEach(button => {
+  const id = button.dataset.resumeCase;
+  button.onclick = () => openCaseEditor('activate', button.id, record => {
+   if (record) notify(`${id} を有効化しました`);
+   render();
+   const target = el(button.id) || app.querySelector(`[data-run-case="${id}"]`) || el('plan-title');
+   focus(target.id);
+  }, id);
+ });
  app.querySelectorAll('[data-failure-case]').forEach(button => {
   button.id = `failure-${button.dataset.failureCase}-${button.dataset.failureEnv}`;
   button.onclick = () => showFailure(p,button.dataset.failureCase,button.dataset.failureEnv);
@@ -484,7 +517,13 @@ function addCases(p){
    if(saveError){clearError();retryAction=null;}
    ids=next;draw();
   },p.caseIds,draw);
-  const after=action=>record=>{if(record)caseNotice=`${record.id}を${action}しました`;draw();};
+  const after=action=>record=>{
+   if(record){
+    caseNotice=`${record.id}を${action}しました`;
+    if (p.caseIds.includes(record.id)) render();
+   }
+   draw();
+  };
   on('plan-create-case','click',()=>openCaseEditor('create','plan-create-case',after('保存')));
   on('plan-activate-case','click',()=>openCaseEditor('activate','plan-activate-case',after('有効化')));
   on('add-selected','click',()=>persist({...clone(p),caseIds:[...p.caseIds,...ids]},saved(`${ids.length}ケースを追加しました`,'add-cases')));
