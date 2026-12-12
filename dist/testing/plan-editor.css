@@ -89,11 +89,32 @@
 @media (min-width: 801px) {
   .plan-list .plan-info {
     display: grid;
-    grid-template-columns: 10rem minmax(0, 1fr) 13rem;
+    grid-template-columns: 9rem minmax(0, 1fr) minmax(13rem, 22rem);
     align-items: center;
     gap: 16px;
   }
   .plan-list small:last-child {
     justify-content: flex-end;
+  }
+}
+
+#pass-destination {
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  background: #111c2a;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+#pass-destination span {
+  display: block;
+  color: #b7c9e0;
+  font-size: .9rem;
+}
+#record-pass .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 480px) {
+  #record-pass .primary {
+    flex-basis: 100%;
   }
 }

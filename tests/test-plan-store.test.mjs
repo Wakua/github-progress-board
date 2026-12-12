@@ -5,13 +5,30 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {TestStore} from '../server/test-store.mjs';
-import {emptyPlan,planValues} from '../dist/testing/plan-model.mjs';
+import {emptyPlan,planValues,planResultSummary} from '../dist/testing/plan-model.mjs';
 import {caseValues} from '../dist/testing/case-editor.mjs';
 import {seedCase,proposal,save,recordFixture} from './support/test-plan-fixture.mjs';
 function fixture(t){const dir=mkdtempSync(path.join(tmpdir(),'plans-')),stores=[];const open=()=>{const s=new TestStore(dir,{timeout:10});stores.push(s);return s;};t.after(()=>{for(const s of stores)try{s.close();}catch{}rmSync(dir,{recursive:true,force:true});});return {dir,open,store:open()};}
 const code=expected=>e=>e.code===expected;
 const dropImportSchema='DROP TABLE test_case_import_receipts; DROP TABLE test_case_import_members; DROP TABLE test_case_imports;';
 const env={id:'ios',os:'iOS',version:'18',model:'iPhone'};
+
+test('計画の内訳は保存された組と判定がそろったときだけ示す', t => {
+ const {store} = fixture(t);
+ const plan = proposal(store, [seedCase(store)]);
+ plan.conditions.push(env);
+ const saved = save(store, plan);
+ const [a,b] = saved.results;
+ assert.deepEqual(planResultSummary(saved), {breakdown:'1ケース × 2条件',total:2,remaining:2});
+ const finished = recordFixture(store,saved,['Passed','Failed']);
+ assert.equal(planResultSummary(finished).remaining, 0);
+ for (const results of [undefined, [], [a], [a,a], [a,null], [a,{...b,envId:'unknown'}],
+     [a,{...b,caseId:'TC-99'}], [a,{...b,status:'unknown'}]]) {
+  assert.equal(planResultSummary({...saved,results}), null);
+ }
+ assert.equal(planResultSummary({...saved,conditions:[null,env]}), null);
+ assert.equal(planResultSummary(emptyPlan('TP-2')), null);
+});
 
 test('plan creates each case-condition pair once with no invented execution data; all fields survive restart',t=>{
  const {store,open}=fixture(t),cases=[seedCase(store),seedCase(store)],p=proposal(store,cases);p.conditions.push(env);Object.assign(p,{build:'build1',owner:'Wakua',purpose:'予約の受入',start:'2026-11-14',end:'2026-11-15',issue:'https://example.com/1',assignees:{[cases[0].id]:'担当A'}});
