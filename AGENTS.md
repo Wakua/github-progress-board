@@ -81,6 +81,7 @@ UI変更の必須レビューと提出条件は、[UI/UXレビューの手順](d
 - 着手の前提がある作業のIssueには、依存関係（blocked by）を登録する。
 - Claude・CodexはGitHubのユーザーではないため、担当はAssigneeではなくProjectの「担当」フィールド（Wakua・Claude・Codex）で示す。
 - ガント用の初期設定後は、作業Issueの登録時に[作業進捗率を入力する](docs/milestone-gantt.md#正本と更新の範囲)。
+- 作業の割り振りと領域間の調整は、[オーケストレーターの分担](docs/development-workflow.md#オーケストレーターの分担)に従う。
 - 並列に始める作業の決め方は、[ガントの初版と更新](docs/development-workflow.md#ガントの初版と更新)に従う。
   新たに見つかった作業の記録先と、作業の区切りでProjectとガントを更新する担当は、[作業の区切りで更新する](docs/development-workflow.md#作業の区切りで更新する)に従う。
 - IssueとPRの本文は「目的」から始め、誰が何をできるようになるかを書く。実装の手段は「手段」として分けて書く。
