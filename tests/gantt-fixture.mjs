@@ -91,9 +91,11 @@ const audioRecords = new Map([
 ]);
 
 export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026-10-31T00:00:00Z') {
-  const crossRelease = name === 'audio-plan-cross-release';
+  const closedDelivery = name === 'audio-plan-cross-release-closed';
+  const crossRelease = name === 'audio-plan-cross-release' || closedDelivery;
   const isAudioPlan = name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
   const input = isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  if (closedDelivery) input.milestones[2].state = 'closed';
   const updatedAt = '2026-10-30T00:00:00Z';
   if (progress !== null) for(const i of input.issues) if(i.planning.workProgressPercent.value !== null) i.planning.workProgressPercent.value = progress;
   const toProject = i => {

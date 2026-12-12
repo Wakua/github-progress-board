@@ -58,6 +58,9 @@ try {
   await openReleases('audio-plan-cross-release');
   await page.getByRole('button', { name: 'モバイルの詳細', exact: true }).click();
   const mobile = await save('mobile.html');
+  await openReleases('audio-plan-cross-release-closed');
+  await page.getByRole('button', { name: 'モバイルの詳細', exact: true }).click();
+  const mobileWithClosedDelivery = await save('mobile-closed-delivery.html');
   await page.route('**/gantt-export-view.bundle.mjs', route => route.fulfill({ status: 503 }));
   await page.getByRole('button', { name: 'HTMLを保存' }).click();
   await page.getByText('HTMLを保存できませんでした。もう一度お試しください。', { exact: true }).waitFor();
@@ -104,16 +107,26 @@ try {
   await offline.keyboard.press('Escape');
   if (screenshots) await offline.screenshot({ path: join(screenshots, 'after-02-offline.jpg'), type: 'jpeg', quality: 60 });
 
-  await offline.goto(pathToFileURL(mobile).href);
-  await offline.getByRole('button', { name: /短時間のモバイル作曲$/ }).click();
-  await offline.getByRole('button', { name: /組み込むの詳細/ }).click();
-  await detail.getByRole('button', { name: '#31 出力テスト', exact: true }).click();
-  await detail.getByRole('button', { name: '#35 説明を書く', exact: true }).click();
-  await detail.getByRole('heading', { name: '#35 説明を書く', exact: true }).waitFor();
-  assert.equal(await detail.getByText('説明を書く', { exact: true }).count(), 1);
-  assert.equal(await detail.getByRole('link', { name: 'GitHubで開く ↗' }).getAttribute('href'), 'https://github.com/example/gantt-sample/issues/35');
-  if (screenshots) await offline.screenshot({ path: join(screenshots, 'after-06-cross-release-detail.jpg'), type: 'jpeg', quality: 60 });
-  await offline.keyboard.press('Escape');
+  for (const [file, closed] of [[mobile, false], [mobileWithClosedDelivery, true]]) {
+    await offline.goto(pathToFileURL(file).href);
+    await offline.getByRole('button', { name: /短時間のモバイル作曲$/ }).click();
+    await offline.getByRole('button', { name: /組み込むの詳細/ }).click();
+    await detail.getByRole('button', { name: '#31 出力テスト', exact: true }).click();
+    await detail.getByRole('heading', { name: '#31 出力テスト', exact: true }).waitFor();
+    if (screenshots && closed) {
+      await offline.screenshot({ path: join(screenshots, 'closed-delivery-detail.jpg'), type: 'jpeg', quality: 60 });
+    }
+    assert.equal(await detail.getByText('出力テスト', { exact: true }).count(), 1,
+      '別リリースが終了済みでも #31 の担当が表示される');
+    await detail.getByRole('button', { name: '#35 説明を書く', exact: true }).click();
+    await detail.getByRole('heading', { name: '#35 説明を書く', exact: true }).waitFor();
+    assert.equal(await detail.getByText('説明を書く', { exact: true }).count(), 1);
+    assert.equal(await detail.getByRole('link', { name: 'GitHubで開く ↗' }).getAttribute('href'), 'https://github.com/example/gantt-sample/issues/35');
+    if (screenshots && !closed) {
+      await offline.screenshot({ path: join(screenshots, 'after-06-cross-release-detail.jpg'), type: 'jpeg', quality: 60 });
+    }
+    await offline.keyboard.press('Escape');
+  }
   await offline.setViewportSize({ width: 320, height: 850 });
   const size = await offline.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
   assert.equal(size[0], size[1]);

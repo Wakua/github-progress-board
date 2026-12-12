@@ -329,6 +329,10 @@ function showDetails(key) {
       body += taskDependencyDetails(key, original);
     } else if (!item) {
       body = `<p>${original ? (original.state.value ?? '状態未取得') : 'Issue未取得'}・${original?.children.keys.length ? '集約Issue' : original?.completion.value === 'done' ? '完了済み' : '日程未算出'}</p><ul>${(original?.children.keys || []).map(k => `<li>${taskLink(k)}</li>`).join('')}</ul>`;
+      if (original?.children.complete && original.children.totalCount === 0) {
+        body += '<dl class="facts">'+fact('担当',escape(original.planning.owner.value ?? '不明'))+'</dl>';
+        body += taskDependencyDetails(key, original);
+      }
     } else {
       const reverse = milestone.tasks.find(t => t.key === key);
       const progress = progressDisplay(original.planning.workProgressPercent);
