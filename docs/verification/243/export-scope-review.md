@@ -35,13 +35,14 @@ mainの `f1f0cbb` とレビュー対象版の `0e68ee6` は、いずれも928件
 
 ## 最新mainを取り込んだ版の確認
 
-mainの `7d15686` を取り込み、`package.json` で両方の構文検査を残して競合を解消した。
+mainの `7d15686` を取り込んだ後、#262の取り込みで進んだ `8e37359` も取り込んだ。
+`package.json` では、それぞれの版でmainと書き出し側の構文検査を残して競合を解消した。
 自己レビューでは、共有範囲を決める処理と画面のコードに差分がなく、Issue #243に記した決定を仕様と試験で確認できることを確かめた。
 [オフラインのChromeで2段先の詳細を開いた画面](../../screens/243/after-06-cross-release-detail.jpg)。
 
 | 検証 | 結果 |
 | --- | --- |
-| `npm test`（Python・jsonschemaあり） | 944件すべて成功 |
+| `npm test`（Python・jsonschemaあり） | 955件すべて成功 |
 | `npm run test:browser:gantt-export`（専用QAサーバー・Chrome） | リリース別と計画全体の保存、オフラインの閲覧、別リリースの2段先への遷移を確認。オフライン操作中のHTTPリクエスト・JavaScriptエラーは0件 |
 | `npm run check`・`npm run build` | 構文・画像規則・生成ファイルの一致・クラウドビルドが成功 |
 
