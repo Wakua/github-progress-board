@@ -121,6 +121,92 @@ function editFirstCase(dir, patch) {
  });
 }
 
+for (const layout of layouts) {
+  test(layout.id + '：下書きの不足項目を計画から補い、取消・保存・再取得で既存結果を保つ', async t => {
+    const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'resume-draft',runPass:true,seedDraft:true},layout);
+    const before = withStore(testDataDir,store=>store.recordPass({
+      planId:plan.id,caseId:'TC-2',envId:'windows',performer:'QA',revision:plan.revision,requestId:'previous'
+    }));
+    editFirstCase(testDataDir,{status:'Draft',steps:'',expected:''});
+    await page.reload();
+    await page.locator('#plan-'+plan.id).click();
+    const resume = page.locator('[data-resume-case="TC-1"]');
+    await resume.waitFor();
+    assert.equal(await page.locator('[data-resume-case]').count(),1);
+    assert.match(await resume.locator('xpath=..').innerText(),/下書き.*手順・期待結果/);
+    assert.equal(await page.locator('[data-run-case="TC-1"]').count(),0);
+    const editor = page.locator('#plan-case-editor');
+    const steps = editor.locator('[name=steps]');
+    const expected = editor.locator('[name=expected]');
+    await resume.press('Enter');
+    await steps.waitFor();
+    assert.equal(await editor.locator('[name=id]').inputValue(),'TC-1');
+    assert.equal(await editor.locator('[name=status]').inputValue(),'Active');
+    assert.ok(await steps.evaluate(field=>field===document.activeElement));
+    await steps.fill('取消予定の入力');
+    await page.keyboard.press('Escape');
+    await editor.getByRole('button',{name:'破棄する',exact:true}).click();
+    await page.locator('#plan-case-modal').waitFor({state:'hidden'});
+    await page.locator('[data-resume-case="TC-1"]:focus').waitFor();
+    assert.equal(withStore(testDataDir,s=>s.load().cases.find(c=>c.id==='TC-1').steps),'');
+    await resume.click();
+    await steps.fill('一覧を開く');
+    const saveButton=editor.getByRole('button',{name:'保存',exact:true});
+    await saveButton.click();
+    assert.equal(await expected.getAttribute('aria-invalid'),'true');
+    await expected.fill('予約が表示される');
+    await saveButton.click();
+    await page.locator('[data-run-case="TC-1"]:focus').waitFor();
+    assert.equal(await resume.count(),0);
+    assert.equal(await page.locator('[data-run-case="TC-1"]').count(),2);
+    assert.equal(await page.locator('#plan-'+plan.id).getAttribute('aria-current'),'true');
+    await page.locator('#refresh').click();
+    await page.locator('#plan-title:focus').waitFor();
+    await page.locator('#run-TC-1-windows').click();
+    assert.match(await page.locator('#modal').innerText(),/一覧を開く[\s\S]*予約が表示される/);
+    assert.deepEqual(withStore(testDataDir,s=>s.loadPlans().plans[0]),before);
+    assert.deepEqual(errors,[]);
+  });
+}
+
+test('下書きを開く途中に取得が失敗しても、再取得で別のケースを有効化しない', async t => {
+  const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'resume-stale',runPass:true,seedDraft:true},layouts[1]);
+  editFirstCase(testDataDir,{status:'Draft',expected:''});
+  await page.reload();
+  await page.locator('#plan-'+plan.id).click();
+  const resume=page.locator('[data-resume-case="TC-1"]');
+  await resume.waitFor();
+  assert.match(await resume.locator('xpath=..').innerText(),/下書き.*期待結果/);
+  assert.doesNotMatch(await resume.locator('xpath=..').innerText(),/手順/);
+  await page.route('**/api/testing/cases',route=>route.abort(),{times:1});
+  await resume.click();
+  const retry=page.locator('#plan-case-editor').getByRole('button',{name:'再取得',exact:true});
+  await retry.waitFor();
+  editFirstCase(testDataDir,{status:'Active',expected:'更新済み'});
+  await retry.click();
+  await page.locator('#run-TC-1-windows').waitFor();
+  assert.equal(await page.locator('#plan-case-modal').isVisible(),false);
+  assert.equal(withStore(testDataDir,s=>s.load().cases.find(c=>c.id==='TC-3').status),'Draft');
+  assert.deepEqual(withStore(testDataDir,s=>s.loadPlans().plans[0]),plan);
+  assert.deepEqual(errors,[]);
+});
+
+test('追加画面から計画内の下書きを有効化しても、計画の再取得を待たず入力に戻れる', async t => {
+  const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'resume-picker',runPass:true},layouts[1]);
+  editFirstCase(testDataDir,{status:'Draft'});
+  await page.reload();
+  await page.locator('#plan-'+plan.id).click();
+  await page.locator('#add-cases').click();
+  await page.locator('#plan-activate-case').click();
+  await page.locator('#plan-case-editor [data-id="TC-1"]').click();
+  await page.locator('#plan-case-editor').getByRole('button',{name:'保存',exact:true}).click();
+  await page.locator('#plan-case-modal').waitFor({state:'hidden'});
+  await page.keyboard.press('Escape');
+  await page.locator('#run-TC-1-windows').waitFor();
+  assert.deepEqual(withStore(testDataDir,s=>s.loadPlans().plans[0]),plan);
+  assert.deepEqual(errors,[]);
+});
+
 test('合格後にケースを編集しても別条件の画面は初回の内容を表示する', async t => {
  const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'frozen',runPass:true},layouts[0]);
  await page.locator('#plan-'+plan.id).click();
@@ -208,6 +294,7 @@ for (const layout of layouts) {
   await editor.locator('#modal').getByText('合格を保存しました。').waitFor();
   assert.equal(await editor.locator('#dialog-title').innerText(), '予約を取り消す');
   await editor.getByRole('button', {name:'閉じる',exact:true}).press('Enter');
+  await editor.locator('#plan-title:focus').waitFor();
   await editor.locator('#run-' + first + '-ios').press('Enter');
   await editor.locator('#modal').getByRole('heading', {name:'予約を確認'}).waitFor();
   assert.match(await editor.locator('#modal').innerText(), /iOS 18/);
