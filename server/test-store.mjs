@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { invalidCase as invalid, normalizeCaseValues, object, requestToken } from './test-case-values.mjs';
 import { actOnCaseImport, createCaseImportSchema, listCaseImports, previewCaseImportUndo } from './test-case-import.mjs';
 import { TestStoreError } from './test-errors.mjs';
-import { createPlanSchema, loadPlans, newPlan, savePlan } from './test-plan-store.mjs';
+import { validRequirements } from '../dist/testing/coverage-model.mjs';
+import { createPlanSchema, loadPlans, newPlan, readPlans, savePlan } from './test-plan-store.mjs';
 
 export { TestStoreError } from './test-errors.mjs';
 function packet(value) {
@@ -40,6 +41,10 @@ export class TestStore {
           CREATE TABLE IF NOT EXISTS case_receipts (
             request_id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL,
             response_json TEXT NOT NULL CHECK(json_valid(response_json)));`);
+        this.db.exec(`CREATE TABLE IF NOT EXISTS test_design (
+          id INTEGER PRIMARY KEY CHECK(id=1),
+          revision INTEGER NOT NULL CHECK(revision > 0),
+          requirements TEXT NOT NULL CHECK(json_valid(requirements)))`);
         createPlanSchema(this.db);
         createCaseImportSchema(this.db);
         this.db.exec('PRAGMA user_version=3; COMMIT;');
@@ -48,6 +53,47 @@ export class TestStore {
   }
   close() { this.db.close(); }
   loadPlans() { return loadPlans(this.db); }
+  coverageSnapshot() {
+    const design = this.db.prepare('SELECT revision,requirements FROM test_design WHERE id=1').get();
+    return {
+      revision: design?.revision ?? 0,
+      requirements: design ? JSON.parse(design.requirements) : [],
+      cases: this.load().cases,
+      hiddenImports: Object.fromEntries(this.db.prepare(`SELECT case_id,import_id
+        FROM test_case_import_members WHERE hidden_at IS NOT NULL`).all().map(row => ['TC-' + row.case_id, row.import_id])),
+      plans: readPlans(this.db, { includeHistory: false }).plans,
+    };
+  }
+  loadCoverage() {
+    this.db.exec('BEGIN');
+    try {
+      const snapshot = this.coverageSnapshot();
+      this.db.exec('COMMIT');
+      return snapshot;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+  saveCoverage(input) {
+    if (!object(input) || !Number.isSafeInteger(input.revision) || input.revision < 0
+        || !validRequirements(input.requirements)) throw new TestStoreError(400, 'invalid_coverage');
+    const requirements = JSON.stringify(input.requirements);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const stored = this.db.prepare('SELECT revision,requirements FROM test_design WHERE id=1').get();
+      const revision = stored?.revision ?? 0;
+      if (revision !== input.revision) {
+        if (revision !== input.revision + 1 || stored.requirements !== requirements) {
+          throw new TestStoreError(409, 'coverage_conflict');
+        }
+      } else {
+        this.db.prepare(`INSERT INTO test_design VALUES (1, ?, ?)
+          ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, requirements=excluded.requirements`)
+          .run(revision + 1, requirements);
+      }
+      const snapshot = this.coverageSnapshot();
+      this.db.exec('COMMIT');
+      return snapshot;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
   newPlan() { return newPlan(this.db); }
   savePlan(input) { return savePlan(this.db,input); }
   listCaseImports() { return listCaseImports(this.db); }
