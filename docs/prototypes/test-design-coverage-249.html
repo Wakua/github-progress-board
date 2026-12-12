@@ -2,70 +2,118 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>要求とケース｜画面試作</title>
+<title>一括取込の取り消し｜テスト設計の試作</title>
 <style>
-  :root { color-scheme: dark; font: 15px/1.55 system-ui,sans-serif; --page:#121720; --surface:#1a2433; --line:#394b62; --text:#edf3fc; --muted:#bdc9db; --blue:#a3c4ff; --orange:#ffcb90; }
+  :root { color-scheme: dark; font: 15px/1.5 system-ui,sans-serif; --page:#121720; --surface:#1a2433; --line:#394b62; --text:#edf3fc; --muted:#bdc9db; --blue:#a3c4ff; --orange:#ffcb90; }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--page); color:var(--text); }
-  main { max-width:960px; margin:auto; padding:24px clamp(14px,4vw,32px); }
+  main { max-width:960px; margin:auto; padding:20px clamp(14px,4vw,32px); }
   h1,h2,h3,p { margin:0; }
-  h1 { font-size:28px; }
-  h2 { font-size:20px; margin-top:3px; }
+  h1 { font-size:clamp(22px,4vw,28px); }
+  h2 { font-size:19px; }
   h3 { font-size:15px; }
   .muted, small { color:var(--muted); }
-  .heading { display:flex; align-items:baseline; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:16px; }
-  .requirements { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:9px 0 17px; }
+  .runs { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0 16px; }
+  .run { display:grid; grid-template-columns:1fr auto; gap:4px 10px; padding:8px 12px; border:1px solid var(--line); border-radius:7px; }
+  .run strong { grid-row:span 2; align-self:center; font-size:17px; white-space:nowrap; }
+  .run-target { border-color:var(--orange); }
+  .run-target small { color:var(--orange); }
+  .requirements { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:6px 0 12px; }
   button { background:none; font:inherit; text-align:left; color:inherit; cursor:pointer; padding:0; border:0; }
-  button:focus-visible, [tabindex="-1"]:focus-visible { outline:2px solid var(--blue); outline-offset:3px; }
+  button:focus-visible, summary:focus-visible, [tabindex="-1"]:focus-visible { outline:2px solid var(--blue); outline-offset:3px; }
   .request,.surface { border:1px solid var(--line); border-radius:9px; background:var(--surface); }
-  .request { padding:10px 13px; min-width:0; display:grid; gap:4px; }
+  .request { padding:8px 12px; min-width:0; display:grid; gap:3px; }
   .request[aria-pressed="true"] { border-color:var(--blue); }
   .request:hover { background:#253750; }
-  .surface { padding:15px; }
-  .tabs { display:flex; gap:20px; border-bottom:1px solid var(--line); margin:8px 0 14px; }
-  .tabs button { padding:8px 0; border-bottom:2px solid transparent; }
+  .surface { padding:14px; }
+  .tabs { display:flex; gap:20px; border-bottom:1px solid var(--line); margin:4px 0 10px; }
+  .tabs button { padding:7px 0; border-bottom:2px solid transparent; }
   .tabs [aria-pressed="true"] { border-bottom-color:var(--blue); color:var(--blue); font-weight:700; }
-  ul { list-style:none; padding:0; margin:6px 0 0; }
-  li { border-top:1px solid var(--line); padding:8px 0; display:grid; gap:3px; }
+  ul { list-style:none; padding:0; margin:5px 0 0; }
+  li { border-top:1px solid var(--line); padding:8px 0; display:grid; gap:2px; }
   .flag { color:var(--orange); font-size:.86em; }
   .action { color:var(--blue); text-decoration:underline; text-underline-offset:.19em; }
   .action:hover { text-decoration-thickness:.15em; }
-  .minor { margin-top:12px; }
-  .frame { padding:11px; margin-top:10px; border:1px solid var(--line); border-radius:7px; }
+  .minor { margin-top:10px; }
+  .frame { padding:9px 11px; margin-top:7px; border:1px solid var(--line); border-radius:7px; }
   .frame p { margin-top:4px; }
-  .results { display:grid; gap:3px; }
+  .row-heading { display:flex; align-items:baseline; flex-wrap:wrap; gap:1px 10px; }
   summary { cursor:pointer; color:var(--blue); }
   @media(max-width:540px) { .requirements { grid-template-columns:1fr; } }
+  @media(max-width:360px) { .runs { grid-template-columns:1fr; } }
 </style>
 <main>
-  <div class="heading"><h1>要求とケース</h1><small>試作・架空データ</small></div>
-  <h3>一括取込の取り消し</h3>
+  <header>
+    <small>テスト担当者の設計確認 · 架空データ</small>
+    <h1>一括取込の取り消し</h1>
+    <div class="runs" aria-label="取り消す登録と残すケース">
+      <div class="run"><span>午前の一括登録</span><strong>ケースA・B</strong><small>午後分を取り消しても残る</small></div>
+      <div class="run run-target"><span>午後の一括登録</span><strong>ケースC・D</strong><small>今回取り消す回</small></div>
+    </div>
+  </header>
+  <h3>確認する要求</h3>
   <div class="requirements" id="requirements" aria-label="要求"></div>
   <section class="surface" id="detail" aria-label="選んだ要求"></section>
 </main>
 <script>
 const requirements = {
   'R-01': {
-    title: '対象だけを取り消し、結果と別計画の利用を守る',
-    cardTitle: '取消対象を絞り、結果と別計画を守る',
+    title: '午後分だけを取り消し、記録済みの結果と他の計画で使うケースを守る',
+    cardTitle: '午後分だけを取り消す',
     gaps: [
-      { id:'factor', type:'要因未検討', topic:'別の取込に属するケースの有無', note:'他の取込のケースを混在させる条件を検討する。' },
-      { id:'expected', type:'期待結果不足', topic:'実施条件がない別計画との関連が残る', note:'実施条件あり・なしの両方で利用中。TC-19に条件なし側の観察がない。', caseId:'TC-19' },
-      { id:'missing', type:'ケース未作成', topic:'確認後に結果記録だけが増える', note:'I-D01 B · 確認後に結果を記録する／別計画の利用は変わらない。', filter:true }
+      {
+        id:'factor', type:'試す条件が未検討', topic:'午前のA・Bと午後のC・Dが同じ一覧にある',
+        goal:'午後分を取り消しても、午前のA・Bが一覧に残るか。',
+        action:'比べる条件を確認',
+        detail:'比べる条件の候補　午後のC・Dだけがある／午前のA・Bもある。',
+        observe:'観察する場所　午後分の取り消し後のケース一覧。'
+      },
+      {
+        id:'expected', type:'期待結果が不足', topic:'午後のCを下書き計画「回帰確認」で使っている',
+        goal:'取り消し後も、その計画にCが残るか。回帰確認のOSなどは未設定。',
+        action:'ケースの期待結果を確認', caseId:'TC-19'
+      },
+      {
+        id:'missing', type:'ケース未作成', topic:'取り消しを確認した後、Cに結果を記録する',
+        goal:'別の計画へは追加しない。件数を確認し直すよう求められ、Cと結果が残るか。',
+        action:'試すケースを確認', filter:true
+      }
     ],
-    policy:'必須シナリオ · 確認後に保持対象が変わると、実行時の取り消し対象が変わる。',
-    omitted:'有効・抜き取り対象外　取込元を変える組。形式固有の動作が見つかったら再検討。',
+    policy:'必須シナリオ。確認してから確定するまでにケースCの扱いが変わると、古い件数のままでは結果を失うおそれがある。',
+    omitted:'今回は試さない条件　貼り付けをExcelファイルに変える。形式固有の差が見つかったら追加する。',
     cases: [
-      { id:'TC-19', title:'取消前後で両計画との関連を照合する', scope:'条件あり・なしの別計画で同時に利用', steps:'取り消しを確定する。取り消しの前後で別計画のケースIDを照合する。', expected:'実施条件がある別計画で、同じケースIDが残る。', result:'未実施', gap:'expected' },
-      { id:'I-D01 A', title:'確認後に別計画で使い始める', scope:'別計画の利用だけが変わる', steps:'取消確認の表示後、別計画で対象ケースを使い始めてから、元の画面で確定を試みる。', expected:'新しい内訳の確認を求められ、再確認するまで取り消されない。', result:'失敗', gap:'policy' }
+      {
+        id:'TC-19', title:'取り消し後も他の計画にCが残るか',
+        scope:'CはWindows 11で実施する計画と、OSなどが未設定の下書き計画「回帰確認」の両方に入っている。',
+        steps:'午後分を取り消す。二つの計画を開き、前後でCが残るかを比べる。',
+        expected:'Windows 11で実施する計画にCが残る。',
+        missingExpected:'下書き計画「回帰確認」にもCが残る。',
+        result:'未実施', gap:'expected'
+      },
+      {
+        id:'I-D01 A', title:'確認後にCを別の計画へ追加する',
+        scope:'確認を開いた後にCを別の計画へ追加する。結果は記録しない。',
+        steps:'午後分の取消確認を開く。Cを別の計画へ追加し、元の画面で取り消しを確定する。',
+        expected:'件数を確認し直すよう求められ、再確認するまで取り消されない。',
+        result:'失敗', gap:'policy'
+      }
     ]
   },
   'R-03': {
-    title: '同じケースを復元して指定計画へ追加する',
-    gaps:[{id:'level', type:'水準不足', topic:'手順・期待結果が空欄のDraft', note:'復元するケースの内容。空欄のまま同じID・内容で復元する水準がない。'}],
-    policy:'必須シナリオ · 復元直後に計画へ追加されず、利用者が指定して追加する流れを確認する。',
-    omitted:'制約で無効　復元直後に、この操作で追加先との新しい関連が作成済み。',
-    cases:[{id:'TC-16', title:'同じID・内容で復元する', scope:'手順・期待結果が入力済み', steps:'履歴から取り消したケースを復元する。', expected:'同じIDと入力内容が表示される。', result:'未実施', gap:'level'}]
+    title: '午後分のケースを同じ内容で復元し、指定の計画へ追加する',
+    cardTitle: '同じケースを復元して追加する',
+    gaps:[
+      {
+        id:'level', type:'試す値が不足', topic:'午後のCの手順と期待結果が空欄',
+        goal:'Cを復元したとき、IDが同じで手順と期待結果も空欄のままか。',
+        action:'足りない値を確認',
+        detail:'復元前のケースC　下書き。手順も期待結果も入力なし。',
+        observe:'観察する場所　取り消し履歴から復元したCの詳細。'
+      }
+    ],
+    policy:'必須シナリオ。復元した直後と、利用者が指定の計画に追加した後を確認する。',
+    omitted:'仕様上成立しない条件　復元だけで、指定先に新しくCが追加される。',
+    cases:[{id:'TC-16',title:'同じID・内容でCを復元する',scope:'Cの手順と期待結果は入力済み。',steps:'履歴から午後のCを復元する。',expected:'同じIDと入力内容が表示される。',result:'未実施',gap:'level'}]
   }
 };
 const list = document.querySelector('#requirements');
@@ -75,36 +123,42 @@ let view = 'analysis';
 let openedGap = '';
 let openedCase = '';
 let filtered = false;
-const label = id => requirements[selected].gaps.find(gap => gap.id === id);
-const button = (id, text, className = 'action') => '<button type="button" class="' + className + '" id="' + id + '">' + text + '</button>';
+const button = (id, text) => '<button type="button" class="action" id="' + id + '">' + text + '</button>';
+
 function render(focusId) {
   const data = requirements[selected];
   list.innerHTML = Object.entries(requirements).map(([id, r]) =>
-    '<button type="button" class="request" id="' + id + '" aria-pressed="' + (selected === id) + '"><strong>' + id + '　' + (r.cardTitle ?? r.title) + '</strong><span class="flag">設計の不足 ' + r.gaps.length + '件</span></button>').join('');
-  detail.innerHTML = '<div><small>' + selected + '</small><h2>' + data.title + '</h2></div>'
+    '<button type="button" class="request" id="' + id + '" aria-pressed="' + (selected === id) + '"><strong>' + r.cardTitle + '</strong><small>設計の不足 ' + r.gaps.length + '件</small></button>').join('');
+  detail.innerHTML = '<h2>' + data.title + '</h2>'
     + '<div class="tabs" aria-label="表示">' + ['analysis','cases'].map((key, i) =>
-       '<button type="button" id="tab-' + key + '" aria-pressed="' + (view === key) + '">' + ['要因分析','関連ケース'][i] + '</button>').join('') + '</div>'
+       '<button type="button" id="tab-' + key + '" aria-pressed="' + (view === key) + '">' + ['設計の不足','テストケース'][i] + '</button>').join('') + '</div>'
     + (view === 'analysis' ? analysis(data) : cases(data));
   if (focusId) document.getElementById(focusId)?.focus();
 }
 function analysis(data) {
-  return '<h3>設計の不足</h3><ul>' + data.gaps.map(gap =>
-    '<li><div><span class="flag">' + gap.type + '</span>　'
-    + (gap.filter ? button('open-empty', gap.topic) : button('gap-' + gap.id, gap.topic))
-    + '</div>' + ((openedGap === gap.id || gap.filter) ? '<p class="muted">' + gap.note + '</p>' : '')
-    + (openedGap === gap.id && gap.caseId ? button('case-link', gap.caseId + 'の期待結果を見る') : '') + '</li>').join('')
-    + '</ul><details class="minor"' + (openedGap === 'policy' ? ' open' : '') + '><summary id="policy">検証方針と対象外の組</summary><p>' + data.policy + '</p>' + (selected === 'R-01' ? '<p class="muted">I-D01 A　確認後に別計画の利用だけが変わる。</p>' : '') + '<p class="muted">' + data.omitted + '</p></details>';
+  return '<ul aria-label="足りない確認">' + data.gaps.map(gap =>
+    '<li><div class="row-heading"><span class="flag">' + gap.type + '</span><strong>' + gap.topic + '</strong></div>'
+    + '<p class="muted">' + gap.goal + '</p>'
+    + ((openedGap === gap.id && gap.detail) ? '<div class="frame"><p>' + gap.detail + '</p><p class="muted">' + gap.observe + '</p></div>' : '')
+    + button(gap.filter ? 'open-empty' : 'gap-' + gap.id, gap.action) + '</li>').join('')
+    + '</ul><details class="minor"' + (openedGap === 'policy' ? ' open' : '') + '><summary id="policy">この試験の範囲と理由</summary><p>' + data.policy + '</p>'
+    + (openedGap === 'policy' ? '<p class="muted">対応する条件　確認後にCを別の計画へ追加する。</p>' : '')
+    + '<p class="muted">' + data.omitted + '</p></details>';
 }
 function cases(data) {
-  if (filtered) return '<h3 id="empty-title" tabindex="-1">I-D01 B　確認後に結果記録だけが増える</h3><div class="frame"><strong>対応ケース 0件</strong><p class="muted">確認後に結果を記録する／別計画の利用は変わらない</p><p>' + button('back-gap','要因分析でこの組を確認する') + '</p></div>';
+  if (filtered) {
+    const gap = data.gaps.find(item => item.filter);
+    return '<h3 id="empty-title" tabindex="-1">' + gap.topic + '</h3><div class="frame"><strong>試作用データの対応ケース 0件</strong>'
+      + '<p>' + gap.goal + '</p><p>' + button('back-gap','この条件の設計に戻る') + '</p><small>設計記録の参照　I-D01 B</small></div>';
+  }
   const item = data.cases.find(c => c.id === openedCase);
-  return '<h3>関連ケース</h3><small>実施結果の条件　試作版 / Windows 11</small><ul>' + data.cases.map(c =>
-    '<li class="results"><div>' + button('case-' + c.id.replace(/ /g,'-'), c.id + '　' + c.title)
-    + '</div><small>実施結果　' + c.result + '</small></li>').join('') + '</ul>'
-    + (item ? '<section class="frame" aria-label="ケース詳細"><h3 id="case-title" tabindex="-1">' + item.id + '　' + item.title + '</h3>'
+  return '<small>架空の実施結果 · 試作版 / Windows 11</small><ul>' + data.cases.map(c =>
+    '<li><div>' + button('case-' + c.id.replace(/ /g,'-'), c.title) + ' <small>' + c.id
+    + '</small></div><small>実施結果　' + c.result + '</small></li>').join('') + '</ul>'
+    + (item ? '<section class="frame" aria-label="ケース詳細"><h3 id="case-title" tabindex="-1">' + item.title + '</h3>'
       + '<p class="muted">' + item.scope + '</p><p>手順　' + item.steps + '</p><p>期待結果　' + item.expected + '</p>'
-      + (item.id === 'TC-19' ? '<p class="flag">設計の不足　実施条件がない別計画との関連の期待結果がない</p>' : '')
-      + '<p>' + button('back-case','要因分析で対応する条件を見る') + '</p></section>' : '');
+      + (item.missingExpected ? '<p class="flag">足りない期待結果　' + item.missingExpected + '</p>' : '')
+      + '<p>' + button('back-case','この条件の設計に戻る') + '</p></section>' : '');
 }
 document.addEventListener('click', event => {
   const id = event.target.closest('button')?.id;
@@ -128,11 +182,16 @@ document.addEventListener('click', event => {
     render(openedGap === 'policy' ? 'policy' : 'gap-' + openedGap); return;
   }
   if (id.startsWith('gap-')) {
-    openedGap = id.slice(4); render(id); return;
+    const gap = requirements[selected].gaps.find(candidate => candidate.id === id.slice(4));
+    if (gap.caseId) {
+      openedCase = gap.caseId; view = 'cases'; filtered = false; render('case-title');
+    } else {
+      openedGap = gap.id; render(id);
+    }
+    return;
   }
-  if (id === 'case-link' || id.startsWith('case-')) {
-    openedCase = id === 'case-link' ? label(openedGap).caseId :
-      requirements[selected].cases.find(c => 'case-' + c.id.replace(/ /g,'-') === id).id;
+  if (id.startsWith('case-')) {
+    openedCase = requirements[selected].cases.find(c => 'case-' + c.id.replace(/ /g,'-') === id).id;
     view = 'cases'; filtered = false; render('case-title');
   }
 });
