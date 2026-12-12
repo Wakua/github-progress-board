@@ -35,6 +35,51 @@ test('plan creates each case-condition pair once with no invented execution data
  const saved=save(store,p);assert.equal(saved.results.length,4);for(const r of saved.results)assert.deepEqual([r.status,r.performer,r.date,r.recordedAt,r.retest],['Not Run',null,null,null,false]);
  store.close();const other=open();assert.deepEqual(other.loadPlans().plans,[saved]);assert.equal(other.newPlan().id,'TP-2');assert.equal(other.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+test('初回の6項目を計画ごとに保持し、別条件では編集済みの原本を使わない', t => {
+ const {store,open} = fixture(t);
+ const item = seedCase(store);
+ const start = () => save(store,{...save(store,proposal(store,[item],[env,{...env,id:'tablet',model:'iPad'}])),state:'In Progress'});
+ const plan = start(), other = start();
+ const fields = {title:'変更前',purpose:'目的',preconditions:'前提',steps:'旧手順',expected:'旧結果',cleanup:'後処理'};
+ const first = store.save({values:{...caseValues(item),...fields},revision:item.revision,requestId:'edit-first'});
+ const packet = {planId:plan.id,caseId:item.id,envId:'ios',revision:plan.revision,performer:'担当',requestId:'pass-one'};
+ assert.throws(()=>store.recordPass({...packet,caseRevision:item.revision}),code('case_changed'));
+ const saved = store.recordPass({...packet,caseRevision:first.revision});
+ assert.deepEqual(saved.caseSnapshots[item.id],fields);
+ const edited = store.save({values:{...caseValues(first),title:'別計画のタイトル',steps:'新手順'},revision:first.revision,requestId:'edit-second'});
+ const separate = store.recordPass({...packet,planId:other.id,caseRevision:edited.revision,requestId:'different'});
+ assert.equal(separate.caseSnapshots[item.id].steps,'新手順');
+ store.save({values:{...caseValues(edited),status:'Draft',steps:'',expected:''},revision:edited.revision,requestId:'edit-draft'});
+ store.close();
+ const db = open();
+ const again = db.recordPass({...packet,envId:'tablet',revision:saved.revision,requestId:'pass-two'});
+ assert.deepEqual(again.caseSnapshots[item.id],fields);
+ assert.deepEqual(db.loadPlans().plans.find(p=>p.id===plan.id).caseSnapshots[item.id],fields);
+});
+
+test('初回保存前に実施できなくなったケースは履歴もコピーも残さない', t => {
+ const {store} = fixture(t);
+ const item = seedCase(store);
+ const plan = save(store,{...save(store,proposal(store,[item])),state:'In Progress'});
+ const input = {planId:plan.id,caseId:item.id,envId:'windows',revision:plan.revision,performer:'担当',requestId:'invalid'};
+ const draft = store.save({values:{...caseValues(item),status:'Draft',steps:'',expected:''},revision:item.revision,requestId:'draft'});
+ assert.throws(()=>store.recordPass(input),code('case_incomplete'));
+ store.save({values:{...caseValues(item),status:'Draft'},revision:draft.revision,requestId:'draft-with-steps'});
+ assert.throws(()=>store.recordPass(input),code('case_not_active'));
+ assert.deepEqual(store.loadPlans().plans[0],plan);
+});
+
+test('初回内容のない旧記録に現在のケースを遡って割り当てない',t=>{
+ const {store}=fixture(t);
+ const tc=seedCase(store);
+ const draft=save(store,proposal(store,[tc],[env,{...env,id:'tablet',model:'iPad'}]));
+ const active=save(store,{...draft,state:'In Progress'});
+ store.db.prepare("UPDATE plan_units SET status='Passed',performed_by='QA',performed_at='2026-11-14',recorded_at='2026-11-14' WHERE condition_id='ios'").run();
+ const input={planId:active.id,caseId:tc.id,envId:'tablet',performer:'QA',revision:active.revision,requestId:'legacy'};
+ assert.throws(()=>store.recordPass(input),code('case_snapshot_missing'));
+ assert.deepEqual(store.loadPlans().plans[0].caseSnapshots,{});
+});
+
 test('one pass survives restart, a retry and competing writes without altering another condition', t => {
  const {store,open} = fixture(t);
  const cases = [seedCase(store),seedCase(store)];

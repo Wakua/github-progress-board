@@ -106,8 +106,137 @@ async function setup(t, sequence, layout) {
 
   const editor = await openPage('editor', layout.width);
   const other = await openPage('other', 1100);
-  return { editor, other, plan, anotherPlan, errors };
+  return { editor, other, plan, anotherPlan, errors, testDataDir };
 }
+
+function withStore(dir, action) {
+ const store = new TestStore(dir);
+ try { return action(store); } finally { store.close(); }
+}
+
+function editFirstCase(dir, patch) {
+ withStore(dir, store => {
+  const {revision,...values} = store.load().cases.find(item=>item.id==='TC-1');
+  store.save({revision,values:{...values,...patch},requestId:crypto.randomUUID()});
+ });
+}
+
+test('合格後にケースを編集しても別条件の画面は初回の内容を表示する', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'frozen',runPass:true},layouts[0]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('QA');
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal').getByRole('heading',{name:'予約を取り消す'}).waitFor();
+ editFirstCase(testDataDir,{title:'編集後',steps:'変更した手順',expected:'変更した結果'});
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-ios').click();
+ const content = await page.locator('#modal').innerText();
+ assert.match(content,/予約を確認[\s\S]*一覧を開く[\s\S]*登録した内容が見える/);
+ assert.doesNotMatch(content,/変更した|編集後/);
+ assert.deepEqual(errors,[]);
+});
+
+test('開始後に未確定のケースが下書きになったら初回の保存を拒否し、再読込後は実施できない', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'draft-case',runPass:true},layouts[1]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ editFirstCase(testDataDir,{status:'Draft',steps:'',expected:''});
+ await page.locator('#run-performer').fill('QA');
+ const sent = page.waitForResponse(r=>r.url().endsWith('/plan-results/pass'));
+ await page.locator('#record-pass .primary').click();
+ assert.equal((await sent).status(),409);
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ assert.equal(await page.locator('[data-run-case="TC-1"]').count(),0);
+ assert.ok(await page.locator('#run-TC-2-windows').isVisible());
+ assert.deepEqual(withStore(testDataDir,store=>store.loadPlans().plans[0]),plan);
+ assert.deepEqual(errors,[]);
+});
+
+for (const unavailable of [false,true]) {
+ test(unavailable ? '再取得失敗時は本文なしで実施させない' : '合格の応答断中に追加したケースを本文付きで開く', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'retry-added',runPass:true},layouts[1]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('QA');
+ await page.route('**/api/testing/plan-results/pass',async route=>{await route.fetch();await route.abort();},{times:1});
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal #retry').waitFor();
+ withStore(testDataDir,store=>{
+  const updated = store.loadPlans().plans[0];
+  const added = seedCase(store,'新しいケース');
+  save(store,{...updated,caseIds:[updated.caseIds[0],added.id,...updated.caseIds.slice(1)]});
+ });
+ if (unavailable) await page.route('**/api/testing/cases',route=>route.abort(),{times:1});
+ await page.locator('#retry').click();
+ if (unavailable) {
+   await page.locator('#modal [role=status]').filter({hasText:'合格を保存しました。次のケースを取得できませんでした'}).waitFor();
+   assert.equal(await page.locator('#modal #retry,#record-pass').count(),0);
+   await page.keyboard.press('Escape');
+   assert.equal(await page.locator('[data-run-case="TC-3"]').count(),0);
+   await page.reload();
+   await page.locator('#plan-'+plan.id).click();
+   await page.locator('#run-TC-3-windows').click();
+ }
+ await page.locator('#dialog-title').filter({hasText:/新しいケース|TC-3/}).waitFor();
+ assert.match(await page.locator('#modal').innerText(),/新しいケース[\s\S]*一覧を開く[\s\S]*登録した内容が見える/);
+ assert.equal(withStore(testDataDir,store=>store.loadPlans().plans[0].results.filter(r=>r.status==='Passed').length),1);
+ assert.deepEqual(errors,[]);
+});
+}
+
+test('初回不合格のタイトルと他条件の手順はケース編集後も変わらない', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'frozen-failure',runPass:true},layouts[0]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('QA');
+ await page.locator('#toggle-failure').click();
+ await page.locator('#run-actual').fill('予約が見えない');
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal').getByText('予約が見えない',{exact:true}).waitFor();
+ editFirstCase(testDataDir,{title:'変更後の名前',steps:'変更後の手順',expected:'変更後の結果'});
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#failure-TC-1-windows').click();
+ assert.equal(await page.locator('#dialog-title').innerText(),'予約を確認');
+ assert.ok(await page.locator('#modal').getByText('予約が見えない',{exact:true}).isVisible());
+ await page.keyboard.press('Escape');
+ await page.locator('#run-TC-1-ios').click();
+ assert.match(await page.locator('#modal').innerText(),/予約を確認[\s\S]*一覧を開く[\s\S]*登録した内容が見える/);
+ assert.deepEqual(errors,[]);
+});
+
+test('未到達の不合格を合格に切り替えたら旧判定の再試行からは送信しない', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'switch-failed',runPass:true},layouts[1]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('QA');
+ await page.locator('#toggle-failure').click();
+ await page.locator('#run-actual').fill('予約が見えない');
+ const sent=[];
+ await page.route('**/api/testing/plan-results/*',async route=>{
+  sent.push(route.request().url().split('/').at(-1));
+  if(sent.length===1) await route.abort();
+  else await route.continue();
+ });
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal #retry').waitFor();
+ await page.locator('#toggle-failure').click();
+ if (await page.locator('#modal #retry').isVisible()) {
+  const response = page.waitForResponse(r=>r.url().includes('/plan-results/'));
+  await page.locator('#modal #retry').click();
+  await response;
+ }
+ assert.deepEqual(sent,['fail']);
+ assert.equal(await page.locator('#modal .global-error').count(),0);
+ assert.deepEqual(withStore(testDataDir,store=>store.loadPlans().plans[0]),plan);
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#modal').getByRole('heading',{name:'予約を取り消す'}).waitFor();
+ assert.deepEqual(sent,['fail','pass']);
+ assert.deepEqual(errors,[]);
+});
 
 for (const layout of layouts) {
  test(`one pass saves before advancing within the same condition (${layout.id})`, async t => {
