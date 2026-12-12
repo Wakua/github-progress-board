@@ -47,6 +47,11 @@ export async function handleTestApi(req, res, pathname, getStore) {
       send(201,getStore().newPlan()); return;
     }
     if (pathname === '/api/testing/plans' && req.method === 'PUT') { const body = await readJson(req); send(200,getStore().savePlan(body)); return; }
+    if (pathname === '/api/testing/plan-results/pass') {
+      if (req.method !== 'PUT') throw new TestStoreError(405, 'invalid_request');
+      send(200, getStore().recordPass(await readJson(req)));
+      return;
+    }
     throw new TestStoreError(['/api/testing/cases','/api/testing/case-ids','/api/testing/plans','/api/testing/plan-ids'].includes(pathname) ? 405 : 404, 'invalid_request');
   } catch (error) {
     if (!res.headersSent && !res.destroyed) send(error instanceof TestStoreError ? error.status : 503,

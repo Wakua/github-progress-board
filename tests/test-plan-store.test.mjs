@@ -18,6 +18,29 @@ test('plan creates each case-condition pair once with no invented execution data
  const saved=save(store,p);assert.equal(saved.results.length,4);for(const r of saved.results)assert.deepEqual([r.status,r.performer,r.date,r.recordedAt,r.retest],['Not Run',null,null,null,false]);
  store.close();const other=open();assert.deepEqual(other.loadPlans().plans,[saved]);assert.equal(other.newPlan().id,'TP-2');assert.equal(other.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+test('one pass survives restart, a retry and competing writes without altering another condition', t => {
+ const {store,open} = fixture(t);
+ const cases = [seedCase(store),seedCase(store)];
+ const setup = proposal(store,cases);
+ setup.conditions.push(env);
+ const draft = save(store,setup);
+ const packet = {planId:draft.id,caseId:cases[0].id,envId:'windows',performer:'担当A',revision:draft.revision,requestId:'first-pass'};
+ assert.throws(() => store.recordPass(packet), code('plan_closed'));
+ const active = save(store,{...draft,state:'In Progress'});
+ packet.revision = active.revision;
+ assert.throws(() => store.recordPass({...packet,performer:' '}), code('invalid_plan'));
+ const saved = store.recordPass(packet);
+ assert.equal(saved.history[0].before.status,'Not Run');
+ assert.equal(saved.history[0].after.status,'Passed');
+ const other = open();
+ assert.throws(() => other.recordPass({...packet,requestId:'another',performer:'担当B'}),code('plan_conflict'));
+ assert.throws(() => other.recordPass({...packet,performer:'担当B'}),code('request_reused'));
+ assert.deepEqual(other.recordPass(packet),saved);
+ assert.equal(saved.results.filter(r => r.status === 'Not Run').length,3);
+ assert.equal(saved.results.find(r => r.status === 'Passed').performer,'担当A');
+ store.close();
+ assert.deepEqual(open().loadPlans().plans,[saved]);
+});
 test('a name-only draft survives restart and can be filled before it starts',t=>{
  const {store,open}=fixture(t),item=seedCase(store);
  const blank=emptyPlan(store.newPlan().id);

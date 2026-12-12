@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { invalidCase as invalid, normalizeCaseValues, object, requestToken } from './test-case-values.mjs';
 import { actOnCaseImport, createCaseImportSchema, listCaseImports, previewCaseImportUndo } from './test-case-import.mjs';
 import { TestStoreError } from './test-errors.mjs';
-import { createPlanSchema, loadPlans, newPlan, savePlan } from './test-plan-store.mjs';
+import { createPlanSchema, loadPlans, newPlan, savePlan, recordPass } from './test-plan-store.mjs';
 
 export { TestStoreError } from './test-errors.mjs';
 function packet(value) {
@@ -49,6 +49,7 @@ export class TestStore {
   close() { this.db.close(); }
   loadPlans() { return loadPlans(this.db); }
   newPlan() { return newPlan(this.db); }
+  recordPass(input) { return recordPass(this.db, input); }
   savePlan(input) { return savePlan(this.db,input); }
   listCaseImports() { return listCaseImports(this.db); }
   previewCaseImportUndo(id) { return previewCaseImportUndo(this.db, id); }

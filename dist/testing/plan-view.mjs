@@ -4,7 +4,8 @@ import {createPlanSession} from './plan-session.mjs';
 import {canExportPlan,exportPlan,planExportUnavailable} from './plan-export.mjs';
 import {mountCaseEditor} from './case-view.mjs';
 import {createCaseRepository} from './repository.mjs';
-const session=createPlanSession(createPlanRepository());
+const planRepository=createPlanRepository();
+const session=createPlanSession(planRepository);
 let cases=[],busy=false,loadError=null,saveError=null,retryAction=null;
 const app=document.querySelector('#app'),modal=document.querySelector('#modal');
 const caseModal=document.querySelector('#plan-case-modal');
@@ -143,7 +144,7 @@ function detailView(p){
  return `<div class="panel-head"><div><small>${p.id} · ${planVersion(p)}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="edit-plan">編集</button></div></div>
  ${p.results.length?`<div class="summary"><span>${p.caseIds.length}ケース × ${p.conditions.length}条件 <strong>全${p.results.length}件</strong></span><span>${done?'計画を完了':'未実施'} <strong>${done?`合格 ${c.Passed}件`:`${c['Not Run']}件`}</strong></span></div>${summaryTotals(p)}`:''}
  <div class="section-head"><h3>ケース</h3><button id="add-cases" ${done?'disabled':''}>＋ ケースを追加</button></div>
- ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=findCase(id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${badge(r.status)}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
+ ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=findCase(id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : badge(r.status)}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
  <div class="section"><div class="section-head"><h3>実施条件 <span class="muted">${p.conditions.length}</span></h3><button id="manage-env" ${done?'disabled':''}>${p.conditions.length?'条件を編集':'＋ 条件を追加'}</button></div>${p.conditions.length?`<p class="muted">${p.conditions.map(envName).map(esc).join(' ／ ')}</p>`:''}</div>
  <details class="optional"><summary>履歴 ${p.history.length}件・実施記録</summary><ul class="history">${p.history.map(h=>`<li><time>${esc(new Date(h.at).toLocaleString('ja-JP'))}</time>${esc(h.text)}<details><summary>変更内容</summary><pre>${esc(historyDetails(h))}</pre></details></li>`).join('')}</ul><h3>実施者・実施日時</h3>${p.results.map(r=>`<p class="hint">${r.caseId} · ${esc(envName(p.conditions.find(e=>e.id===r.envId)))}：${r.recordedAt===null?'未実施（実施者・日時なし）':`${esc(r.performer)} · ${esc(r.date)}`}</p>`).join('')}</details>
  <div class="admin">${canDelete(p)?'<button id="delete-plan" class="danger">下書きを削除</button>':`<span class="lock">${p.results.some(r=>r.recordedAt!==null)?'結果を記録した計画は削除できません':'削除できるのは結果のない下書きです'}</span>`}<div class="right">${done?`${p.state==='Completed'?'<button id="archive">保管する</button> <button id="reopen" class="primary">再開する</button>':''}`:`${p.state==='Draft'?`<button id="start-plan" ${startError?'disabled':c['Not Run']?'class="primary"':''}>実施を開始</button>`:''}
@@ -211,6 +212,12 @@ async function load(reopenPlanId){
  } finally{busy=false;setBusy();}
 }
 function historyDetails(h){
+ if (h.after?.caseId && h.after?.envId) {
+  const result = h.after;
+  const condition = current()?.conditions.find(env => env.id === result.envId);
+  return [result.caseId, condition ? envName(condition) : result.envId,
+    `${statusNames[h.before.status]} → ${statusNames[result.status]}`, result.performer].join(' · ');
+ }
  const names={name:'計画名',version:'対象バージョン',build:'対象ビルド',owner:'担当者',purpose:'目的',start:'開始日',end:'完了日',issue:'関連Issue',state:'状態',conditions:'実施条件',caseIds:'ケース',assignees:'ケースの担当'};
  const display=(key,value)=>key==='conditions'?value.map(envName).join('、'):key==='state'?stateName[value]:Array.isArray(value)?value.join('、'):value&&typeof value==='object'?Object.entries(value).map(([k,v])=>`${k}：${v}`).join('、'):value||'—';
  return Object.keys(names).filter(k=>JSON.stringify(h.before?.[k])!==JSON.stringify(h.after?.[k])).map(k=>`${names[k]}：${h.before?display(k,h.before[k]):'—'} → ${h.after?display(k,h.after[k]):'—'}`).join('\n');
@@ -258,7 +265,62 @@ async function downloadPlan(id,format){
   else if(modal.open)focus(format==='xlsx'?'export-xlsx':'export-md');
  }
 }
+function openPassDialog(plan, caseId, envId) {
+ const condition = envName(plan.conditions.find(env => env.id === envId));
+ let performer = '';
+ let pending;
+ function nextCase(active, id) {
+  if (active.state !== 'In Progress') return;
+  const index = active.caseIds.indexOf(id);
+  const order = [...active.caseIds.slice(index + 1), ...active.caseIds.slice(0, index)];
+  const remaining = new Set(active.results.filter(unit => unit.envId === envId && unit.status === 'Not Run').map(unit => unit.caseId));
+  return order.find(candidate => remaining.has(candidate));
+ }
+ function draw(active, id, complete = false) {
+  const tc = findCase(id);
+  const instructions = [['事前条件',tc.preconditions], ['手順',tc.steps], ['期待結果',tc.expected]]
+    .filter(([,value]) => value).map(([label,value]) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join('');
+  modal.innerHTML = `<h2 id="dialog-title" tabindex="-1">${esc(tc.title)}</h2>
+   <p>${esc(id)} · ${esc(condition)}</p><dl class="run-instructions">${instructions}</dl>
+   ${complete ? '<p role="status">合格を保存しました。</p><button data-close>閉じる</button>' :
+   `<form id="record-pass"><label>実施者<input id="run-performer" required maxlength="200" value="${esc(performer)}"></label>
+    <div class="actions"><button type="button" data-close>戻る</button><button class="primary">${nextCase(active,id) ? '合格で保存して次へ' : '合格で保存'}</button></div></form>`}`;
+  modal.querySelector('[data-close]').onclick = () => modal.close();
+  focus('dialog-title');
+  if (complete) return;
+  const field = el('run-performer');
+  field.oninput = () => field.setCustomValidity('');
+  on('record-pass', 'submit', async event => {
+   event.preventDefault();
+   if (busy) return;
+   performer = field.value.trim();
+   if (!performer) { field.setCustomValidity('実施者を入力してください。'); field.reportValidity(); return; }
+   if (pending?.performer !== performer) {
+    pending = {planId:active.id, caseId:id, envId, performer, revision:active.revision, requestId:crypto.randomUUID()};
+   }
+   const submit = () => el('record-pass')?.requestSubmit();
+   busy = true; clearError(); setBusy();
+   try {
+    const updated = await planRepository.recordPass(pending);
+    plans = plans.map(item => item.id === updated.id ? updated : item);
+    pending = null; retryAction = null;
+    render();
+    const next = nextCase(updated,id);
+    dialogTriggerId = next ? `run-${next}-${envId}` : 'plan-title';
+    draw(updated, next || id, !next);
+    if (next) notify(`${id} の合格を保存しました`);
+   } catch (cause) {
+    saveError = cause; retryAction = submit; showError();
+   } finally { busy = false; setBusy(); }
+  });
+ }
+ showDialog('結果を入力', '', () => draw(plan, caseId));
+}
+
 function bindDetail(p){
+ app.querySelectorAll('[data-run-case]').forEach(button => {
+  button.onclick = () => openPassDialog(p, button.dataset.runCase, button.dataset.runEnv);
+ });
  on('export-plan','click',()=>showExport(p));
  on('edit-plan','click',()=>editPlan(p));on('add-cases','click',()=>addCases(p));on('manage-env','click',()=>manageEnv(p));
  app.querySelectorAll('[data-remove-case]').forEach(b=>b.onclick=()=>confirmAction('計画から外しますか？',`<p>${esc(findCase(b.dataset.removeCase).title)}</p><p class="muted">ケース本体は残ります。</p>`,'外す',()=>{

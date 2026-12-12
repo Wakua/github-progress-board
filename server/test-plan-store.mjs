@@ -93,6 +93,48 @@ export function savePlan(db,input) {
   }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
+export function recordPass(db, input) {
+  if (!object(input) || !token(input.requestId) || !token(input.envId) ||
+      !text(input.planId, 13) || !/^TP-[1-9]\d{0,9}$/.test(input.planId) ||
+      !text(input.caseId, 13) || !/^TC-[1-9]\d{0,9}$/.test(input.caseId) ||
+      !text(input.performer, 200) || !input.performer.trim() ||
+      !Number.isSafeInteger(input.revision) || input.revision < 1) fail();
+
+  const { planId, caseId, envId, requestId, revision } = input;
+  const performer = input.performer.trim();
+  const id = number(planId);
+  const fingerprint = createHash('sha256').update(JSON.stringify(['pass', planId, caseId, envId, revision, performer])).digest('hex');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const plan = loadPlan(db, id);
+    if (!plan) fail('plan_deleted', 409);
+    const receipt = db.prepare('SELECT fingerprint FROM plan_receipts WHERE request_id=?').get(requestId);
+    if (receipt) {
+      if (receipt.fingerprint !== fingerprint) fail('request_reused', 409);
+      db.exec('COMMIT');
+      return plan;
+    }
+    if (plan.revision !== revision) fail('plan_conflict', 409, plan);
+    if (plan.state !== 'In Progress') fail('plan_closed', 409, plan);
+    const before = plan.results.find(unit => unit.caseId === caseId && unit.envId === envId);
+    if (!before || before.status !== 'Not Run') fail('plan_conflict', 409, plan);
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE plan_units SET status='Passed', performed_by=?, performed_at=?, recorded_at=?
+      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(performer, now, now, id, number(caseId), envId);
+    db.prepare('UPDATE test_plans SET revision=revision+1, updated_at=? WHERE id=?').run(now, id);
+    const after = { ...before, status: 'Passed', performer, date: now, recordedAt: now };
+    db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
+      .run(id, now, `${caseId} の合格を記録`, JSON.stringify(before), JSON.stringify(after));
+    const saved = loadPlan(db, id);
+    db.prepare("INSERT INTO plan_receipts VALUES(?,?,?)").run(requestId, fingerprint, JSON.stringify(after));
+    db.exec('COMMIT');
+    return saved;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 // Imports already have a write transaction. Apply the same revision, result and history checks.
 export function replaceImportedPlanCases(db,plan,caseIds) {
   const values=planValues(plan);

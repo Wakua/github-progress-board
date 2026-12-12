@@ -72,7 +72,11 @@ async function setup(t, sequence, layout) {
   let plan, anotherPlan;
   try {
     const cases = [seedCase(store)];
-    plan = save(store, proposal(store, cases));
+    if (sequence.runPass) cases.push(seedCase(store, '予約を取り消す'));
+    const setupPlan = proposal(store, cases);
+    if (sequence.runPass) setupPlan.conditions.push({id:'ios',os:'iOS',version:'18',model:'iPhone'});
+    plan = save(store, setupPlan);
+    if (sequence.runPass) plan = save(store, {...plan, state:'In Progress'});
     if (sequence.seedDraft) seedCase(store, '予約の下書き', '予約', 'Draft');
     if (sequence.seedActive) seedCase(store, '予約を取り消す', '予約');
     if (sequence.reloadRecovery === 'select') {
@@ -103,6 +107,42 @@ async function setup(t, sequence, layout) {
   const editor = await openPage('editor', layout.width);
   const other = await openPage('other', 1100);
   return { editor, other, plan, anotherPlan, errors };
+}
+
+for (const layout of layouts) {
+ test(`one pass saves before advancing within the same condition (${layout.id})`, async t => {
+  const {editor, plan, errors} = await setup(t, {id:'pass',runPass:true}, layout);
+  const [first,second] = plan.caseIds;
+  await editor.locator('#plan-' + plan.id).click();
+  await editor.locator('#run-' + first + '-windows').click();
+  await editor.getByLabel('実施者', {exact:true}).fill('テスト担当');
+  assert.ok(await editor.locator('#modal').getByText('登録した内容が見える').isVisible());
+  const route = '**/api/testing/plan-results/pass';
+  // Simulate a lost response after SQLite has committed.
+  await editor.route(route, async handler => { await handler.fetch(); await handler.abort(); }, {times:1});
+  await editor.getByRole('button',{name:'合格で保存して次へ'}).click();
+  await editor.locator('#modal .global-error').waitFor();
+  assert.equal(await editor.locator('#dialog-title').innerText(),'予約を確認');
+  await editor.locator('#retry').click();
+  await editor.locator('#modal').getByRole('heading',{name:'予約を取り消す'}).waitFor();
+  assert.equal(await editor.getByLabel('実施者', {exact:true}).inputValue(),'テスト担当');
+  await editor.getByRole('button',{name:'合格で保存',exact:true}).click();
+  await editor.locator('#modal').getByText('合格を保存しました。').waitFor();
+  assert.equal(await editor.locator('#dialog-title').innerText(), '予約を取り消す');
+  await editor.getByRole('button', {name:'閉じる',exact:true}).press('Enter');
+  await editor.locator('#run-' + first + '-ios').press('Enter');
+  await editor.locator('#modal').getByRole('heading', {name:'予約を確認'}).waitFor();
+  assert.match(await editor.locator('#modal').innerText(), /iOS 18/);
+  assert.equal(await editor.getByLabel('実施者', {exact:true}).inputValue(), '');
+  await editor.reload();
+  await editor.locator('#plan-' + plan.id).click();
+  for (const id of [first,second]) {
+   const row = editor.locator('tr').filter({has:editor.locator('#assignee-' + id)});
+   assert.equal(await row.locator('.badge.Passed').count(),1);
+   assert.equal(await row.locator('[data-run-env="ios"]').count(),1);
+  }
+  assert.deepEqual(errors,[]);
+ });
 }
 
 async function saveNamedDraft(page, name) {
