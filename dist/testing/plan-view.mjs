@@ -41,13 +41,52 @@ function openPlan(id){navigation(()=>{
  selected=id;view='detail';error='';if(innerWidth<=800)sidebar=false;render('plan-title');
 });}
 function newPlan(){navigation(async()=>{busy=true;setBusy();try{const reserved=await session.newPlan();draft=emptyPlan(reserved.id);view='create';error='';filter='';query='';saveError=null;if(innerWidth<=800)sidebar=false;render('name');}catch(cause){saveError=cause;retryAction=newPlan;render();}finally{busy=false;setBusy();}});}
+function planRow(plan, entry) {
+ const total = plan.results.length;
+ const remaining = total ? `<span>未実施 ${counts(plan)['Not Run']}/${total}</span>` : '';
+ const currentPlan = selected === plan.id && view === 'detail';
+ return `<button class="plan-row" id="plan-${plan.id}" data-plan="${plan.id}" aria-current="${currentPlan}">
+   <span class="plan-info">
+     <small><span>${plan.id}</span><span>${stateName[plan.state]}</span></small>
+     <strong>${esc(plan.name)}</strong>
+     <small><span>${planVersion(plan)}</span>${remaining}</small>
+   </span>
+   ${entry ? '<span class="open-plan">開く <span aria-hidden="true">→</span></span>' : ''}
+ </button>`;
+}
+
+function entryFocus() {
+ return plans.length ? 'plan-' + plans[0].id : 'new';
+}
+
 function render(focusId){
  const p=current();
- app.innerHTML=`<header class="toolbar"><button id="toggle" aria-expanded="${sidebar}" aria-controls="plans">${sidebar?'一覧を閉じる':'一覧を開く'}</button><h1>テスト計画</h1><button id="refresh">再取得</button><button id="new" class="primary">＋ 計画を作る</button></header>${errorView()}<div class="workspace ${sidebar?'':'closed'}"><aside id="plans" class="sidebar" ${sidebar?'':'hidden'}><h2>計画 <span class="muted">${plans.length}</span></h2>${plans.map(p=>`<button class="plan-row" id="plan-${p.id}" data-plan="${p.id}" aria-current="${selected===p.id&&view==='detail'}"><small><span>${p.id}</span><span>${stateName[p.state]}</span></small><strong>${esc(p.name)}</strong><small><span>${planVersion(p)}</span>${p.results.length?`<span>未実施 ${counts(p)['Not Run']}/${p.results.length}</span>`:''}</small></button>`).join('')||'<p class="muted">計画はありません</p>'}</aside><section class="panel">${view==='create'?createView():view==='detail'&&p?detailView(p):'<div class="empty"><h2>何を、どの環境で試しますか？</h2><button id="empty-new" class="primary">計画を作る</button></div>'}</section></div>`;
+ const entry = view === 'empty';
+ const showList = entry || sidebar;
+ const firstPlan = entry && !plans.length;
+ const createButton = `<button id="new" ${firstPlan ? 'class="primary"' : ''}>＋ 計画を作る</button>`;
+ const list = `<aside id="plans" class="${entry ? 'plan-list' : 'sidebar'}" ${showList ? '' : 'hidden'}>
+   <h2>計画 <span class="muted">${plans.length}</span></h2>
+   ${plans.map(plan => planRow(plan, entry)).join('') || '<p class="muted">計画はありません</p>'}
+ </aside>`;
+ let content = list;
+ if (firstPlan) {
+   content = `<section class="panel empty"><h2>計画はありません</h2>${createButton}</section>`;
+ } else if (!entry) {
+   content = `<div class="workspace ${sidebar ? '' : 'closed'}">${list}
+     <section class="panel">${view === 'create' ? createView() : detailView(p)}</section>
+   </div>`;
+ }
+ app.innerHTML=`<header class="toolbar">
+   ${entry ? '' : `<button id="toggle" aria-expanded="${sidebar}" aria-controls="plans">${sidebar?'一覧を閉じる':'一覧を開く'}</button>`}
+   <h1>テスト計画</h1>
+   <button id="refresh">再取得</button>
+   ${firstPlan ? '' : createButton}
+ </header>${errorView()}${content}`;
  on('toggle','click',()=>{if(view==='create')draft.name=el('name').value;sidebar=!sidebar;render('toggle');});on('refresh','click',()=>{
   const reopenPlanId=loadError?.reopenPlanId;
   navigation(()=>load(reopenPlanId));
- });on('new','click',newPlan);on('empty-new','click',newPlan);
+ });on('new','click',newPlan);
  app.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>openPlan(b.dataset.plan));
  if(view==='create')bindCreate();else if(view==='detail'&&p)bindDetail(p);
  bindError(app);setBusy();if(focusId)focus(focusId);
@@ -99,7 +138,7 @@ function bindCreate(){
    notify('下書きを保存しました');render('plan-title');
   });
  });
- on('cancel-create','click',()=>navigation(()=>{view=current()?'detail':'empty';draft=null;render('new');}));
+ on('cancel-create','click',()=>navigation(()=>{view=current()?'detail':'empty';draft=null;render(view==='empty' ? entryFocus() : 'new');}));
 }
 function openCaseEditor(mode, triggerId, onClose) {
   const title = el('plan-case-title');
@@ -204,7 +243,7 @@ async function load(reopenPlanId){
   stalePlanIds.clear();clearError();retryAction=null;
   if(reopenPlanId){selected=reopenPlanId;view='detail';if(current()&&innerWidth<=800)sidebar=false;}
   if(!current()){selected=null;view='empty';}
-  render(selected?'plan-title':'new');
+  render(selected ? 'plan-title' : entryFocus());
  } catch(cause){
   loadError={message:reopenPlanId?'最新の計画を取得できませんでした。':cause.message,reopenPlanId};
   retryAction=()=>load(reopenPlanId);
@@ -247,7 +286,7 @@ async function downloadPlan(id,format){
   if(!canExportPlan(plan)||incomplete){
    unavailable=true;plans=data.plans;cases=data.cases;
    if(!plan){selected=null;view='empty';}
-   dialogTriggerId=plan?'plan-title':'new';
+   dialogTriggerId=plan?'plan-title':entryFocus();
    render();
    throw new Error(incomplete?planCaseIncomplete:plan?planExportUnavailable:'この計画は削除されています。');
   }
@@ -368,7 +407,7 @@ function bindDetail(p){
  app.querySelectorAll('[data-assignee]').forEach(b=>b.onclick=()=>showDialog('この計画での担当者',`<p>${esc(findCase(b.dataset.assignee).title)}</p><form id="assignee-form"><label>担当者<input id="assignee-name" value="${esc(p.assignees[b.dataset.assignee]||'')}" maxlength="200" placeholder="未割当"></label><div class="actions"><button type="button" data-close>キャンセル</button><button class="primary">保存</button></div></form>`,()=>on('assignee-form','submit',e=>{
   e.preventDefault();const next=clone(p);next.assignees[b.dataset.assignee]=el('assignee-name').value;persist(next,saved('担当者を保存しました',b.id));
  })));
- on('delete-plan','click',()=>confirmAction('下書き計画を削除しますか？',`<p><strong>${esc(p.name)}</strong></p><p>${p.caseIds.length}ケース・${p.conditions.length}条件。実施済みの結果はありません。</p><p class="muted">テストケース本体は削除しません。</p>`,'この下書きを削除',()=>persist(p,()=>{selected=null;view='empty';saved('下書き計画を削除しました','new')();},{action:'delete'}),true));
+ on('delete-plan','click',()=>confirmAction('下書き計画を削除しますか？',`<p><strong>${esc(p.name)}</strong></p><p>${p.caseIds.length}ケース・${p.conditions.length}条件。実施済みの結果はありません。</p><p class="muted">テストケース本体は削除しません。</p>`,'この下書きを削除',()=>persist(p,()=>{selected=null;view='empty';saved('下書き計画を削除しました',entryFocus())();},{action:'delete'}),true));
  on('start-plan','click',()=>changeState(p,'In Progress'));
  on('complete','click',()=>{
   const result=completion(p);if(result.blocked)return;
@@ -431,4 +470,5 @@ for(const event of ['input','change'])document.addEventListener(event,e=>{if(sav
 modal.addEventListener('cancel',e=>{if(busy)e.preventDefault();});
 modal.addEventListener('close',()=>{if(dialogTriggerId&&el(dialogTriggerId))focus(dialogTriggerId);});
 window.addEventListener('beforeunload',e=>{if(view==='create'||busy||saveError||modal.open){e.preventDefault();e.returnValue='';}});
-render();load();
+app.innerHTML = '<h1>テスト計画</h1>';
+load();

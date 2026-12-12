@@ -75,7 +75,7 @@ async function setup(t, sequence, layout) {
     if (sequence.runPass) cases.push(seedCase(store, '予約を取り消す'));
     const setupPlan = proposal(store, cases);
     if (sequence.runPass) setupPlan.conditions.push({id:'ios',os:'iOS',version:'18',model:'iPhone'});
-    plan = save(store, setupPlan);
+    if (!sequence.empty) plan = save(store, setupPlan);
     if (sequence.runPass) plan = save(store, {...plan, state:'In Progress'});
     if (sequence.seedDraft) seedCase(store, '予約の下書き', '予約', 'Draft');
     if (sequence.seedActive) seedCase(store, '予約を取り消す', '予約');
@@ -171,6 +171,52 @@ for (const layout of layouts) {
   assert.deepEqual(errors,[]);
  });
 }
+
+for (const layout of layouts) {
+  test(`既存計画を一覧からキーボードで開き、新規作成から戻れる (${layout.id})`, async t => {
+    const { editor: page, plan, anotherPlan, errors } = await setup(t, {
+      id: 'entry-list', runPass: true, reloadRecovery: 'select',
+    }, layout);
+    const rows = page.locator('.plan-list .plan-row');
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 2);
+    await page.locator('.plan-list .plan-row:focus').waitFor();
+    assert.equal(await page.getByRole('button', { name: /計画を作る/ }).count(), 1);
+    assert.equal(await page.locator('.empty').count(), 0);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const active = page.getByRole('button', { name: /予約アプリの確認.*未実施 4\/4.*開く/ });
+    await active.press('Enter');
+    await page.locator('#plan-title:focus').waitFor();
+    assert.equal(await page.locator('#plan-title').innerText(), plan.name);
+    await page.locator('#run-' + plan.caseIds[0] + '-windows').press('Enter');
+    await page.locator('#modal').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#run-' + plan.caseIds[0] + '-windows:focus').waitFor();
+    await selectPlan(page, anotherPlan.id);
+    assert.equal(await page.locator('#plan-title').innerText(), anotherPlan.name);
+    await page.reload();
+    await rows.first().waitFor();
+    await page.locator('#new').click();
+    await page.locator('#cancel-create').click();
+    await page.getByRole('button', { name: '破棄する', exact: true }).click();
+    await page.locator('.plan-list .plan-row:focus').waitFor();
+    assert.equal(await rows.count(), 2);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('計画がないときは最初の1件を作成し、再読込後に開ける', async t => {
+  const { editor: page, errors } = await setup(t, { id: 'entry-empty', empty: true }, layouts[0]);
+  await page.locator('.empty #new:focus').waitFor();
+  assert.equal(await page.getByRole('button', { name: /計画を作る/ }).count(), 1);
+  const id = await saveNamedDraft(page, '初回の計画');
+  await page.reload();
+  await page.locator('#plan-' + id + ':focus').waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('#plan-title:focus').waitFor();
+  assert.equal(await page.locator('#plan-title').innerText(), '初回の計画');
+  assert.deepEqual(errors, []);
+});
 
 async function saveNamedDraft(page, name) {
   await page.locator('#new').click();
@@ -442,7 +488,7 @@ for (const layout of layouts) {
 
 async function showPlanList(page) {
   const toggle = page.locator('#toggle');
-  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
 }
 
 async function failNextReload(page) {

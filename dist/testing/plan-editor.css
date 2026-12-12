@@ -48,3 +48,52 @@
 #plan-case-editor .case-editor > .case-meta:empty {
   display: none;
 }
+
+.plan-info {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan-info small {
+  gap: 4px 12px;
+  flex-wrap: wrap;
+}
+.plan-list h2 {
+  font-size: 1rem;
+  margin-bottom: 12px;
+}
+.plan-list .plan-row {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  padding: 14px 18px;
+}
+.plan-list .plan-row:hover {
+  background: #24364e;
+  border-color: #85b5ff;
+}
+.plan-list .plan-info {
+  flex: 1;
+}
+.plan-list small {
+  justify-content: flex-start;
+}
+.plan-list strong {
+  font-size: 1.1rem;
+}
+.open-plan {
+  color: #b5d1ff;
+  white-space: nowrap;
+  font-weight: 600;
+}
+@media (min-width: 801px) {
+  .plan-list .plan-info {
+    display: grid;
+    grid-template-columns: 10rem minmax(0, 1fr) 13rem;
+    align-items: center;
+    gap: 16px;
+  }
+  .plan-list small:last-child {
+    justify-content: flex-end;
+  }
+}
