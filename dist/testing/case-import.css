@@ -1,0 +1,28 @@
+.import-app{max-width:880px}
+.import-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
+.import-app [role=status]{color:#bce8d8;background:#23473d;padding:10px 14px;border-radius:7px;margin-bottom:14px}
+.import-app>.case-error{margin-bottom:14px}
+.import-card{border:1px solid #344256;background:#1a2636;border-radius:10px;padding:20px;min-width:0}
+.import-form{display:grid;gap:15px}
+.import-form label,.import-actions,.import-meta{min-width:0}
+.import-form input[type=file]{width:100%;overflow:hidden;font-size:14px}
+.import-form textarea{min-height:95px}
+.import-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.import-sheet{border-top:1px solid #344256;padding-top:12px}
+.import-mapping{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.import-mapping label{overflow-wrap:anywhere}
+.import-summary{color:#b8c8dc}
+.import-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.import-entry{border-top:1px solid #344256;padding:12px 0;min-width:0;overflow-wrap:anywhere}
+.import-entry summary{cursor:pointer}
+.import-entry dl{margin:10px 0 2px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 10px}
+.import-entry dt{color:#acbed3}
+.import-entry dd{margin:0;white-space:pre-wrap}
+.import-entry .import-actions{justify-content:flex-start;margin-top:10px}
+.import-app .import-notes{color:#b8c8dc;margin-top:6px}
+.import-app dialog .import-form{margin-top:14px}
+@media(max-width:560px){
+ .import-card{padding:14px}
+ .import-mapping{grid-template-columns:1fr}
+ .import-entry dl{grid-template-columns:1fr}
+}

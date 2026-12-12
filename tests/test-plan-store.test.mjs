@@ -5,11 +5,12 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {TestStore} from '../server/test-store.mjs';
-import {planValues} from '../dist/testing/plan-model.mjs';
+import {emptyPlan,planValues} from '../dist/testing/plan-model.mjs';
 import {caseValues} from '../dist/testing/case-editor.mjs';
 import {seedCase,proposal,save,recordFixture} from './support/test-plan-fixture.mjs';
 function fixture(t){const dir=mkdtempSync(path.join(tmpdir(),'plans-')),stores=[];const open=()=>{const s=new TestStore(dir,{timeout:10});stores.push(s);return s;};t.after(()=>{for(const s of stores)try{s.close();}catch{}rmSync(dir,{recursive:true,force:true});});return {dir,open,store:open()};}
 const code=expected=>e=>e.code===expected;
+const dropImportSchema='DROP TABLE test_case_import_receipts; DROP TABLE test_case_import_members; DROP TABLE test_case_imports;';
 const env={id:'ios',os:'iOS',version:'18',model:'iPhone'};
 
 test('plan creates each case-condition pair once with no invented execution data; all fields survive restart',t=>{
@@ -17,13 +18,62 @@ test('plan creates each case-condition pair once with no invented execution data
  const saved=save(store,p);assert.equal(saved.results.length,4);for(const r of saved.results)assert.deepEqual([r.status,r.performer,r.date,r.recordedAt,r.retest],['Not Run',null,null,null,false]);
  store.close();const other=open();assert.deepEqual(other.loadPlans().plans,[saved]);assert.equal(other.newPlan().id,'TP-2');assert.equal(other.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
 });
+test('a name-only draft survives restart and can be filled before it starts',t=>{
+ const {store,open}=fixture(t),item=seedCase(store);
+ const blank=emptyPlan(store.newPlan().id);
+ assert.throws(()=>save(store,{...blank,name:' '}),code('invalid_plan'));
+ const draft=save(store,{...blank,name:'予約アプリの確認'});
+ assert.deepEqual([draft.state,draft.version,draft.conditions,draft.caseIds,draft.results],['Draft','',[],[],[]]);
+ assert.deepEqual(draft.history.map(entry=>entry.text),['計画を作成']);
+ store.close();
+ const reopened=open();
+ assert.deepEqual(reopened.loadPlans().plans,[draft]);
+
+ const configured={...draft,version:'1.4.0',conditions:[env],caseIds:[item.id]};
+ for(const missing of [{version:''},{conditions:[]},{caseIds:[]}]){
+  assert.throws(()=>save(reopened,{...configured,...missing,state:'In Progress'}),code('invalid_plan'));
+  assert.throws(()=>save(reopened,{...configured,...missing,state:'Completed'}),code('invalid_plan'));
+ }
+ assert.deepEqual(reopened.loadPlans().plans,[draft]);
+
+ const withCase=save(reopened,{...draft,caseIds:[item.id]});
+ assert.deepEqual(withCase.results,[]);
+ const withCondition=save(reopened,{...withCase,conditions:[env]});
+ assert.deepEqual(withCondition.results.map(result=>[result.caseId,result.envId,result.status]),[[item.id,env.id,'Not Run']]);
+ const started=save(reopened,{...withCondition,version:configured.version,state:'In Progress'});
+ assert.equal(started.state,'In Progress');
+ assert.deepEqual(started.results,withCondition.results);
+ assert.ok(started.history.some(entry=>entry.text==='対象バージョンを設定：1.4.0'));
+ const updated=save(reopened,{...started,version:'1.4.1'});
+ assert.ok(updated.history.some(entry=>entry.text==='対象バージョンを変更：1.4.0 → 1.4.1'));
+});
+
+test('an assigned case with missing instructions blocks starting a plan',t=>{
+ const {store}=fixture(t), item=seedCase(store);
+ const draft=save(store,proposal(store,[item]));
+ const incomplete=store.save({values:{...caseValues(item),status:'Draft',steps:' '},revision:item.revision,requestId:'incomplete-assigned-case'});
+ assert.throws(()=>save(store,{...draft,state:'In Progress'}),code('case_incomplete'));
+ assert.deepEqual(store.loadPlans().plans,[draft]);
+ store.save({values:{...caseValues(incomplete),steps:item.steps},revision:incomplete.revision,requestId:'restore-case-instructions'});
+ assert.equal(save(store,{...draft,state:'In Progress'}).state,'In Progress');
+});
+
 test('version 1 migration preserves every existing case and receipt',t=>{
  const {store,open}=fixture(t),c=seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all(),receipts=store.db.prepare('SELECT * FROM case_receipts').all();
- store.db.exec('DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; PRAGMA user_version=1;');store.close();const migrated=open();
- assert.deepEqual(migrated.db.prepare('SELECT * FROM cases').all(),rows);assert.deepEqual(migrated.db.prepare('SELECT * FROM case_receipts').all(),receipts);assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,2);assert.equal(save(migrated,proposal(migrated,[c])).results.length,1);
+ store.db.exec(dropImportSchema+'DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; PRAGMA user_version=1;');store.close();const migrated=open();
+ assert.deepEqual(migrated.db.prepare('SELECT * FROM cases').all(),rows);assert.deepEqual(migrated.db.prepare('SELECT * FROM case_receipts').all(),receipts);assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,3);assert.equal(save(migrated,proposal(migrated,[c])).results.length,1);
+});
+test('version 2 migration preserves the plan, its recorded result and its revisions',t=>{
+ const {store,open}=fixture(t),c=seedCase(store),before=recordFixture(store,save(store,proposal(store,[c])));
+ store.db.exec(dropImportSchema+'PRAGMA user_version=2;');
+ store.close();
+ const migrated=open();
+ assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,3);
+ assert.deepEqual(migrated.loadPlans().plans,[before]);
+ assert.deepEqual(migrated.listCaseImports(),{imports:[]});
 });
 test('failed additive migration rolls back schema and retains version 1 data',t=>{
- const {store,dir}=fixture(t);seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all();store.db.exec('DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; CREATE TABLE plan_history(conflicting INTEGER); PRAGMA user_version=1;');store.close();
+ const {store,dir}=fixture(t);seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all();store.db.exec(dropImportSchema+'DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; CREATE TABLE plan_history(conflicting INTEGER); PRAGMA user_version=1;');store.close();
  assert.throws(()=>new TestStore(dir));const db=new DatabaseSync(path.join(dir,'tests.sqlite'));try{assert.equal(db.prepare('PRAGMA user_version').get().user_version,1);assert.deepEqual(db.prepare('SELECT * FROM cases').all(),rows);assert.equal(db.prepare("SELECT name FROM sqlite_master WHERE name='test_plans'").get(),undefined);}finally{db.close();}
 });
 test('only Active cases can be added; later deprecation keeps existing membership and current definition',t=>{
@@ -34,7 +84,7 @@ test('only Active cases can be added; later deprecation keeps existing membershi
 });
 test('invalid fields, dates, duplicates and result injection leave DB unchanged',t=>{
  const {store}=fixture(t),p=save(store,proposal(store,[seedCase(store)]));
- for(const change of [{start:'2026-99-99'},{start:'2026-02-30'},{caseIds:[]},{conditions:[]},{conditions:[env,env]},{conditions:[env,{...env,id:'other'}]},{assignees:{'TC-999':'X'}},{name:' '},{state:'Unknown'}])assert.throws(()=>save(store,{...p,...change}),code('invalid_plan'));
+ for(const change of [{start:'2026-99-99'},{start:'2026-02-30'},{conditions:[{...env,os:''}]},{conditions:[env,env]},{conditions:[env,{...env,id:'other'}]},{assignees:{'TC-999':'X'}},{name:' '},{state:'Unknown'}])assert.throws(()=>save(store,{...p,...change}),code('invalid_plan'));
  // planValues drops non-writable result fields: the public packet still rejects injected fields.
  assert.throws(()=>store.savePlan({values:{...planValues(p),results:[]},revision:1,requestId:'inject',action:'save',acknowledgeWarnings:false}),code('invalid_plan'));
  assert.deepEqual(store.loadPlans().plans,[p]);

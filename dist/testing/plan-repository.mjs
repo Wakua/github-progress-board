@@ -1,9 +1,12 @@
+import { planCaseIncomplete } from './plan-model.mjs';
+
 const messages={
  invalid_plan:'入力内容を確認してください。入力は残っています。',
  plan_conflict:'別の変更が保存されています。入力を残したまま最新内容と比較してください。',
  plan_deleted:'この計画は削除されています。入力を控えてから再取得してください。',
  recorded_target:'結果を記録したケース・実施条件は外したり差し替えたりできません。',
  case_not_active:'追加するケースの状態が変わっています。最新の一覧を取得してください。',
+ case_incomplete:planCaseIncomplete,
  case_missing:'追加するケースが見つかりません。最新の一覧を取得してください。',
  plan_delete_forbidden:'削除できるのは結果のないDraft計画だけです。',
  plan_closed:'計画を再開してから、ケースや実施条件を変更してください。',

@@ -3,8 +3,8 @@ import { renderGithubWork, githubNextActionText, githubOwners, renderGithubPerio
 import { createReleaseGantt } from './release-gantt.mjs';
 import { attentionPanelMarkup, attentionCount, attentionReasons, manualEndedOn, MINE_GROUPS } from './attention.mjs';
 import { findTask, findGoal, findParentIssue, issueChildren, issuePath, issueProgress, iterationTiming, taskTiming, periodGoalDeadline, currentIterations, iterationWork, groupTasksByGoal, iterationWorkload, workloadForTasks, taskOwner, setOwner, overdueTasks, setIteration, blockers, blockingTasks, statusLabel, orderedTasks, goalProgress, criteriaProgress, nextWork, descendants, directSuccessors, transition, setCriterion, setWait, setEstimate, reorder, resolveDecision, myWork, todayInTokyo } from './engine.mjs';
-import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, setNextAction } from './workspace.mjs';
-import { MAX_IMPORT_BYTES, parseSnapshotImport, repositoryKey, snapshotAge, githubStateLabel, approvalQueue, approvalState, projectApprovalLimit, approvalLimitMessage, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
+import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, projectsForRepository, sharedApprovalSetting, setNextAction } from './workspace.mjs';
+import { MAX_IMPORT_BYTES, parseSnapshotImport, repositoryKey, snapshotAge, githubStateLabel, approvalQueue, approvalState, projectApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { createLocalGithubClient, applyRefreshedSnapshot, localRepositoryKey, isLocalRuntime, REFRESH_INTERVAL_MS } from './local-github.mjs';
 import { createCloudWorkspaceStore, MAX_CLOUD_BYTES } from './cloud-workspace.mjs';
 import { planPreparedEstimates, applyPreparedEstimates, isProvisionalEstimate } from './estimate-proposals.mjs';
@@ -288,25 +288,30 @@ function renderMyWork(project) {
   return `<section class="github-work"><div class="snapshot-heading"><h2>GitHubの作業 <small>読み取り専用</small></h2>${snapshot ? snapshotAgeMarkup(snapshot) : ''}</div><div data-local-github>${localGithubMarkup(project)}</div>${work}</section><details class="manual-work" ${state.tasks.length && !githubPlan(snapshot) ? 'open' : ''}><summary>手動の作業 ${state.tasks.length}件${githubPlan(snapshot) ? '（GitHubで計画しているため畳んで表示）' : ''}</summary>${renderManualMyWork(project)}</details>`;
 }
 // 古いsnapshotの件数だけでは、Readyにできると断定しない。上限に達していた事実は取得時点のものとして示す。
+const approvalLimitLabel = limit => limit === null ? '上限なし' : `上限${limit}件`;
+const approvalProjects = project => cloudMode && project.repositoryUrl ? projectsForRepository(workspace, project.repositoryUrl) : [project];
 function approvalStatus(project) {
-  const { queue, stale } = approvalState(project.githubSnapshot, Date.now(), projectApprovalLimit(project));
-  if (!queue) return { queue, full: false, text: 'GitHub snapshotを読み込むと表示します。' };
-  if (queue.full) return { queue, full: true, text: stale ? '取得時点で上限に達していました。古いsnapshotのため、最新の件数は未確認です。' : '上限に達しています。AIは新しくPRをReadyにせず、承認を待ちます。' };
-  return { queue, full: false, text: stale ? '古いsnapshotのため、PRをReadyにできるかは未確認です。最新のsnapshotを取得してください。' : `あと${queue.remaining}件まで、AIはPRをReadyにできます。` };
+  const setting = sharedApprovalSetting(approvalProjects(project));
+  const { queue, stale } = approvalState(project.githubSnapshot, Date.now(), setting ? setting.limit : null);
+  const label = setting ? approvalLimitLabel(setting.limit) : '上限が不一致';
+  const status = (text, full = false) => ({ queue, label, full, text });
+  if (!setting) return status('上限を保存し直すと、同じリポジトリで設定がそろいます。');
+  if (!queue) return status('GitHub snapshotを読み込むと表示します。');
+  if (queue.limit === null) return status('');
+  if (queue.full) return status(stale ? '取得時点で上限に達していました。古いsnapshotのため、最新の件数は未確認です。' : '上限に達しています。AIは新しくPRをReadyにせず、承認を待ちます。', true);
+  return status(stale ? '古いsnapshotのため、PRをReadyにできるかは未確認です。最新のsnapshotを取得してください。' : `あと${queue.remaining}件まで、AIはPRをReadyにできます。`);
 }
 function approvalSummary(project) {
-  const { queue, full, text } = approvalStatus(project);
-  const heading = queue ? `承認待ちのPR ${queue.items.length}件 / 上限${queue.limit}件` : `承認待ちのPR：未取得（上限${projectApprovalLimit(project)}件）`;
-  return `<dt class="summary-approval ${full ? 'full' : ''}">${escape(heading)}</dt><dd>${escape(text)}${queue ? `<br>${snapshotAgeMarkup(project.githubSnapshot)}` : ''}</dd>`;
+  const { queue, full, text, label } = approvalStatus(project);
+  const heading = queue ? `承認待ちのPR ${queue.items.length}件 / ${label}` : `承認待ちのPR：未取得（${label}）`;
+  return `<dt class="summary-approval ${full ? 'full' : ''}">${escape(heading)}</dt><dd>${escape(text)}${queue ? `${text ? '<br>' : ''}${snapshotAgeMarkup(project.githubSnapshot)}` : ''}</dd>`;
 }
-function renderApprovalQueue(project) {
-  const limit = projectApprovalLimit(project), queue = approvalQueue(project.githubSnapshot, limit);
+function renderApprovalQueue(project, { queue, label, text, full }) {
   const change = `<button type="button" class="text-button approval-limit-change" data-action="approval-limit" data-id="">上限を変更</button>`;
-  if (!queue) return `<div class="approval-head"><h2>承認待ちのPR <small>上限${limit}件</small></h2>${change}</div><p class="approval-note">未取得。GitHub snapshotを読み込むと、承認待ちのPRと上限の状態を表示します。</p>`;
-  const current = approvalStatus(project);
-  const status = `<p class="approval-status ${current.full ? 'full' : ''}" role="status">${escape(current.text)}</p>`;
+  if (!queue) return `<div class="approval-head"><h2>承認待ちのPR <small>${label}</small></h2>${change}</div><p class="approval-note">未取得。${escape(text)}</p>`;
+  const status = text ? `<p class="approval-status ${full ? 'full' : ''}" role="status">${escape(text)}</p>` : '';
   const list = queue.items.length ? `<ul class="approval-items">${queue.items.map(item => `<li><a href="${escape(item.url)}" target="_blank" rel="noopener noreferrer">#${item.number}</a><span>${escape(item.title)}</span><small>${escape(githubStateLabel(item))}</small></li>`).join('')}</ul>` : '';
-  return `<div class="approval-head"><h2>承認待ちのPR <strong class="${queue.full ? 'full' : ''}">${queue.items.length}件</strong> <small>上限${queue.limit}件</small></h2>${change}${snapshotAgeMarkup(project.githubSnapshot)}</div>${status}${list}`;
+  return `<div class="approval-head"><h2>承認待ちのPR <strong class="${full ? 'full' : ''}">${queue.items.length}件</strong> <small>${label}</small></h2>${change}${snapshotAgeMarkup(project.githubSnapshot)}</div>${status}${list}`;
 }
 // ③ 要対応：手動計画とGitHubの計画のどちらも、同じ判定（要対応のまとまり）を使う。
 function attentionView(project) {
@@ -414,8 +419,9 @@ function render() {
   $('#board-status').textContent = `作業中 ${active}${ready ? ` · 着手可能 ${ready}` : ''}`;
   $('#iteration-count').textContent = state.iterations.length;
   $('#iterations-board').innerHTML = renderIterations('main');
-  $('#approval-queue').innerHTML = renderApprovalQueue(project);
-  $('#approval-queue').classList.toggle('full', !!approvalQueue(project.githubSnapshot, projectApprovalLimit(project))?.full);
+  const approvals = approvalStatus(project);
+  $('#approval-queue').innerHTML = renderApprovalQueue(project, approvals);
+  $('#approval-queue').classList.toggle('full', approvals.full);
   renderViewTabs(project);
   for (const element of document.querySelectorAll('[data-github-disclosure]')) {
     const key = project.id + ':' + element.dataset.githubDisclosure;
@@ -471,6 +477,9 @@ function capturePanelDrafts() {
   else panelDrafts.delete(key);
 }
 function clearPanelSession() {
+  if (panel?.type === 'approval-limit' && !$('#detail-dialog').open) {
+    $('#approval-queue .approval-limit-change')?.focus();
+  }
   panel = null;
   workloadPanel = null;
   managementPanel = null;
@@ -603,6 +612,17 @@ function renderPanel() {
     if (input.multiple) for (const option of input.options) option.selected = drafts.get(input.id).includes(option.value);
     else input.value = drafts.get(input.id);
   }
+  const approvalMode = $('#approval-limit-mode');
+  if (approvalMode) {
+    const number = $('#approval-limit');
+    const sync = () => {
+      const unlimited = approvalMode.value === 'unlimited';
+      number.closest('label').hidden = unlimited;
+      number.disabled = approvalMode.disabled || unlimited;
+    };
+    sync();
+    approvalMode.addEventListener('change', sync);
+  }
   $('#back-workload').hidden = !workloadPanel || workloadPanel.projectId !== panel.projectId || panel.type === 'workload';
   $('#back-manage').hidden = !managementPanel || managementPanel.projectId !== panel.projectId || panel.type === 'manage';
 }
@@ -707,10 +727,18 @@ function renderPanelContent() {
     return;
   }
   if (type === 'approval-limit') {
-    const project = findProject(workspace, panel.projectId), limit = projectApprovalLimit(project);
+    const project = findProject(workspace, panel.projectId);
+    const targets = approvalProjects(project);
+    const setting = sharedApprovalSetting(targets);
+    const limit = setting ? setting.limit : projectApprovalLimit(project);
+    const caption = setting ? `${setting.source === 'saved' ? '保存済み' : '既定'}：${approvalLimitLabel(limit)}` : '同じリポジトリで上限が異なります。';
     $('#drawer-kicker').textContent = '承認待ちのPR';
     $('#drawer-title').textContent = '承認待ちの上限';
-    $('#drawer-body').innerHTML = `<section class="detail-section"><p>開いているReadyのPR（承認待ちのPR）が上限に達している間、AIは新しくPRをReadyにせず、承認を待ちます。上限はこのプロジェクトだけに適用し、設定しなければ${APPROVAL_LIMIT}件です。</p><div class="approval-limit-form"><label class="field">上限（件）<input id="approval-limit" type="number" inputmode="numeric" min="1" max="${APPROVAL_LIMIT_MAX}" step="1" value="${limit}"></label>${button('上限を保存', 'save-approval-limit')}</div><p class="approval-limit-caption">現在の上限：${limit}件。1〜${APPROVAL_LIMIT_MAX}の整数で指定します。</p></section><section class="detail-section"><h3>AIに伝える</h3><p>画面の上限はAIが直接読めません。保存した上限をAIへの指示に貼って伝えてください。AIはPRをReadyにするとき、適用した上限をPRに書きます。</p><p class="approval-limit-message"><code>${escape(approvalLimitMessage(project))}</code></p>${button('伝える文をコピー', 'copy-approval-limit')}<p class="approval-limit-caption" id="approval-limit-copy-status" role="status"></p></section>`;
+    let usage = '';
+    if (!cloudMode) usage = 'チャットが参照する上限はクラウド版で設定します。';
+    else if (!project.repositoryUrl) usage = 'GitHubリポジトリ未登録。チャットからは読み取れません。';
+    else if (targets.length > 1) usage = `保存すると同じリポジトリの${targets.length}プロジェクトに適用します。`;
+    $('#drawer-body').innerHTML = `<section class="detail-section"><div class="approval-limit-form"><label class="field">設定<select id="approval-limit-mode" aria-label="設定"><option value="count" ${limit !== null ? 'selected' : ''}>件数を指定</option><option value="unlimited" ${limit === null ? 'selected' : ''}>上限なし</option></select></label><label class="field">上限（件）<input id="approval-limit" type="number" inputmode="numeric" min="1" max="${APPROVAL_LIMIT_MAX}" step="1" value="${limit ?? APPROVAL_LIMIT}"></label>${button('上限を保存', 'save-approval-limit')}</div><p class="approval-limit-caption">${caption}</p>${usage ? `<p class="approval-limit-caption">${usage}</p>` : ''}</section>`;
     return;
   }
   if (type === 'github-goals') {
@@ -861,19 +889,6 @@ document.addEventListener('click', async event => {
   }
   if (action === 'import-snapshot') { if (!store.status().readOnly) openPanel(action); return; }
   if (action === 'refresh-local-github') { await localGithub.refresh({ force: true }); return; }
-  if (action === 'copy-approval-limit') {
-    const message = approvalLimitMessage(findProject(workspace, panel.projectId));
-    // 結果は詳細の中に示す。トーストは詳細（モーダル）の背後に隠れる。
-    const status = text => { const element = $('#approval-limit-copy-status'); if (element) element.textContent = text; };
-    try { await navigator.clipboard.writeText(message); status('コピーしました。AIへの指示に貼ってください。'); }
-    catch {
-      // クリップボードの書き込みを拒否する環境では、文を選択状態にして手動のコピーを案内する。
-      const sentence = $('#drawer-body .approval-limit-message code');
-      if (sentence) { const range = document.createRange(); range.selectNodeContents(sentence); getSelection().removeAllRanges(); getSelection().addRange(range); }
-      status('コピーできませんでした。選んだ文をCtrl+Cでコピーしてください。');
-    }
-    return;
-  }
   if (action === 'load-bundled-snapshot') {
     if (panel?.type === 'import-snapshot' && !store.status().readOnly) await loadSnapshot(async () => {
       const response = await fetch('./github-snapshot.json', { cache: 'no-store' });
@@ -888,7 +903,8 @@ document.addEventListener('click', async event => {
   if (action === 'save-approval-limit') {
     const projectId = panel?.projectId, raw = $('#approval-limit').value.trim();
     if (!projectId || projectId !== workspace.selectedProjectId) { error('対象のプロジェクトを開き直してください。'); return; }
-    await commitWorkspace(draft => setApprovalLimit(draft, projectId, /^\d+$/.test(raw) ? Number(raw) : null), '承認待ちの上限を保存しました', null, true, ['approval-limit']); return;
+    const limit = $('#approval-limit-mode').value === 'unlimited' ? null : /^\d+$/.test(raw) ? Number(raw) : NaN;
+    await commitWorkspace(draft => setApprovalLimit(draft, projectId, limit, { shareByRepository: cloudMode }), '承認待ちの上限を保存しました', null, true, ['approval-limit-mode', 'approval-limit']); return;
   }
   if (action === 'assign-owner') { const value = $('#task-owner').value; await mutate(data => setOwner(data, id, value), '担当者を保存しました', true, ['task-owner']); return; }
   if (action === 'assign-iteration') { const value = $('#task-iteration').value || null; await mutate(data => setIteration(data, id, value), 'イテレーションの割当を保存しました', true, ['task-iteration']); return; }

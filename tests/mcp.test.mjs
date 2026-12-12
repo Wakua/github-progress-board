@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import worker from '../server/worker.mjs';
 import {cloudDatabase} from '../server/cloud-db.mjs';
-import {sqliteD1} from './cloud-fixtures.mjs';
+import {fixtureWorkspace,sqliteD1} from './cloud-fixtures.mjs';
+import { setApprovalLimit } from '../dist/workspace.mjs';
 const baseline=JSON.parse(readFileSync(new URL('../samples/prepared-workspace.json',import.meta.url)));
 const origin='https://progress.test';
 function harness(t){const DB=sqliteD1();t.after(()=>DB.close());const db=cloudDatabase(DB);
@@ -21,17 +22,60 @@ const result=r=>{assert.equal(r.status,200);assert.equal(r.body.result.isError,f
 const args=preview=>({baseVersion:preview.baseVersion,previewDigest:preview.previewDigest,operationId:preview.operationId});
 test('MCP initialization, static discovery, ping and notifications implement stateless JSON transport',async t=>{
  const h=harness(t);const init=await h.rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'qa',version:'1'}},null);assert.equal(init.body.result.protocolVersion,'2025-11-25');
- const discovery=await h.rpc('tools/list',{},null);assert.deepEqual(discovery.body.result.tools.map(t=>t.name),['preview_progress_update','apply_progress_update','read_github_facts','preview_github_facts','apply_github_facts','read_progress','preview_estimates','apply_estimates']);assert.ok(!JSON.stringify(discovery).includes('ingredient-search'));assert.equal(discovery.body.result.tools.find(t=>t.name==='apply_estimates').annotations.readOnlyHint,false);
+ const discovery=await h.rpc('tools/list',{},null);assert.deepEqual(discovery.body.result.tools.map(t=>t.name),['preview_progress_update','apply_progress_update','read_github_facts','preview_github_facts','apply_github_facts','read_approval_limit','read_progress','preview_estimates','apply_estimates']);assert.ok(!JSON.stringify(discovery).includes('ingredient-search'));assert.equal(discovery.body.result.tools.find(t=>t.name==='apply_estimates').annotations.readOnlyHint,false);
  assert.deepEqual((await h.rpc('ping',{},null)).body.result,{});assert.equal((await h.rpc('',{},null,{raw:'{"jsonrpc":"2.0","method":"notifications/initialized"}'})).status,202);assert.equal((await h.rpc('',{},null,{method:'GET'})).status,405);
 });
 test('unauthenticated data calls and spoofed caller identities fail before database access',async t=>{
- const h=harness(t);await h.seed();for(const name of ['read_progress','preview_estimates','apply_estimates','preview_progress_update','apply_progress_update','read_github_facts','preview_github_facts','apply_github_facts'])assert.equal((await h.tool(name,{},null)).status,401);
+ const h=harness(t);await h.seed();for(const name of ['read_approval_limit','read_progress','preview_estimates','apply_estimates','preview_progress_update','apply_progress_update','read_github_facts','preview_github_facts','apply_github_facts'])assert.equal((await h.tool(name,{},null)).status,401);
  assert.equal((await h.rpc('tools/call',{name:'read_progress',arguments:{}},null,{headers:{'oai-authenticated-user-id':'qa-owner'}})).status,401);
  assert.equal((await h.tool('read_progress',{userId:'qa-owner'})).body.result.isError,true);assert.equal((await h.tool('preview_estimates',{userId:'qa-other'})).body.result.isError,true);
 });
 test('private progress is isolated by dispatcher identity, never caller project/user fields',async t=>{
  const h=harness(t);await h.seed();assert.equal(result(await h.tool('read_progress')).totalTasks,18);assert.equal(result(await h.tool('read_progress',{},'qa-other')).totalTasks,0);assert.equal((await h.tool('read_progress',{projectId:'recipe-app'},'qa-other')).body.result.isError,true);
  const one=result(await h.tool('read_progress',{limit:1}));assert.equal(one.tasks.length,1);assert.equal(one.nextOffset,1);assert.equal('userId' in one,false);
+});
+test('approval limit reads the saved workspace anew for the same repository',async t=>{
+ const h=harness(t),workspace=fixtureWorkspace('approval'),query={repositoryUrl:'https://github.com/QA/APPROVAL'};
+ const first=await h.seed('qa-owner',workspace);
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:'https://github.com/qa/approval',projectId:'project-approval',limit:2,source:'default',version:first.version});
+ workspace.projects[0].approvalLimit=5;
+ const second=await h.db.save('qa-owner',{baseVersion:first.version,operationId:'qa-approval-save-number',workspace});
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:'https://github.com/qa/approval',projectId:'project-approval',limit:5,source:'saved',version:second.version});
+ workspace.projects[0].approvalLimit=null;
+ const third=await h.db.save('qa-owner',{baseVersion:second.version,operationId:'qa-approval-save-unlimited',workspace});
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:'https://github.com/qa/approval',projectId:'project-approval',limit:null,source:'saved',version:third.version});
+ assert.equal((await h.db.load('qa-owner')).version,third.version);
+});
+test('approval limit rejects invalid or unknown repository queries and foreign accounts',async t=>{
+ const h=harness(t),workspace=fixtureWorkspace('approval'),query={repositoryUrl:workspace.projects[0].repositoryUrl};
+ await h.seed('qa-owner',workspace);
+ assert.equal((await h.tool('read_approval_limit',query,'qa-other')).body.result.isError,true);
+ assert.equal((await h.tool('read_approval_limit',{...query,userId:'qa-owner'})).body.result.isError,true);
+ assert.equal((await h.tool('read_approval_limit',{repositoryUrl:'https://example.test/qa/approval'})).body.result.isError,true);
+ assert.equal((await h.tool('read_approval_limit',{})).body.result.isError,true);
+ assert.equal((await h.tool('read_approval_limit',{repositoryUrl:'https://github.com/qa/unregistered'})).body.result.isError,true);
+});
+test('approval limit shares explicit settings and recovers conflicting imported copies through one save',async t=>{
+ const h=harness(t),workspace=fixtureWorkspace('approval'),query={repositoryUrl:workspace.projects[0].repositoryUrl};
+ const duplicate={...fixtureWorkspace('duplicate').projects[0],repositoryUrl:'https://github.com/QA/APPROVAL'};
+ workspace.projects.push(duplicate);
+ const first=await h.seed('qa-owner',workspace);
+ assert.equal(result(await h.tool('read_approval_limit',query)).source,'default');
+
+ duplicate.approvalLimit=5;
+ const second=await h.db.save('qa-owner',{baseVersion:first.version,operationId:'qa-approval-duplicate-only',workspace});
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:duplicate.repositoryUrl,projectId:duplicate.id,limit:5,source:'saved',version:second.version});
+
+ workspace.projects[0].approvalLimit=null;
+ const third=await h.db.save('qa-owner',{baseVersion:second.version,operationId:'qa-approval-import-conflict',workspace});
+ const conflict=await h.tool('read_approval_limit',query);
+ assert.equal(conflict.body.result.isError,true);
+ assert.match(conflict.body.result.content[0].text,/クラウド版で上限を保存し直して/);
+ assert.equal((await h.db.load('qa-owner')).version,third.version);
+
+ setApprovalLimit(workspace,duplicate.id,null,{shareByRepository:true});
+ const fourth=await h.db.save('qa-owner',{baseVersion:third.version,operationId:'qa-approval-resolve-conflict',workspace});
+ assert.deepEqual(result(await h.tool('read_approval_limit',query)),{repositoryUrl:query.repositoryUrl,projectId:'project-approval',limit:null,source:'saved',version:fourth.version});
 });
 test('explicit preview and estimate apply preserve all non-estimate task values, existing estimates and prior history',async t=>{
  const h=harness(t),w=structuredClone(baseline);w.projects[0].data.tasks[0].estimatePoints=7;w.projects[0].data.tasks[1].evidence='owner edit';await h.seed('qa-owner',w);

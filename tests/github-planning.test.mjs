@@ -38,6 +38,19 @@ function inputs() {
 }
 const snapshot = data => buildSnapshot({ ...data, planning: buildPlanning(data) });
 
+test('Issue本文から計画上の関係だけを取得し、本文のない旧データは未取得にする', () => {
+  const data = inputs();
+  const [receiver, older, empty] = data.issuePages[0];
+  receiver.body = '非公開の作業メモ\n\n## 計画上の関係\n\n- 再利用｜#999｜既存機能';
+  empty.body = null;
+  const fetched = snapshot(data);
+  const find = record => fetched.planning.issues.find(issue=>issue.number===record.number);
+  assert.deepEqual(find(receiver).planRelations,[{kind:'reuse',sourceNumber:999,name:'既存機能'}]);
+  assert.equal(Object.hasOwn(find(older),'planRelations'),false);
+  assert.deepEqual(find(empty).planRelations,[]);
+  assert.ok(!JSON.stringify(fetched).includes('非公開の作業メモ'));
+});
+
 test('親は目標と集約に使い、作業・期間・Milestoneには末端Issueだけを一度ずつ数える', () => {
   const value = snapshot(inputs()), plan = githubPlan(value);
   assert.deepEqual(plan.tasks.map(t => t.number), [3, 4, 5, 6]);
