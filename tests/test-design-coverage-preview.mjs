@@ -28,7 +28,7 @@ const kept = {
   reference: '試行 #235 TC-19 手順3から下書き計画の観察を抽出', status: 'Active',
 };
 
-function seed(store) {
+function seed(store, withLargeDesign) {
   const batch = cases => store.actOnCaseImport({ action: 'import', source: 'Excel', planId: null, cases, requestId: randomUUID() });
   batch([mixed, kept]);
   batch([resultOnly]); // この取込で作るケースは1件。取消・復元で1件だけを変えられる。
@@ -56,7 +56,7 @@ function seed(store) {
     policy('draft-plan', '別の下書き計画の利用を残す', { during: 'none', outside: 'yes' }, kept.expected),
   ];
   const bind = (key, testCase) => ({ key, decision: 'mapped',
-    links: [{ caseId: testCase.id, step: testCase.steps, expected: testCase.expected }] });
+    links: [{ caseId: testCase.id, step: testCase.steps, expected: testCase.expected, reviewedRevision: testCase.revision }] });
   const requirements = [
     { id: 'R-01', title: '午後の一括取込だけを取り消し、他のケースや結果を残す', source,
       outcome: '午後の登録を取り消しても、午前の登録、他計画の利用と記録済み結果は残る。',
@@ -74,17 +74,36 @@ function seed(store) {
         { id: 'blank', name: '両方とも空欄', pending: true },
       ] }] },
   ];
+  if (withLargeDesign) {
+    const long = { title: '長文保存の試験ケース', steps: '1. ' + '手順'.repeat(120),
+      expected: '1. ' + '結果'.repeat(120), status: 'Active' };
+    batch([long]);
+    const longCase = store.load().cases.at(-1);
+    const levels = (count, prefix) => Array.from({ length: count }, (_, index) => ({
+      id: 'v' + index, name: prefix + (index + 1), pending: false,
+    }));
+    const left = levels(15, '試験値A'), right = levels(20, '試験値B');
+    const large = {
+      id: 'R-LARGE', title: '長文の対応300件を保存', source: '負荷試験用の架空仕様', outcome: '対応を保持できる。',
+      reviewedBy: '試験用確認者', openQuestions: '', constraints: [],
+      factors: [{ id: 'a', name: '要因A', levels: left }, { id: 'b', name: '要因B', levels: right }],
+      policies: [{ id: 'long', name: '2因子の負荷試験', method: 'pairwise', reason: '保存試験',
+        observation: '長文が保存される。', risk: '', factors: ['a', 'b'], values: {}, samples: [] }],
+      mappings: left.flatMap(a => right.map(b => bind('long|a=' + a.id + ',b=' + b.id, longCase))),
+    };
+    requirements.push(large);
+  }
   store.saveCoverage({ revision: 0, requirements });
   return { cases, plans: [recorded, notRun] };
 }
 
-export async function startCoverageFixture({ port = 0 } = {}) {
+export async function startCoverageFixture({ port = 0, withLargeDesign = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'gpb249-'));
   const testDataDir = join(directory, 'testing');
   const store = new TestStore(testDataDir);
   let server;
   try {
-    const initial = seed(store);
+    const initial = seed(store, withLargeDesign);
     server = createProgressServer({ repositories: [], githubRepository: null,
       testDataDir, dataDir: join(directory, 'bugs') });
     server.listen(port, '127.0.0.1');

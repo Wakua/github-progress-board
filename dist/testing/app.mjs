@@ -9,7 +9,12 @@ if (requirement) {
   link.href = '/testing/coverage.html?requirement=' + encodeURIComponent(requirement) + '#cases';
   link.textContent = '点検していた要求に戻る';
 }
-if (params.get('new') === '1') void ready.then(() => editor.create());
+if (params.get('new') === '1') {
+  params.delete('new');
+  const query = params.toString();
+  history.replaceState(null, '', location.pathname + (query ? '?' + query : '') + location.hash);
+  void ready.then(() => editor.create());
+}
 else if (caseId) void ready.then(() => {
   if (editor.snapshot().cases.some(item => item.id === caseId)) editor.select(caseId);
 });

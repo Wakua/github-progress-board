@@ -5,10 +5,11 @@ import { createHash } from 'node:crypto';
 import { invalidCase as invalid, normalizeCaseValues, object, requestToken } from './test-case-values.mjs';
 import { actOnCaseImport, createCaseImportSchema, listCaseImports, previewCaseImportUndo } from './test-case-import.mjs';
 import { TestStoreError } from './test-errors.mjs';
-import { validRequirements } from '../dist/testing/coverage-model.mjs';
+import { evidenceNumber, retainMappingEvidence, validRequirements } from '../dist/testing/coverage-model.mjs';
 import { createPlanSchema, loadPlans, newPlan, readPlans, savePlan } from './test-plan-store.mjs';
 
 export { TestStoreError } from './test-errors.mjs';
+const coverageError = () => new TestStoreError(400, 'invalid_coverage');
 function packet(value) {
   if (!object(value) || Object.keys(value).sort().join() !== 'requestId,revision,values') throw invalid();
   const values = normalizeCaseValues(value.values);
@@ -73,17 +74,26 @@ export class TestStore {
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
   saveCoverage(input) {
-    if (!object(input) || !Number.isSafeInteger(input.revision) || input.revision < 0
-        || !validRequirements(input.requirements)) throw new TestStoreError(400, 'invalid_coverage');
-    const requirements = JSON.stringify(input.requirements);
+    if (!object(input) || !Number.isSafeInteger(input.revision) || input.revision < 0) throw coverageError();
+    const hasChange = input.change !== undefined;
+    if (hasChange && (!object(input.change) || input.requirements !== undefined)) throw coverageError();
+    if (!hasChange && !Array.isArray(input.requirements)) throw coverageError();
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const stored = this.db.prepare('SELECT revision,requirements FROM test_design WHERE id=1').get();
       const revision = stored?.revision ?? 0;
+      if (revision !== input.revision && revision !== input.revision + 1) {
+        throw new TestStoreError(409, 'coverage_conflict');
+      }
+      const previous = stored ? JSON.parse(stored.requirements) : [];
+      const values = hasChange ? this.applyCoverageChange(previous, input.change) : input.requirements;
+      if (!validRequirements(values)) throw coverageError();
+      const requirements = JSON.stringify(values);
+      if (Buffer.byteLength(requirements) > 16 * 1024 * 1024) {
+        throw new TestStoreError(413, 'coverage_too_large');
+      }
       if (revision !== input.revision) {
-        if (revision !== input.revision + 1 || stored.requirements !== requirements) {
-          throw new TestStoreError(409, 'coverage_conflict');
-        }
+        if (stored.requirements !== requirements) throw new TestStoreError(409, 'coverage_conflict');
       } else {
         this.db.prepare(`INSERT INTO test_design VALUES (1, ?, ?)
           ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, requirements=excluded.requirements`)
@@ -93,6 +103,39 @@ export class TestStore {
       this.db.exec('COMMIT');
       return snapshot;
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+  applyCoverageChange(requirements, change) {
+    if (change.kind === 'analysis' && object(change.analysis)) {
+      const { id } = change.analysis;
+      const index = requirements.findIndex(item => item.id === id);
+      const previous = requirements[index];
+      const next = { ...change.analysis, mappings: previous?.mappings ?? [] };
+      if (!validRequirements([next])) throw coverageError();
+      if (previous) next.mappings = retainMappingEvidence(previous, next);
+      if (index < 0) return [...requirements, next];
+      return requirements.map((item, position) => position === index ? next : item);
+    }
+    if (change.kind !== 'mapping' || !object(change.mapping) || !Array.isArray(change.mapping.links)) {
+      throw coverageError();
+    }
+    const previous = requirements.find(item => item.id === change.requirementId);
+    if (!previous) throw coverageError();
+    const { key, decision } = change.mapping;
+    const old = previous.mappings.find(mapping => mapping.key === key);
+    const links = change.mapping.links.map(link => {
+      if (!object(link)) throw coverageError();
+      const { caseId, step, expected } = link;
+      const carried = old?.links.find(item => item.caseId === caseId && item.step === step && item.expected === expected);
+      if (!change.confirm || change.confirm.caseId !== caseId) return carried ?? { caseId, step, expected };
+      const testCase = this.load().cases.find(item => item.id === caseId);
+      if (!testCase || testCase.revision !== change.confirm.revision) throw new TestStoreError(409, 'coverage_case_conflict');
+      return evidenceNumber(testCase, { step, expected }) !== undefined
+        ? { caseId, step, expected, reviewedRevision: testCase.revision }
+        : { caseId, step, expected };
+    });
+    const mapping = { key, decision, links, ...(old?.context !== undefined && { context: old.context }) };
+    const mappings = old ? previous.mappings.map(item => item.key === key ? mapping : item) : [...previous.mappings, mapping];
+    return requirements.map(item => item === previous ? { ...item, mappings } : item);
   }
   newPlan() { return newPlan(this.db); }
   savePlan(input) { return savePlan(this.db,input); }

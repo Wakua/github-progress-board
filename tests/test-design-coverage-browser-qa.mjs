@@ -14,8 +14,8 @@ async function capture(page, name) {
   await mkdir(screenshotDir, { recursive: true });
   await page.screenshot({ path: join(screenshotDir, name), type: 'jpeg', quality: 60 });
 }
-async function setup(t, width) {
-  const fixture = await startCoverageFixture();
+async function setup(t, width, options) {
+  const fixture = await startCoverageFixture(options);
   const modulePath = process.env.PLAYWRIGHT_MODULE;
   const { chromium } = await import(modulePath ? pathToFileURL(resolve(modulePath)).href : 'playwright');
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -202,4 +202,155 @@ test('新しい要求と要因・水準を画面で登録し、制約を通る�
   await page.reload();
   assert.equal((await read('coverage')).requirements.find(item => item.id === 'R-04').constraints.length, 1);
   await page.locator('[id^="policy-"] .row').first().getByText('対応未設定', { exact: true }).waitFor();
+});
+
+test('要求と水準の変更後も記述を保持し、同番号の再確認だけで対応を戻す', async t => {
+  const { page, read } = await setup(t, 800);
+  const dialog = page.getByRole('dialog');
+  const save = async () => {
+    await button(dialog, '保存').click();
+    await dialog.waitFor({ state: 'hidden' });
+  };
+  const before = (await read('coverage')).requirements[0];
+  const words = model => model.mappings.map(item => [item.links[0].step, item.links[0].expected]);
+  await button(page, '要求を編集').click();
+  await dialog.getByLabel('仕様の参照先・版').fill(before.source + '。');
+  await save();
+  await page.reload();
+  await text(page, '対応 0 / 3 組').waitFor();
+  assert.deepEqual(words((await read('coverage')).requirements[0]), words(before));
+  assert.equal(await page.locator('#cases .row header > .issue').filter({ hasText: /^要再確認$/ }).count(), 3);
+  await capture(page, 'after-17-review-required.jpg');
+  for (const key of ['morning', 'result', 'draft-plan']) {
+    await button(page.locator('#policy-' + key), '対応を再確認').click();
+    assert.ok(await dialog.getByLabel('この条件を確かめる期待結果の記述').inputValue());
+    await dialog.getByLabel('同じ番号の手順と期待結果を使う').selectOption('1');
+    await save();
+  }
+  await page.reload();
+  await text(page, '対応 3 / 3 組').waitFor();
+
+  await page.getByText(/^要因と水準 /).click();
+  const during = page.locator('#factor-during');
+  const result = during.locator('li').filter({hasText:'結果記録だけ増える'});
+  await button(result, '水準を編集').click();
+  await dialog.getByLabel('この条件で試す値').fill('結果記録だけ増える（見直し）');
+  await save();
+  await text(page, '対応 2 / 3 組').waitFor();
+  await page.locator('#policy-result').getByText('要再確認', {exact:true}).waitFor();
+  assert.deepEqual(words((await read('coverage')).requirements[0]), words(before));
+
+  await button(result, '水準を編集').click();
+  await dialog.getByRole('checkbox', {name:'仕様の確認が必要'}).check();
+  await save();
+  await page.reload();
+  await text(page, '対応 2 / 2 組').waitFor();
+  await text(page, '設計保留 1 組（点検件数の外）').waitFor();
+  await page.locator('#policy-result').getByText('設計保留 1 組', {exact:true}).click();
+  await page.locator('#policy-result').getByText('要再確認', {exact:true}).waitFor();
+  assert.deepEqual(words((await read('coverage')).requirements[0]), words(before));
+  await capture(page, 'after-18-review-scoped.jpg');
+});
+
+test('長文300件があっても通常画面の要求名変更が再読込後に残り、古い差分と過大入力を拒む', async t => {
+  const { page, fixture, read } = await setup(t, 800, { withLargeDesign: true });
+  const initial = await read('coverage');
+  const large = initial.requirements.find(item => item.id === 'R-LARGE');
+  assert.equal(large.mappings.length, 300);
+  assert.ok(Buffer.byteLength(JSON.stringify(large)) > 262144);
+  await page.getByRole('link', {name:/^R-LARGE/}).click();
+  await button(page, '要求を編集').click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('利用者が達成したいこと').fill('長文300件の要求名を変更');
+  const request = page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith('/api/testing/coverage'));
+  await button(dialog, '保存').click();
+  assert.ok(Buffer.byteLength((await request).postData()) < 10000);
+  await dialog.waitFor({state:'hidden'});
+  await page.reload();
+  await page.getByRole('heading', { name:'R-LARGE 長文300件の要求名を変更', exact:true }).waitFor();
+  const after = (await read('coverage')).requirements.find(item => item.id === 'R-LARGE');
+  assert.deepEqual(after.mappings, large.mappings);
+  const headers = { 'x-test-client': '1', origin: fixture.url };
+  const endpoint = fixture.url + '/api/testing/coverage';
+  const { mappings, ...analysis } = large;
+  const stale = await page.request.put(endpoint, { headers,
+    data: { revision: initial.revision, change: { kind: 'analysis', analysis: { ...analysis, title:'古い画面' } } } });
+  assert.equal(stale.status(), 409);
+  const oversize = await page.request.put(endpoint, { headers,
+    data: { revision: initial.revision + 1, change: { kind:'analysis', analysis: { ...analysis, source: '過大'.repeat(50000) } } } });
+  assert.equal(oversize.status(), 413);
+  assert.deepEqual((await read('coverage')).requirements.find(item => item.id === 'R-LARGE'), after);
+});
+
+test('新規ケースの入口は一度だけ採番し、取込履歴はJSが使える状態まで操作を待つ', async t => {
+  const { page, fixture, read } = await setup(t, 800);
+  let ids = 0;
+  page.on('request', request => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/testing/case-ids')) ids++;
+  });
+  await page.locator('#policy-result').getByRole('link', {name:'新しいケースを書く',exact:true}).click();
+  await page.locator('input[name=id]').filter({visible:true}).waitFor();
+  assert.equal(ids, 1);
+  assert.equal(new URL(page.url()).searchParams.get('new'), null);
+  await page.reload();
+  await page.getByRole('link', { name:'点検していた要求に戻る',exact:true }).waitFor();
+  assert.equal(await page.locator('input[name=id]').filter({visible:true}).count(), 0);
+  assert.equal(ids, 1);
+  assert.equal((await read('cases')).cases.length, 3);
+
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/testing/case-import-view.mjs', async route => { await gate; await route.continue(); });
+  await page.goto(fixture.url + '/testing/import.html', { waitUntil:'commit' });
+  const history = button(page, '取込履歴');
+  await history.waitFor();
+  try { assert.equal(await history.isDisabled(), true); } finally { release(); }
+  await history.click();
+  await page.locator('#import-heading-2').waitFor();
+});
+
+test('実ケースの本文を編集し、短い部分一致・別番号・変更前の対応が残らないことを点検する', async t => {
+  const { page, fixture, read } = await setup(t, 800);
+  const testCase = fixture.cases[2];
+  const group = page.locator('#policy-result');
+  const dialog = page.getByRole('dialog');
+  const editCase = async (step, expected) => {
+    await group.getByRole('link', { name: testCase.id + ' ' + testCase.title, exact:true }).click();
+    await page.getByRole('heading', { name:testCase.id+'を編集',exact:true }).waitFor();
+    await page.locator('textarea[name=steps]').fill(step);
+    await page.locator('textarea[name=expected]').fill(expected);
+    await button(page, '保存').click();
+    await text(page, testCase.id + 'を保存しました').waitFor();
+    await page.getByRole('link', { name:'点検していた要求に戻る',exact:true }).click();
+  };
+  const saveMapping = async (action, fill) => {
+    await button(group, action).click();
+    await fill();
+    await button(dialog, '保存').click();
+    await dialog.waitFor({state:'hidden'});
+  };
+  const expected2 = '2. ケースを一覧で読み直せる。';
+  const following = '\n2. ケース一覧を開く。';
+  await editCase(testCase.steps + following, testCase.expected + '\n' + expected2);
+  await text(group, '要再確認').waitFor();
+  await saveMapping('対応を再確認', async () => {
+    await dialog.getByLabel('この条件を確かめる手順の記述').fill('1');
+    await dialog.getByLabel('この条件を確かめる期待結果の記述').fill('る');
+  });
+  await text(group, '手順不足').waitFor();
+  await saveMapping('対応を編集', async () => {
+    await dialog.getByLabel('この条件を確かめる手順の記述').fill(testCase.steps);
+    await dialog.getByLabel('この条件を確かめる期待結果の記述').fill(expected2);
+  });
+  await text(group, '同じ番号の期待結果を要確認').waitFor();
+  await saveMapping('対応を編集', () => dialog.getByLabel('同じ番号の手順と期待結果を使う').selectOption('1'));
+  await text(page, '対応 3 / 3 組').waitFor();
+  const opposite = testCase.expected.replace('ケースが残る。','ケースが残ることはない。');
+  assert.notEqual(opposite, testCase.expected);
+  await editCase(testCase.steps + following, opposite + '\n' + expected2);
+  await page.reload();
+  await text(group, '要再確認').waitFor();
+  await text(page, '対応 2 / 3 組').waitFor();
+  const model = (await read('coverage')).requirements[0];
+  assert.equal(model.mappings.find(item => item.key.startsWith('result|')).links[0].expected, testCase.expected);
 });

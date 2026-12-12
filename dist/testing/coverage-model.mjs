@@ -25,7 +25,9 @@ function validFactor(factor) {
 
 function validLink(link) {
   return record(link) && typeof link.caseId === 'string' && casePattern.test(link.caseId) && text(link.step, 2000)
-    && text(link.expected, 2000);
+    && text(link.expected, 2000)
+    && (link.requiresReview === undefined || typeof link.requiresReview === 'boolean')
+    && (link.reviewedRevision === undefined || (Number.isSafeInteger(link.reviewedRevision) && link.reviewedRevision > 0));
 }
 
 function validMapping(mapping) {
@@ -33,7 +35,8 @@ function validMapping(mapping) {
     && ['mapped', 'missing', 'unassigned'].includes(mapping.decision)
     && (mapping.decision === 'mapped') === (mapping.links?.length > 0)
     && list(mapping.links, 10) && mapping.links.every(validLink)
-    && unique(mapping.links, link => link.caseId);
+    && unique(mapping.links, link => link.caseId)
+    && (mapping.context === undefined || text(mapping.context, 2000));
 }
 
 function validPolicy(policy, matchesModel) {
@@ -57,7 +60,8 @@ function validRequirement(requirement) {
   const factors = new Map(requirement.factors.map(factor => [factor.id, factor]));
   const matchesModel = values => Object.entries(values).every(([factor, level]) =>
     factors.get(factor)?.levels.some(item => item.id === level));
-  return requirement.constraints.every(rule => record(rule) && id(rule.id) && filled(rule.reason)
+  return (requirement.questionScope === undefined || (assignments(requirement.questionScope) && matchesModel(requirement.questionScope)))
+    && requirement.constraints.every(rule => record(rule) && id(rule.id) && filled(rule.reason)
     && text(rule.reason) && assignments(rule.values) && Object.keys(rule.values).length > 0 && matchesModel(rule.values))
     && identified(requirement.constraints)
     && requirement.policies.every(policy => validPolicy(policy, matchesModel)
@@ -139,73 +143,164 @@ function resolvePolicy(policy, valid, all) {
   return { required, invalid, excluded };
 }
 
+function numberedBlocks(value) {
+  const blocks = new Map();
+  let current;
+  for (const line of (value ?? '').replaceAll('\r\n', '\n').trim().split('\n')) {
+    const match = line.match(/^\s*([0-9０-９]+)[.．)）、][ \t]*(\S.*)$/u);
+    if (match) {
+      current = Number(match[1].normalize('NFKC'));
+      if (!Number.isSafeInteger(current) || current < 1 || blocks.has(current)) return new Map();
+      blocks.set(current, line.trimStart());
+    } else if (current !== undefined) blocks.set(current, blocks.get(current) + '\n' + line);
+    else if (line.trim()) return new Map();
+  }
+  return new Map([...blocks].map(([number, body]) => [number, body.trimEnd()]));
+}
+
+export function numberedEvidence(testCase) {
+  const steps = numberedBlocks(testCase?.steps);
+  const expected = numberedBlocks(testCase?.expected);
+  return [...steps].filter(([number]) => expected.has(number)).map(([number, step]) => ({
+    number, step, expected: expected.get(number),
+  }));
+}
+
+export function evidenceNumber(testCase, link) {
+  return numberedEvidence(testCase).find(pair => pair.step === link.step
+    && pair.expected === link.expected)?.number;
+}
+
 function inspectLink(link, cases) {
   const testCase = cases.get(link.caseId);
   if (!testCase) return { ...link, state: '対応ケースが見つからない' };
   if (testCase.status === 'Deprecated') return { ...link, testCase, state: '対応ケースは廃止済み' };
-  if (!filled(link.step) || !testCase.steps?.includes(link.step)) {
+  if (!filled(link.step)) return { ...link, testCase, state: '手順不足' };
+  if (!filled(link.expected)) return { ...link, testCase, state: '期待結果不足' };
+  if (link.requiresReview || (link.reviewedRevision != null && link.reviewedRevision !== testCase.revision)) {
+    return { ...link, testCase, state: '要再確認' };
+  }
+  if (![...numberedBlocks(testCase.steps).values()].includes(link.step)) {
     return { ...link, testCase, state: '手順不足' };
   }
-  if (!filled(link.expected) || !testCase.expected?.includes(link.expected)) {
-    return { ...link, testCase, state: '期待結果不足' };
-  }
-  if (testCase.status === 'Draft') return { ...link, testCase, state: 'Draft・実施前の確認が必要' };
+  if (!evidenceNumber(testCase, link)) return { ...link, testCase, state: '同じ番号の期待結果を要確認' };
+  if (link.reviewedRevision == null) return { ...link, testCase, state: '要再確認' };
+  if (testCase.status !== 'Active') return { ...link, testCase, state: 'Draft・実施前の確認が必要' };
   return { ...link, testCase, state: '対応あり' };
 }
 
+function mappingValues(key) {
+  return Object.fromEntries(key.slice(key.indexOf('|') + 1).split(',').filter(part => part.includes('='))
+    .map(part => part.split('=')));
+}
+
+export function describeCombination(requirement, values) {
+  return Object.entries(values).map(([key, value]) => {
+    const factor = requirement.factors.find(item => item.id === key);
+    const level = factor?.levels.find(item => item.id === value);
+    return (factor?.name ?? key) + '＝' + (level?.name ?? value);
+  }).join(' ／ ') || 'シナリオ全体';
+}
+
+export function retainMappingEvidence(previous, next) {
+  const evaluated = checkRequirement(next, []);
+  const keys = new Set(evaluated.policies.flatMap(item =>
+    [...(item.rows ?? []), ...(item.withheld ?? [])].map(check => check.key)));
+  const oldPolicies = new Map(previous.policies.map(policy => [policy.id, policy]));
+  const newPolicies = new Map(next.policies.map(policy => [policy.id, policy]));
+  const changedRequirement = previous.source !== next.source || previous.outcome !== next.outcome;
+  return previous.mappings.map(mapping => {
+    const policyId = mapping.key.split('|', 1)[0];
+    const before = oldPolicies.get(policyId);
+    const after = newPolicies.get(policyId);
+    const values = mappingValues(mapping.key);
+    const conditionBefore = describeCombination(previous, values);
+    if (!changedRequirement && before?.method === after?.method && before?.observation === after?.observation
+        && keys.has(mapping.key) && conditionBefore === describeCombination(next, values)) return mapping;
+    return { ...mapping, context: mapping.context ?? conditionBefore.slice(0, 2000),
+      links: mapping.links.map(link => ({ ...link, requiresReview: true })) };
+  });
+}
+
 export function checkRequirement(requirement, cases) {
-  const design = { pending: [], policies: [], staleMappings: [], total: 0, covered: 0 };
+  const design = { pending: [], policies: [], staleMappings: [], total: 0, covered: 0, withheld: 0 };
   if (!filled(requirement.source) || !filled(requirement.outcome)) design.pending.push('要求の根拠と観察できる結果を入力してください。');
   if (!filled(requirement.reviewedBy) || !requirement.factors.length) design.pending.push('要因未検討');
-  if (filled(requirement.openQuestions)) design.pending.push('判断保留の条件あり');
+  const unreviewed = design.pending.length > 0;
+  const scope = filled(requirement.openQuestions) ? requirement.questionScope ?? {} : {};
+  const hasScope = Object.keys(scope).length > 0;
+  if (filled(requirement.openQuestions)) {
+    design.pending.push(hasScope ? '判断保留 · ' + describeCombination(requirement, scope) : '判断保留の影響範囲が未設定');
+  }
   for (const factor of requirement.factors) {
     const pending = factor.levels.filter(level => level.pending).map(level => level.name);
     if (!factor.levels.length) design.pending.push('水準不足 · ' + factor.name);
     else if (pending.length) design.pending.push('水準不足 · ' + factor.name + ' · ' + pending.join('、'));
   }
-  if (design.pending.length) return design;
-  const size = requirement.factors.reduce((count, factor) => count * factor.levels.length, 1);
+  if (unreviewed) {
+    design.staleMappings = requirement.mappings;
+    return design;
+  }
+  const fixed = requirement.factors.filter(factor => factor.levels.length);
+  const size = fixed.reduce((count, factor) => count * factor.levels.length, 1);
   if (size > MAX_ROWS) {
     design.pending.push('組が多く点検できません。要求ごとに検証範囲を分けてください。');
+    design.staleMappings = requirement.mappings;
     return design;
   }
   if (!requirement.policies.length) {
     design.pending.push('検証方針未設定');
+    design.staleMappings = requirement.mappings;
     return design;
   }
-  const all = product(requirement.factors);
+  const all = product(fixed);
   const valid = all.filter(row => !requirement.constraints.some(rule => matches(row, rule.values)));
   if (!valid.length) {
     design.pending.push('制約を満たす組がありません。要因と制約を確認してください。');
+    design.staleMappings = requirement.mappings;
     return design;
   }
+  const pendingLevels = new Map(fixed.map(factor => [factor.id, new Set(factor.levels
+    .filter(level => level.pending).map(level => level.id))]));
+  const hasPending = [...pendingLevels.values()].some(levels => levels.size);
+  const decided = valid.filter(row => (!hasScope || !matches(row, scope))
+    && !Object.entries(row).some(([id, level]) => pendingLevels.get(id).has(level)));
+  const possible = new Map();
   const knownKeys = new Set();
   const mappings = new Map(requirement.mappings.map(mapping => [mapping.key, mapping]));
   const byId = new Map(cases.map(testCase => [testCase.id, testCase]));
   for (const policy of requirement.policies) {
-    const result = resolvePolicy(policy, valid, all);
+    const lacksLevels = policy.factors.some(id => !pendingLevels.has(id));
+    const result = lacksLevels ? { message: '方針に指定した要因の水準が不足しています。' } : resolvePolicy(policy, valid, all);
     if (result.message) {
       design.policies.push({ policy, message: result.message });
       continue;
     }
-    const rows = result.required.map(values => {
+    const rows = [], withheld = [];
+    for (const values of result.required) {
       const key = policy.id + '|' + keyOf(values);
       knownKeys.add(key);
       const mapping = mappings.get(key);
       const links = (mapping?.links ?? []).map(link => inspectLink(link, byId));
+      const ids = Object.keys(values).sort().join(',');
+      const hasUncertainty = hasScope || hasPending;
+      if (hasUncertainty && !possible.has(ids)) possible.set(ids, project(decided, Object.keys(values)));
+      if (hasUncertainty && !possible.get(ids).has(keyOf(values))) {
+        withheld.push({ key, values, links, covered: false, withheld: true, state: '設計保留' });
+        continue;
+      }
       const covered = links.some(link => link.state === '対応あり');
       const state = covered ? '対応あり' : !links.length ? (mapping?.decision === 'missing' ? 'ケース未作成' : '対応未設定')
-        : links.every(link => !link.testCase || link.testCase.status === 'Deprecated') ? 'ケース不足' : 'ケースを要確認';
-      return { key, values, links, covered, state };
-    });
+        : links.every(link => !link.testCase || link.testCase.status === 'Deprecated') ? 'ケース不足'
+          : links.some(link => link.state === '要再確認') ? '要再確認' : 'ケースを要確認';
+      rows.push({ key, values, links, covered, state });
+    }
     design.total += rows.length;
     design.covered += rows.filter(row => row.covered).length;
-    design.policies.push({ policy, rows, invalid: result.invalid, excluded: result.excluded });
+    design.withheld += withheld.length;
+    design.policies.push({ policy, rows, withheld, invalid: result.invalid, excluded: result.excluded });
   }
-  // 方針や制約の見直しで、前の対応が新しい組に引き継がれるとは限らない。
-  if (design.policies.every(item => !item.message)) {
-    design.staleMappings = requirement.mappings.filter(mapping => !knownKeys.has(mapping.key));
-  }
+  design.staleMappings = requirement.mappings.filter(mapping => !knownKeys.has(mapping.key));
   return design;
 }
 

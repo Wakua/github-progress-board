@@ -329,3 +329,4 @@ if (requirement) {
 }
 render();
 if (importId && /^[1-9][0-9]{0,14}$/.test(importId)) void showHistory(importId);
+else toggle.disabled = false;

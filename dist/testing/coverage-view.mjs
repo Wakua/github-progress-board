@@ -1,4 +1,4 @@
-import { checkRequirement, methodNames, resultsFor } from './coverage-model.mjs';
+import { checkRequirement, describeCombination, methodNames, numberedEvidence, resultsFor } from './coverage-model.mjs';
 import { statusNames } from './plan-model.mjs';
 import { createCaseRepository } from './repository.mjs';
 
@@ -90,8 +90,8 @@ async function load() {
   }
 }
 
-async function saveDesign(requirements, nextId, message, focusId) {
-  snapshot = await repository.saveCoverage({ revision: snapshot.revision, requirements });
+async function saveDesign(change, nextId, message, focusId) {
+  snapshot = await repository.saveCoverage({ revision: snapshot.revision, change });
   const changed = selected !== nextId;
   selected = nextId;
   if (changed) history.replaceState(null, '', reqHref(nextId));
@@ -146,10 +146,15 @@ dialog.addEventListener('close', () => {
 function stack(...children) {
   return node('div', { class: 'stack' }, ...children);
 }
+function saveAnalysis(requirement, message, focusId) {
+  const { mappings, ...analysis } = requirement;
+  return saveDesign({ kind: 'analysis', analysis }, requirement.id, message, focusId);
+}
 function saveRequirement(requirement, change, message, focusId) {
-  const next = structuredClone(requirement);
+  const { mappings, ...analysis } = requirement;
+  const next = structuredClone(analysis);
   change(next);
-  return saveDesign(snapshot.requirements.map(item => item.id === next.id ? next : item), next.id, message, focusId);
+  return saveAnalysis(next, message, focusId);
 }
 function replaceIn(items, item) {
   return items.some(value => value.id === item.id)
@@ -169,26 +174,20 @@ function editRequirement(requirement) {
     const next = { ...current, id: formValue(data, 'id'), title: formValue(data, 'title'),
       source: formValue(data, 'source'), outcome: formValue(data, 'outcome') };
     if (!existing && snapshot.requirements.some(item => item.id === next.id)) throw new Error('同じ要求IDが登録されています。');
-    if (next.source !== current.source || next.outcome !== current.outcome) {
-      next.reviewedBy = '';
-      recheckMappings(next);
-    }
-    return saveDesign(replaceIn(snapshot.requirements, next), next.id, '要求を保存しました。', 'requirement-title');
+    return saveAnalysis(next, '要求を保存しました。', 'requirement-title');
   });
 }
 
-function recheckMappings(requirement, affected = () => true) {
-  for (const mapping of requirement.mappings.filter(affected)) {
-    for (const link of mapping.links) link.expected = '';
-  }
-}
+
 function editReview(requirement) {
   edit('要因の点検を記録', stack(
     field('要因・水準・制約を確認した人', input('reviewedBy', requirement.reviewedBy, { maxlength: 120 })),
-    field('判断保留の条件、理由と確認先', textarea('openQuestions', requirement.openQuestions)),
+    field('判断保留の理由と確認先', textarea('openQuestions', requirement.openQuestions)),
+    valueFields(requirement.factors, requirement.questionScope ?? {}, { title: '判断保留の影響範囲' }),
   ), data => saveRequirement(requirement, next => {
     next.reviewedBy = formValue(data, 'reviewedBy');
     next.openQuestions = formValue(data, 'openQuestions');
+    next.questionScope = next.openQuestions ? readValues(data, requirement.factors) : {};
   }, '要因の点検を保存しました。', 'analysis'));
 }
 function editFactor(requirement, factor) {
@@ -201,16 +200,14 @@ function editFactor(requirement, factor) {
       if (!confirm('この要因と水準を削除しますか？')) return;
       await saveFromAction(requirement, next => {
         next.factors = next.factors.filter(item => item.id !== factor.id);
-        next.reviewedBy = '';
-        recheckMappings(next);
+        if (next.questionScope) delete next.questionScope[factor.id];
       }, '要因を削除しました。', 'analysis');
     })] : []),
     ...(hasReferences ? [p('削除する場合は、先に制約・検証方針でこの要因の使用を外してください。', 'quiet')] : []),
   ), data => saveRequirement(requirement, next => {
     const name = formValue(data, 'name');
     next.factors = replaceIn(next.factors, { ...current, name });
-    if (factor && name !== current.name) recheckMappings(next);
-    next.reviewedBy = '';
+
   }, '要因を保存しました。', 'factor-' + current.id));
 }
 function editLevel(requirement, factor, level) {
@@ -227,8 +224,7 @@ function editLevel(requirement, factor, level) {
       await saveFromAction(requirement, next => {
         const target = next.factors.find(item => item.id === factor.id);
         target.levels = target.levels.filter(item => item.id !== level.id);
-        next.reviewedBy = '';
-        recheckMappings(next);
+        if (next.questionScope?.[factor.id] === level.id) delete next.questionScope[factor.id];
       }, '水準を削除しました。', 'factor-' + factor.id);
     })] : []),
     ...(hasReferences ? [p('削除する場合は、先に制約・検証方針でこの水準の使用を外してください。', 'quiet')] : []),
@@ -236,12 +232,11 @@ function editLevel(requirement, factor, level) {
     const target = next.factors.find(item => item.id === factor.id);
     const name = formValue(data, 'name');
     target.levels = replaceIn(target.levels, { ...current, name, pending: data.has('pending') });
-    if (level && name !== current.name) recheckMappings(next);
-    next.reviewedBy = '';
+
   }, '水準を保存しました。', 'factor-' + factor.id));
 }
-function valueFields(factors, values, { optional = true } = {}) {
-  const fields = node('fieldset', {}, node('legend', {}, '組み合わせる水準'));
+function valueFields(factors, values, { optional = true, title = '組み合わせる水準' } = {}) {
+  const fields = node('fieldset', {}, node('legend', {}, title));
   for (const factor of factors) {
     const options = factor.levels.map(level => [level.id, level.name]);
     fields.append(field(factor.name, select('level-' + factor.id, values[factor.id] ?? '',
@@ -262,7 +257,6 @@ function editConstraint(requirement, rule) {
       if (!confirm('この制約を削除しますか？')) return;
       await saveFromAction(requirement, next => {
         next.constraints = next.constraints.filter(item => item.id !== rule.id);
-        next.reviewedBy = '';
       }, '制約を削除しました。', 'analysis');
     })] : []),
   ), data => {
@@ -271,7 +265,6 @@ function editConstraint(requirement, rule) {
     if (!Object.keys(values).length || !reason) throw new Error('成立しない水準の組と理由を指定してください。');
     return saveRequirement(requirement, next => {
       next.constraints = replaceIn(next.constraints, { ...current, values, reason });
-      next.reviewedBy = '';
     }, '制約を保存しました。', 'analysis');
   });
 }
@@ -328,11 +321,7 @@ function editPolicy(requirement, policy) {
       next.policies = replaceIn(next.policies, { ...current, name: formValue(data, 'name'),
         method, reason, observation, risk, factors, values,
         samples: method === 'sampling' && sameFactors ? current.samples : [] });
-      // 観察点が変わった組では、古い手順と期待結果の照合を再利用しない。
-      if (observation !== current.observation || method !== current.method) {
-        next.mappings = next.mappings.map(mapping => mapping.key.startsWith(current.id + '|')
-          ? { ...mapping, links: mapping.links.map(link => ({ ...link, expected: '' })) } : mapping);
-      }
+
     }, '検証方針を保存しました。', 'policy-' + current.id);
   });
 }
@@ -351,18 +340,12 @@ function editSample(requirement, policy) {
   });
 }
 
-function conditionText(requirement, values) {
-  return Object.entries(values).map(([key, value]) => {
-    const factor = requirement.factors.find(item => item.id === key);
-    return factor.name + '＝' + factor.levels.find(item => item.id === value).name;
-  }).join(' ／ ') || 'シナリオ全体';
-}
+const conditionText = describeCombination;
 function rowId(key) { return 'check-' + key; }
-function updateMapping(requirement, check, links, decision = 'unassigned') {
-  return saveRequirement(requirement, next => {
-    const mapping = { key: check.key, links, decision: links.length ? 'mapped' : decision };
-    next.mappings = [...next.mappings.filter(item => item.key !== check.key), mapping];
-  }, 'ケースとの対応を保存しました。', rowId(check.key));
+function updateMapping(requirement, check, links, decision = 'unassigned', confirm) {
+  const mapping = { key: check.key, links, decision: links.length ? 'mapped' : decision };
+  return saveDesign({ kind: 'mapping', requirementId: requirement.id, mapping, confirm },
+    requirement.id, 'ケースとの対応を保存しました。', rowId(check.key));
 }
 function editMapping(requirement, item, check, existing) {
   const valid = snapshot.cases.filter(testCase => testCase.status !== 'Deprecated'
@@ -378,13 +361,20 @@ function editMapping(requirement, item, check, existing) {
     const testCase = snapshot.cases.find(item => item.id === choose.value);
     body.replaceChildren();
     if (!testCase) return;
-    body.append(node('h3', {}, '保存済みのケース本文'),
-      p('手順'), node('pre', {}, testCase.steps || '（空欄）'),
-      p('期待結果'), node('pre', {}, testCase.expected || '（空欄）'));
+    const pairs = numberedEvidence(testCase);
+    const pair = select('pair', '', [['', '番号を選ぶ'], ...pairs.map(item => [item.number, '手順と期待結果 ' + item.number])]);
+    pair.addEventListener('change', () => {
+      const selected = pairs.find(item => String(item.number) === pair.value);
+      if (!selected) return;
+      step.value = selected.step;
+      expected.value = selected.expected;
+    });
+    body.append(field('同じ番号の手順と期待結果を使う', pair),
+      disclosure('case-body', '保存済みのケース本文',
+        p('手順'), node('pre', {}, testCase.steps || '（空欄）'),
+        p('期待結果'), node('pre', {}, testCase.expected || '（空欄）')));
   }
   choose.addEventListener('change', () => {
-    step.value = '';
-    expected.value = '';
     updatePreview();
   });
   updatePreview();
@@ -399,16 +389,10 @@ function editMapping(requirement, item, check, existing) {
     if (!caseId) throw new Error('ケースを選んでください。');
     const links = check.links.filter(link => link.caseId !== existing?.caseId).map(({ caseId, step, expected }) => ({ caseId, step, expected }));
     links.push({ caseId, step: formValue(data, 'step'), expected: formValue(data, 'expected') });
-    return updateMapping(requirement, check, links);
+    const current = snapshot.cases.find(item => item.id === caseId);
+    return updateMapping(requirement, check, links, undefined,
+      current ? { caseId, revision: current.revision } : undefined);
   });
-}
-function checkState(check) {
-  return {
-    '対応未設定': '対応する既存ケースを確認してください。',
-    'ケース未作成': 'この組を確かめるケースを作成してください。',
-    'ケース不足': '対応していたケースが見つからないか、廃止されています。',
-    'ケースを要確認': 'ケースの手順・期待結果または状態を確認してください。',
-  }[check.state] ?? '';
 }
 function renderResult(result) {
   const condition = result.condition;
@@ -425,7 +409,7 @@ function renderLink(requirement, item, check, current) {
   const results = testCase ? resultsFor(snapshot.plans, testCase.id) : [];
   const content = stack(
     node('header', {}, testCase ? link(caseName, caseHref(testCase.id, requirement.id)) : node('strong', {}, caseName),
-      ...(current.state === '対応あり' ? [] : [node('span', { class: 'issue' }, importId ? '取込の取り消しで非表示' : current.state)])),
+      ...(current.state === '対応あり' || current.state === check.state ? [] : [node('span', { class: 'issue' }, importId ? '取込の取り消しで非表示' : current.state)])),
     ...(importId ? [link('このケースの取込履歴を開く', '/testing/import.html?import=' + importId
       + '&requirement=' + encodeURIComponent(requirement.id))] : []),
     ...(testCase ? [
@@ -434,8 +418,8 @@ function renderLink(requirement, item, check, current) {
     ] : []),
     disclosure('evidence-' + check.key + current.caseId, '対応づけた手順・期待結果',
       p('手順　' + (current.step || '未入力')), p('期待結果　' + (current.expected || '未入力'))),
-    actions(
-      button('対応を編集', () => editMapping(requirement, item, check, current)),
+    ...(!check.withheld ? [actions(
+      button(current.state === '要再確認' ? '対応を再確認' : '対応を編集', () => editMapping(requirement, item, check, current)),
       button('この組から外す', async () => {
         if (!confirm(caseName + ' をこの組から外しますか？')) return;
         try {
@@ -443,7 +427,7 @@ function renderLink(requirement, item, check, current) {
             .map(({ caseId, step, expected }) => ({ caseId, step, expected })));
         } catch (error) { status.textContent = error.message; }
       }),
-    ),
+    )] : []),
   );
   return row(content);
 }
@@ -451,9 +435,9 @@ function renderCheck(requirement, item, check) {
   return node('div', { class: 'row', id: rowId(check.key), tabindex: '-1' },
     node('header', {}, node('h4', {}, conditionText(requirement, check.values)),
       node('span', { class: check.covered ? 'quiet' : 'issue' }, check.state)),
-    ...(checkState(check) ? [p(checkState(check), 'quiet')] : []),
+
     ...check.links.map(current => renderLink(requirement, item, check, current)),
-    actions(
+    ...(!check.withheld ? [actions(
       button('既存ケースを対応づける', () => editMapping(requirement, item, check),
         snapshot.cases.some(testCase => testCase.status !== 'Deprecated' && !check.links.some(link => link.caseId === testCase.id))
           ? {} : { disabled: '' }),
@@ -463,7 +447,7 @@ function renderCheck(requirement, item, check) {
           try { await updateMapping(requirement, check, [], 'missing'); }
           catch (error) { status.textContent = error.message; }
         })] : []),
-    ),
+    )] : []),
   );
 }
 function paged(values, renderItem, className = 'rows') {
@@ -507,7 +491,7 @@ function renderPolicy(requirement, item) {
     part.append(p('点検保留 · ' + item.message, 'issue'));
     return part;
   }
-  const { rows, invalid, excluded } = item;
+  const { rows, invalid, excluded, withheld } = item;
   part.append(p('対応 ' + rows.filter(check => check.covered).length + ' / ' + rows.length + ' 組'));
   if (invalid.length) part.append(disclosure('invalid-' + policy.id, '制約で無効 ' + invalid.length + ' 組',
     paged(invalid, values => p(textFor(values)), 'stack'), link('制約の理由を確認', '#analysis')));
@@ -515,6 +499,8 @@ function renderPolicy(requirement, item) {
     p(policy.risk), paged(excluded, values => p(textFor(values)), 'stack')));
   const gapsFirst = [...rows].sort((left, right) => Number(left.covered) - Number(right.covered));
   part.append(paged(gapsFirst, check => renderCheck(requirement, item, check)));
+  if (withheld.length) part.append(disclosure('withheld-' + policy.id, '設計保留 ' + withheld.length + ' 組',
+    paged(withheld, check => renderCheck(requirement, item, check))));
   return part;
 }
 function renderAnalysis(requirement, design) {
@@ -569,7 +555,7 @@ function render() {
   const design = checkRequirement(requirement, snapshot.cases);
   const header = node('header', {}, node('h2', { id: 'requirement-title', tabindex: '-1' }, requirement.id + ' ' + requirement.title),
     button('要求を編集', () => editRequirement(requirement)));
-  const scope = design.pending.length || design.policies.some(item => item.message) ? '点検できない条件あり' : '';
+  const scope = design.pending.length || design.withheld || design.policies.some(item => item.message) ? '点検できない条件あり' : '';
   const tally = design.total ? '対応 ' + design.covered + ' / ' + design.total + ' 組' : '点検できる組なし';
   const sortedPolicies = [...design.policies].sort((first, second) => {
     const requiresAttention = item => !!item.message || item.rows.some(check => !check.covered);
@@ -583,13 +569,18 @@ function render() {
     renderAnalysis(requirement, design),
     section('cases', node('header', {}, node('h3', {}, '必要な組とケース'), p(tally)),
       ...(scope ? [p(scope, 'issue')] : []),
-      ...(needsAttention ? [p('不足・未設定 ' + needsAttention + ' 組', 'issue')] : []),
+      ...(needsAttention ? [p('不足・未設定・要再確認 ' + needsAttention + ' 組', 'issue')] : []),
+      ...(design.withheld ? [p('設計保留 ' + design.withheld + ' 組（点検件数の外）', 'issue')] : []),
       button('検証方針を追加', () => editPolicy(requirement)),
       ...(design.policies.length ? sortedPolicies.map(item => renderPolicy(requirement, item))
         : requirement.policies.map(policy => row(p(policy.name + ' · 点検保留'), button('方針を編集', () => editPolicy(requirement, policy))))),
       ...(design.staleMappings.length ? [disclosure('stale', '現在の必要な組にない対応 ' + design.staleMappings.length + ' 件',
         p('方針や制約の見直し前に対応づけたケースです。点検対象には含めません。'),
-        list(design.staleMappings.map(mapping => mapping.links.map(link => link.caseId).join('、') || 'ケース対応なし')))] : []),
+        paged(design.staleMappings, mapping => disclosure('old-' + mapping.key,
+          (mapping.context || mapping.key) + ' · 要再確認',
+          ...mapping.links.map(item => row(link(item.caseId, caseHref(item.caseId, requirement.id)),
+            p('手順'), node('pre', {}, item.step || '未入力'),
+            p('期待結果'), node('pre', {}, item.expected || '未入力'))))))] : []),
     ),
   );
   for (const element of detail.querySelectorAll('details')) element.open = open.has(element.dataset.key)

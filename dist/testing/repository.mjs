@@ -12,6 +12,7 @@ const messages = {
   case_import_missing: '指定した取込が見つかりません。',
   case_import_too_large: caseImportTooLargeMessage,
   invalid_coverage: '入力した要因・水準と制約・検証方針の対応を確認してください。',
+  coverage_case_conflict: 'ケースが更新されました。入力を控え、最新のケースを開き直してください。',
   coverage_conflict: '別の画面で分析が更新されました。入力を控え、最新の分析を開き直してください。',
   coverage_too_large: '保存できる量を超えています。分析または照合する記述の量を見直してください。',
   store_unavailable: '保存先を利用できません。入力は残っています。時間をおいて再試行してください。',
