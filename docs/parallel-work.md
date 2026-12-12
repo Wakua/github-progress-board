@@ -69,3 +69,30 @@ PR本文の参照は行頭から1件1行で照合する。
 
 開いている前提自体は、作業進捗率が100%なら「受入などを待つ」に残る。
 ガントの日程は[ガントの日程計算](milestone-gantt-calculation.md)の規則に従う。
+
+## ガントの日程と着手判断をJSONで取得する
+
+ガントチャート担当は、完了見込みや着手可能なIssueを別の処理へ渡すときに、次のコマンドを使う。
+認証と引数は[実行](#実行)と同じである。
+
+```sh
+node scripts/gantt-summary.mjs --repo owner/repository --project-id PVT_example --milestone 4
+```
+
+成功時は標準出力にJSONを1行出す。
+指定や取得に失敗したときは、理由を標準エラーに出して終了コード1を返す。
+
+| 項目 | 内容 |
+| --- | --- |
+| `fetchedAt` | snapshotの取得時点。UTCのISO 8601文字列で返す |
+| `dueDate` | マイルストーンの期日。未設定なら `null` |
+| `completionForecast` | 計算の状態、依存関係による完了位置、完了までの下限と期日超過を返す。下限と期日超過の単位は平日の日数である。算出できない値は `null` |
+| `readyIssues` | [区分](#区分)が「着手できる」Issueの参照、タイトル、担当。未完了の前提のうち着手できるIssueも含む |
+| `criticalPath` | 余裕が0のIssueとクリティカルな依存の組。依存は前提、後続の順で並べる。日程を算出できない場合や将来日程がない場合は `null` |
+| `missingInformation` | 日程の診断 `schedule`、担当別の下限に含められなかった作業と理由 `workload`、着手可否を判断できないIssueと理由 `start` |
+
+Issueの参照は `owner/repository#番号` で返す。
+`completionForecast.state` は `calculated`（算出済み）、`incomplete`（情報不足や循環）、`empty`（作業未登録）、`completed`（全作業完了）、`excluded`（マイルストーンがClosed）のいずれかである。
+`dependencyFinish.date` は完了の日付、`fraction` はその日の開始からの割合を示す。
+計算には取得時点の日本時間の日付を使う。
+完了までの下限と期日超過の意味は[完了までの下限と期日](milestone-gantt.md#完了までの下限と期日)に従う。
