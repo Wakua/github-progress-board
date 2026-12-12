@@ -52,6 +52,34 @@ test('計画全体では、選んだリリースの受け渡しに必要な情�
   });
 });
 
+test('選んだ作業の先にある別リリースの後続を、2段先まで書き出す', () => {
+  const snapshot = ganttSnapshot('audio-plan-cross-release');
+  const key = number => snapshot.repositoryUrl + '/issues/' + number;
+  const { input, result } = releaseGanttModel(snapshot, {
+    selectedProjectId: 'sample-project', baseDate: '2026-11-02',
+  });
+  const milestone = result.milestones.find(item => item.key.endsWith('/4'));
+  const groups = releaseGoalGroups(milestone, result.tasks, input.issues);
+  const selected = githubPlan(snapshot).releases.find(release => release.number === 4);
+  const tasksByKey = new Map(selected.tasks.map(task => [task.item.url.toLowerCase(), task]));
+  const exported = exportData(input, result, milestone, {
+    groups, tasksByKey, fold: { parents: new Set() },
+  });
+  assert.deepEqual(exported.milestone.taskKeys, [key(41)]);
+
+  const issues = new Map(exported.input.issues.map(issue => [issue.key, issue]));
+  for (const [number, name] of [[31, '出力テスト'], [35, '説明を書く']]) {
+    const issue = issues.get(key(number));
+    assert.equal(issue.title, '#' + number + ' ' + name);
+    assert.equal(issue.planning.owner.value, name);
+    assert.equal(issue.key, key(number));
+  }
+  const edges = exported.result.edges.map(edge => [edge.from, edge.to]);
+  assert.ok(edges.some(([from, to]) => from === key(41) && to === key(31)));
+  assert.ok(edges.some(([from, to]) => from === key(31) && to === key(35)));
+  assert.equal(issues.has(key(32)), false);
+});
+
 const leaf = key => ({ key, task: { key } });
 const alpha = leaf('alpha');
 const beta = leaf('beta');

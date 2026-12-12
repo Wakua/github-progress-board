@@ -45,7 +45,7 @@ function releaseGoalsInput(dependencies) {
   }
   return input;
 }
-function audioPlanInput(closedComposition) {
+function audioPlanInput(closedComposition, crossRelease) {
   const input = structuredClone(samples.basic.input);
   const key = number => repositoryUrl + '/issues/' + number;
   const links = numbers => ({ keys:numbers.map(key), totalCount:numbers.length, complete:true, problem:null });
@@ -56,8 +56,8 @@ function audioPlanInput(closedComposition) {
     [110,'伴奏選び',null,[11]], [11,'伴奏演奏を採用する',110],
     [200,'曲の生成・候補採用',null,[21,closedComposition ? 220 : 23]], [21,'採用した演奏で曲を生成する',200,[],[11]],
     [23,'採用音源と版を確定する',closedComposition ? 220 : 200,[],[21]],
-    [300,'ゲーム用ループ音源の納品',null,[31,32]], [31,'出力テスト',300],
-    [32,'正式納品',300,[],[23]], [350,'操作ガイドの整備',null,[35]], [35,'説明を書く',350],
+    [300,'ゲーム用ループ音源の納品',null,[31,32]], [31,'出力テスト',300,[],crossRelease ? [41] : []],
+    [32,'正式納品',300,[],[23]], [350,'操作ガイドの整備',null,[35]], [35,'説明を書く',350,[],crossRelease ? [31] : []],
     [400,'短時間のモバイル作曲',null,[41]], [41,'短時間のモバイル作曲を組み込む',400],
   ];
   if (closedComposition) {
@@ -91,8 +91,9 @@ const audioRecords = new Map([
 ]);
 
 export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026-10-31T00:00:00Z') {
-  const isAudioPlan = name === 'audio-plan' || name === 'audio-plan-closed';
-  const input = isAudioPlan ? audioPlanInput(name === 'audio-plan-closed') : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  const crossRelease = name === 'audio-plan-cross-release';
+  const isAudioPlan = name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
+  const input = isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
   const updatedAt = '2026-10-30T00:00:00Z';
   if (progress !== null) for(const i of input.issues) if(i.planning.workProgressPercent.value !== null) i.planning.workProgressPercent.value = progress;
   const toProject = i => {

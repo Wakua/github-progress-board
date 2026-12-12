@@ -26,19 +26,23 @@ async function save(name) {
   return file;
 }
 
-try {
-  const snapshot = ganttSnapshot('audio-plan', null, '2026-11-02T00:00:00Z');
+async function openReleases(fixture) {
+  const snapshot = ganttSnapshot(fixture, null, '2026-11-02T00:00:00Z');
   const work = qaWorkspace();
   work.projects = work.projects.slice(0, 1);
   work.projects[0].repositoryUrl = snapshot.repositoryUrl;
   work.projects[0].githubSnapshot = { ...snapshot, projectId: work.projects[0].id };
-  await page.route('**/api/**', route => route.fulfill({ status: 503 }));
   const baseUrl = process.env.QA_BASE_URL || 'http://127.0.0.1:4435/';
   await page.goto(new URL('qa-clock', baseUrl).href);
   await page.evaluate(([key, value]) => localStorage.setItem(key, JSON.stringify(value)), [STORAGE_KEY, work]);
   await page.reload();
   await page.locator('#qa-clock').evaluate(clock => { clock.hidden = true; });
   await page.getByRole('tab', { name: 'リリース', exact: true }).click();
+}
+
+try {
+  await page.route('**/api/**', route => route.fulfill({ status: 503 }));
+  await openReleases('audio-plan');
   await page.getByRole('button', { name: '音源納品の詳細', exact: true }).click();
   const release = await save('release.html');
   await page.getByText('HTMLをコピー', { exact: true }).click();
@@ -51,6 +55,9 @@ try {
   await page.getByRole('checkbox', {name:'モバイル', exact:true}).uncheck();
   await page.getByText('対象リリース 3件', {exact:true}).click();
   const plan = await save('plan.html');
+  await openReleases('audio-plan-cross-release');
+  await page.getByRole('button', { name: 'モバイルの詳細', exact: true }).click();
+  const mobile = await save('mobile.html');
   await page.route('**/gantt-export-view.bundle.mjs', route => route.fulfill({ status: 503 }));
   await page.getByRole('button', { name: 'HTMLを保存' }).click();
   await page.getByText('HTMLを保存できませんでした。もう一度お試しください。', { exact: true }).waitFor();
@@ -96,13 +103,24 @@ try {
   await offline.getByRole('dialog').getByRole('link', { name: /根拠Issue #32/ }).waitFor();
   await offline.keyboard.press('Escape');
   if (screenshots) await offline.screenshot({ path: join(screenshots, 'after-02-offline.jpg'), type: 'jpeg', quality: 60 });
+
+  await offline.goto(pathToFileURL(mobile).href);
+  await offline.getByRole('button', { name: /短時間のモバイル作曲$/ }).click();
+  await offline.getByRole('button', { name: /組み込むの詳細/ }).click();
+  await detail.getByRole('button', { name: '#31 出力テスト', exact: true }).click();
+  await detail.getByRole('button', { name: '#35 説明を書く', exact: true }).click();
+  await detail.getByRole('heading', { name: '#35 説明を書く', exact: true }).waitFor();
+  assert.equal(await detail.getByText('説明を書く', { exact: true }).count(), 1);
+  assert.equal(await detail.getByRole('link', { name: 'GitHubで開く ↗' }).getAttribute('href'), 'https://github.com/example/gantt-sample/issues/35');
+  if (screenshots) await offline.screenshot({ path: join(screenshots, 'after-06-cross-release-detail.jpg'), type: 'jpeg', quality: 60 });
+  await offline.keyboard.press('Escape');
   await offline.setViewportSize({ width: 320, height: 850 });
   const size = await offline.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
   assert.equal(size[0], size[1]);
   assert.deepEqual(requests, []);
   assert.deepEqual(errors, []);
   if (screenshots) await copyFile(plan, join(screenshots, 'sample-gantt.html'));
-  console.log('ガント2画面の保存、コピー用HTML、保存失敗、オフラインでの検索・担当絞り込み・折りたたみ・詳細・日切替を確認した。');
+  console.log('ガント2画面の保存、コピー用HTML、保存失敗、オフラインでの検索・担当絞り込み・折りたたみ・別リリースの依存・詳細・日切替を確認した。');
 } finally {
   await browser.close();
   await rm(directory, { recursive: true, force: true });
