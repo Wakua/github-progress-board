@@ -27,6 +27,7 @@ export function createPlanRepository({fetchImpl=fetch}={}) {
  return {
   async load(){const [plans,cases]=await Promise.all([request('/api/testing/plans'),request('/api/testing/cases')]);return {...plans,...cases};},
   newPlan:()=>request('/api/testing/plan-ids','POST',{}),
+  recordFailure:packet=>request('/api/testing/plan-results/fail','PUT',packet),
   recordPass:packet=>request('/api/testing/plan-results/pass','PUT',packet),
   save:packet=>request('/api/testing/plans','PUT',packet)
  };

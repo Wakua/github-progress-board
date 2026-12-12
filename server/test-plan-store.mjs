@@ -20,6 +20,11 @@ export function createPlanSchema(db) {
       PRIMARY KEY(plan_id,case_id,condition_id),
       CHECK((status='Not Run' AND performed_by IS NULL AND performed_at IS NULL AND recorded_at IS NULL AND retest_required=0)
         OR (status<>'Not Run' AND performed_by IS NOT NULL AND length(trim(performed_by))>0 AND performed_at IS NOT NULL AND recorded_at IS NOT NULL)));
+    CREATE TABLE IF NOT EXISTS plan_failure_details(
+      plan_id INTEGER NOT NULL, case_id INTEGER NOT NULL, condition_id TEXT NOT NULL,
+      actual TEXT NOT NULL CHECK(length(trim(actual))>0), comment TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY(plan_id,case_id,condition_id),
+      FOREIGN KEY(plan_id,case_id,condition_id) REFERENCES plan_units(plan_id,case_id,condition_id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS plan_history(
       id INTEGER PRIMARY KEY AUTOINCREMENT, plan_id INTEGER NOT NULL REFERENCES test_plans(id),
       at TEXT NOT NULL, event TEXT NOT NULL, before_json TEXT CHECK(before_json IS NULL OR json_valid(before_json)),
@@ -55,7 +60,7 @@ export function loadPlan(db,id,{includeDeleted=false}={}) {
   const row=db.prepare('SELECT * FROM test_plans WHERE id=?').get(id);
   if(!row||row.deleted_at&&!includeDeleted)return null;
   const plan={...JSON.parse(row.values_json),revision:row.revision};
-  plan.results=db.prepare('SELECT * FROM plan_units WHERE plan_id=? ORDER BY case_id,condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at}));
+  plan.results=db.prepare('SELECT u.*,d.actual,d.comment FROM plan_units u LEFT JOIN plan_failure_details d USING(plan_id,case_id,condition_id) WHERE u.plan_id=? ORDER BY u.case_id,u.condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?{}:{actual:r.actual,comment:r.comment})}));
   plan.history=db.prepare('SELECT id,at,event,before_json,after_json FROM plan_history WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
   return plan;
 }
@@ -93,7 +98,12 @@ export function savePlan(db,input) {
   }catch(error){db.exec('ROLLBACK');throw error;}
 }
 
-export function recordPass(db, input) {
+export function recordTestResult(db, input, status) {
+  if (!['Passed', 'Failed'].includes(status)) fail();
+  const failed = status === 'Failed';
+  if (failed && (!object(input) || !text(input.actual, 20000) || !input.actual.trim() ||
+      (input.comment !== undefined && !text(input.comment, 20000)))) fail();
+  const details = failed ? {actual:input.actual.trim(), comment:(input.comment ?? '').trim()} : {};
   if (!object(input) || !token(input.requestId) || !token(input.envId) ||
       !text(input.planId, 13) || !/^TP-[1-9]\d{0,9}$/.test(input.planId) ||
       !text(input.caseId, 13) || !/^TC-[1-9]\d{0,9}$/.test(input.caseId) ||
@@ -103,7 +113,7 @@ export function recordPass(db, input) {
   const { planId, caseId, envId, requestId, revision } = input;
   const performer = input.performer.trim();
   const id = number(planId);
-  const fingerprint = createHash('sha256').update(JSON.stringify(['pass', planId, caseId, envId, revision, performer])).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify([failed ? 'fail' : 'pass', planId, caseId, envId, revision, performer, ...Object.values(details)])).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
     const plan = loadPlan(db, id);
@@ -119,12 +129,14 @@ export function recordPass(db, input) {
     const before = plan.results.find(unit => unit.caseId === caseId && unit.envId === envId);
     if (!before || before.status !== 'Not Run') fail('plan_conflict', 409, plan);
     const now = new Date().toISOString();
-    db.prepare(`UPDATE plan_units SET status='Passed', performed_by=?, performed_at=?, recorded_at=?
-      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(performer, now, now, id, number(caseId), envId);
+    db.prepare(`UPDATE plan_units SET status=?, performed_by=?, performed_at=?, recorded_at=?
+      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(status, performer, now, now, id, number(caseId), envId);
+    if (failed) db.prepare('INSERT INTO plan_failure_details(plan_id,case_id,condition_id,actual,comment) VALUES(?,?,?,?,?)')
+      .run(id, number(caseId), envId, details.actual, details.comment);
     db.prepare('UPDATE test_plans SET revision=revision+1, updated_at=? WHERE id=?').run(now, id);
-    const after = { ...before, status: 'Passed', performer, date: now, recordedAt: now };
+    const after = { ...before, status, performer, date: now, recordedAt: now, ...details };
     db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
-      .run(id, now, `${caseId} の合格を記録`, JSON.stringify(before), JSON.stringify(after));
+      .run(id, now, `${caseId} の${failed ? '不合格' : '合格'}を記録`, JSON.stringify(before), JSON.stringify(after));
     const saved = loadPlan(db, id);
     db.prepare("INSERT INTO plan_receipts VALUES(?,?,?)").run(requestId, fingerprint, JSON.stringify(after));
     db.exec('COMMIT');

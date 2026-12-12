@@ -41,6 +41,27 @@ test('one pass survives restart, a retry and competing writes without altering a
  store.close();
  assert.deepEqual(open().loadPlans().plans,[saved]);
 });
+test('failed result requires the observed outcome and keeps it with its condition after restart', t => {
+ const {store,open} = fixture(t);
+ const tc = seedCase(store);
+ const draft = save(store,proposal(store,[tc],[env,{...env,id:'ios2',model:'iPad'}]));
+ const plan = save(store,{...draft,state:'In Progress'});
+ const input = {planId:plan.id,caseId:tc.id,envId:'ios',performer:'担当A',revision:plan.revision,requestId:'failure-1'};
+ for (const actual of [undefined,'','  ']) assert.throws(() => store.recordFailure({...input,actual}),code('invalid_plan'));
+ assert.deepEqual(store.loadPlans().plans[0],plan);
+ const saved = store.recordFailure({...input,actual:'一覧に反映されない'});
+ assert.deepEqual(store.recordFailure({...input,actual:'一覧に反映されない'}),saved);
+ assert.throws(() => store.recordFailure({...input,actual:'異なる結果'}),code('request_reused'));
+ assert.equal(saved.results[0].comment,'');
+ assert.equal(saved.results[1].status,'Not Run');
+ const final = store.recordFailure({...input,envId:'ios2',actual:'二重に表示',comment:'再読込後も同一',requestId:'failure-2',revision:saved.revision});
+ store.close();
+ const restored = open().loadPlans().plans[0];
+ assert.deepEqual(restored,final);
+ assert.equal(restored.results[1].actual,'二重に表示');
+ assert.equal(restored.results[1].comment,'再読込後も同一');
+ assert.equal(restored.history[0].after.actual,restored.results[1].actual);
+});
 test('a name-only draft survives restart and can be filled before it starts',t=>{
  const {store,open}=fixture(t),item=seedCase(store);
  const blank=emptyPlan(store.newPlan().id);

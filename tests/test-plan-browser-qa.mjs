@@ -145,6 +145,33 @@ for (const layout of layouts) {
  });
 }
 
+for (const layout of layouts) {
+ test(`failure is saved only with an actual outcome and can be reopened (${layout.id})`, async t => {
+  const {editor,plan,errors} = await setup(t,{id:'failure',runPass:true},layout);
+  const first = plan.caseIds[0];
+  const modal = editor.locator('#modal');
+  await editor.locator('#plan-'+plan.id).click();
+  await editor.locator('#run-'+first+'-windows').click();
+  await modal.getByLabel('実施者').fill('テスト担当');
+  await modal.getByRole('button',{name:'不合格を記録'}).click();
+  await modal.getByLabel('実際の結果').fill('   ');
+  await modal.getByRole('button',{name:'不合格で保存'}).click();
+  assert.equal(await modal.getByLabel('実際の結果').evaluate(e=>e.validity.valid),false);
+  await modal.getByLabel('実際の結果').fill('保存後も予約が表示されない');
+  await modal.getByLabel('コメント（任意）').fill('予約番号は発行済み');
+  await modal.getByRole('button',{name:'不合格で保存'}).click();
+  await modal.getByRole('button',{name:'閉じる'}).waitFor();
+  await editor.reload();
+  await editor.locator('#plan-'+plan.id).click();
+  await editor.locator('#failure-'+first+'-windows').press('Enter');
+  assert.ok(await modal.getByText('保存後も予約が表示されない',{exact:true}).isVisible());
+  assert.ok(await modal.getByText('予約番号は発行済み',{exact:true}).isVisible());
+  await editor.keyboard.press('Escape');
+  assert.ok(await editor.locator('#run-'+first+'-ios').isVisible());
+  assert.deepEqual(errors,[]);
+ });
+}
+
 async function saveNamedDraft(page, name) {
   await page.locator('#new').click();
   await page.getByLabel('計画名', { exact: true }).fill(name);
