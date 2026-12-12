@@ -6,6 +6,8 @@ const messages={
  plan_deleted:'この計画は削除されています。入力を控えてから再取得してください。',
  recorded_target:'結果を記録したケース・実施条件は外したり差し替えたりできません。',
  case_not_active:'追加するケースの状態が変わっています。最新の一覧を取得してください。',
+ case_changed:'ケースが変更されました。再取得して手順と期待結果を確認してください。',
+ case_snapshot_missing:'記録時のケース内容がないため実施できません。',
  case_incomplete:planCaseIncomplete,
  case_missing:'追加するケースが見つかりません。最新の一覧を取得してください。',
  plan_delete_forbidden:'削除できるのは結果のないDraft計画だけです。',
@@ -26,7 +28,9 @@ export function createPlanRepository({fetchImpl=fetch}={}) {
  }
  return {
   async load(){const [plans,cases]=await Promise.all([request('/api/testing/plans'),request('/api/testing/cases')]);return {...plans,...cases};},
+  loadCases:async()=>(await request('/api/testing/cases')).cases,
   newPlan:()=>request('/api/testing/plan-ids','POST',{}),
+  recordPass:packet=>request('/api/testing/plan-results/pass','PUT',packet),
   save:packet=>request('/api/testing/plans','PUT',packet)
  };
 }

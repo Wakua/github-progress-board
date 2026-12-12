@@ -40,6 +40,11 @@
 #plan-case-editor .case-editor {
   padding: clamp(10px, 2vw, 16px);
 }
+.run-instructions dd {
+  margin: .25rem 0 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 #plan-case-editor .case-editor > .case-meta:empty {
   display: none;
 }
