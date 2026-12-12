@@ -202,6 +202,20 @@ export function describeCombination(requirement, values) {
   }).join(' ／ ') || 'シナリオ全体';
 }
 
+function changedConstraintConditions(previous, next) {
+  const oldConditions = new Map(previous.constraints.map(rule => [keyOf(rule.values), rule.values]));
+  const newConditions = new Map(next.constraints.map(rule => [keyOf(rule.values), rule.values]));
+  return [...oldConditions, ...newConditions]
+    .filter(([key]) => oldConditions.has(key) !== newConditions.has(key))
+    .map(([, values]) => values);
+}
+
+function constraintMayAffect(values, constraints) {
+  // ペアに含まれない要因は、ケースがどの水準を使うか対応だけでは確かめられない。
+  return constraints.some(condition => Object.entries(condition).every(([factor, level]) =>
+    !Object.hasOwn(values, factor) || values[factor] === level));
+}
+
 export function retainMappingEvidence(previous, next) {
   const evaluated = checkRequirement(next, []);
   const keys = new Set(evaluated.policies.flatMap(item =>
@@ -209,13 +223,15 @@ export function retainMappingEvidence(previous, next) {
   const oldPolicies = new Map(previous.policies.map(policy => [policy.id, policy]));
   const newPolicies = new Map(next.policies.map(policy => [policy.id, policy]));
   const changedRequirement = previous.source !== next.source || previous.outcome !== next.outcome;
+  const changedConstraints = changedConstraintConditions(previous, next);
   return previous.mappings.map(mapping => {
     const policyId = mapping.key.split('|', 1)[0];
     const before = oldPolicies.get(policyId);
     const after = newPolicies.get(policyId);
     const values = mappingValues(mapping.key);
     const conditionBefore = describeCombination(previous, values);
-    if (!changedRequirement && before?.method === after?.method && before?.observation === after?.observation
+    if (!changedRequirement && !constraintMayAffect(values, changedConstraints)
+        && before?.method === after?.method && before?.observation === after?.observation
         && keys.has(mapping.key) && conditionBefore === describeCombination(next, values)) return mapping;
     return { ...mapping, context: mapping.context ?? conditionBefore.slice(0, 2000),
       links: mapping.links.map(link => ({ ...link, requiresReview: true })) };

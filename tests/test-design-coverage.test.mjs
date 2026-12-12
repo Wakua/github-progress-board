@@ -245,3 +245,66 @@ test('射影した組が保留水準を含む元の行でしか成立しない�
   assert.deepEqual([design.total, design.withheld], [3, 1]);
   assert.deepEqual(design.policies[0].withheld[0].values, { result:'yes', reuse:'yes' });
 });
+
+test('制約で元の前提が成立しなくなったペアは、別の水準で成立しても対応を要再確認にする', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'gpb249-constraint-'));
+  const store = new TestStore(directory);
+  t.after(() => {
+    store.close();
+    assert.equal(dirname(resolve(directory)), resolve(tmpdir()));
+    assert.ok(basename(directory).startsWith('gpb249-constraint-'));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const saveCase = (preconditions, requestId) => store.save({ revision: null, requestId, values: {
+    id: store.newCase().id, status: 'Active', title: '取消を確認する',
+    preconditions, steps: testCase.steps, expected: testCase.expected,
+  } });
+  const draft = saveCase('batch=no の計画を用意する。', 'constraint-draft');
+  const active = saveCase('batch=yes の計画を用意する。', 'constraint-active');
+  const req = requirement();
+  const affected = 'pairwise|result=yes,reuse=no';
+  const unaffected = 'pairwise|result=no,reuse=no';
+  const bind = (key, item) => ({ key, decision: 'mapped', links: [{
+    caseId: item.id, step: item.steps, expected: item.expected, reviewedRevision: item.revision,
+  }] });
+  req.policies = [policy('pairwise', ['result', 'reuse'])];
+  req.mappings = [bind(affected, draft), bind(unaffected, active)];
+  const other = { ...req, id: 'other' };
+  const initial = store.saveCoverage({ revision: 0, requirements: [req, other] });
+  const row = (snapshot, key) => checkRequirement(snapshot.requirements[0], snapshot.cases)
+    .policies[0].rows.find(check => check.key === key);
+  assert.equal(row(initial, affected).state, '対応あり');
+
+  const { mappings, ...analysis } = req;
+  const added = { id: 'no-draft-record', values: { batch: 'no', result: 'yes', reuse: 'no' },
+    reason: 'この計画では結果を記録できない。' };
+  const change = { revision: initial.revision, change: {
+    kind: 'analysis', analysis: { ...analysis, constraints: [...analysis.constraints, added] },
+  } };
+  store.saveCoverage(change);
+  const saved = store.loadCoverage();
+  assert.deepEqual(store.saveCoverage(change), saved);
+  assert.equal(row(saved, affected).state, '要再確認');
+  assert.equal(row(saved, unaffected).state, '対応あり');
+  assert.deepEqual(saved.requirements[1], initial.requirements[1]);
+  const evidence = saved.requirements[0].mappings.find(mapping => mapping.key === affected).links[0];
+  assert.deepEqual(evidence, { ...mappings[0].links[0], requiresReview: true });
+  assert.equal(row(saved, affected).links[0].testCase.preconditions, draft.preconditions);
+
+  store.saveCoverage({ revision: saved.revision, change: {
+    kind: 'mapping', requirementId: req.id, mapping: bind(affected, active),
+    confirm: { caseId: active.id, revision: active.revision },
+  } });
+  const confirmed = store.loadCoverage();
+  assert.equal(row(confirmed, affected).state, '対応あり');
+  assert.equal(row(confirmed, affected).links[0].caseId, active.id);
+
+  const { mappings: storedMappings, ...confirmedAnalysis } = confirmed.requirements[0];
+  const removal = store.saveCoverage({ revision: confirmed.revision, change: {
+    kind: 'analysis', analysis: { ...confirmedAnalysis, constraints: analysis.constraints },
+  } });
+  assert.equal(row(removal, affected).state, '要再確認');
+  assert.equal(row(removal, unaffected).state, '対応あり');
+  assert.deepEqual(removal.requirements[1], initial.requirements[1]);
+  assert.equal(removal.requirements[0].mappings[0].links[0].expected, storedMappings[0].links[0].expected);
+});

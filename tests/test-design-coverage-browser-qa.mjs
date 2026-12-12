@@ -354,3 +354,69 @@ test('実ケースの本文を編集し、短い部分一致・別番号・変�
   const model = (await read('coverage')).requirements[0];
   assert.equal(model.mappings.find(item => item.key.startsWith('result|')).links[0].expected, testCase.expected);
 });
+
+test('Webの新規登録が会員では成立しても、制約追加後のゲスト用ケースは要再確認になる', async t => {
+  const { page, fixture, read } = await setup(t, 800);
+  const initial = await read('coverage');
+  const headers = { 'x-test-client': '1', origin: fixture.url };
+  const reserved = await page.request.post(fixture.url + '/api/testing/case-ids', { headers, data: {} });
+  assert.equal(reserved.status(), 201);
+  const { id } = await reserved.json();
+  const registered = await page.request.put(fixture.url + '/api/testing/cases', { headers, data: {
+    requestId: 'guest-web-case', revision: null, values: {
+      id, title: 'ゲストとしてWebから新規登録する', status: 'Active',
+      preconditions: 'ゲストとして登録画面を開く。', steps: '1. 新規登録を送信する。',
+      expected: '1. 登録の完了画面が表示される。',
+    },
+  } });
+  assert.equal(registered.status(), 200);
+  const guest = await registered.json();
+  const level = (id, name) => ({ id, name, pending: false });
+  const registration = {
+    id: 'R-WEB', title: 'Webから登録する', source: '登録の仕様', outcome: '登録を完了できる。',
+    reviewedBy: '確認者', openQuestions: '', constraints: [],
+    factors: [
+      { id: 'channel', name: '登録経路', levels: [level('web','Web')] },
+      { id: 'action', name: '操作', levels: [level('new','新規登録')] },
+      { id: 'actor', name: '利用者', levels: [level('guest','ゲスト'), level('member','会員')] },
+    ],
+    policies: [{
+      id: 'register', name: '登録経路と操作', method: 'pairwise', reason: '登録操作を確認する。',
+      observation: guest.expected, risk: '', factors: ['channel','action'], values: {}, samples: [],
+    }],
+    mappings: [{ key: 'register|action=new,channel=web', decision: 'mapped',
+      links: [{ caseId: id, step: guest.steps, expected: guest.expected, reviewedRevision: guest.revision }] }],
+  };
+  const seeded = await page.request.put(fixture.url + '/api/testing/coverage', { headers, data: {
+    revision: initial.revision, requirements: [...initial.requirements, registration],
+  } });
+  assert.equal(seeded.status(), 200);
+  await page.reload();
+  await page.getByRole('link', { name: 'R-WEB Webから登録する', exact: true }).click();
+  const cases = page.locator('#cases > header');
+  await text(cases, '対応 1 / 1 組').waitFor();
+  await page.getByText(/^成立しない組 /).click();
+  await button(page, '制約を追加').click();
+  const modal = page.getByRole('dialog');
+  await modal.getByLabel('利用者').selectOption('guest');
+  await modal.getByLabel('この組が仕様上成立しない理由').fill('ゲストは登録できない。');
+  await button(modal, '保存').click();
+  await modal.waitFor({ state: 'hidden' });
+
+  await page.reload();
+  await text(cases, '対応 0 / 1 組').waitFor();
+  const pair = page.locator('#policy-register');
+  await text(pair, '登録経路＝Web ／ 操作＝新規登録').waitFor();
+  await text(pair, '要再確認').waitFor();
+  const saved = await read('coverage');
+  const prior = registration.mappings[0].links[0];
+  assert.deepEqual(saved.requirements.at(-1).mappings[0].links[0], { ...prior, requiresReview: true });
+  assert.deepEqual(saved.requirements.slice(0, -1), initial.requirements);
+  assert.equal(saved.cases.find(item => item.id === id).preconditions, guest.preconditions);
+  await capture(page, 'constraint-guest-after.jpg');
+  await button(pair, '対応を再確認').click();
+  assert.equal(await modal.getByLabel('この条件を確かめる手順の記述').inputValue(), prior.step);
+  assert.equal(await modal.getByLabel('この条件を確かめる期待結果の記述').inputValue(), prior.expected);
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+});
