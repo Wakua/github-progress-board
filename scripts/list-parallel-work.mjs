@@ -2,6 +2,7 @@
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { createGithubRefresher, parseRepositoryList, RefreshError } from './local-github-refresh.mjs';
+import { mainMergedIssueKeys } from './main-merged-issues.mjs';
 import { repositoryKey } from '../dist/github-snapshot.mjs';
 import { releaseGanttModel } from '../dist/release-gantt-model.mjs';
 import { githubPlan } from '../dist/github-planning.mjs';
@@ -14,6 +15,7 @@ const SECTIONS = [['ready', '着手できる'], ['active', '作業中'], ['waiti
 const SOURCE_PROBLEMS = { unselected: '対象repository外で、Projectの指定がない', 'not-member': '指定したProjectに未登録', unavailable: 'Projectを取得できていない' };
 // 日程計算の診断のうち、前提を全件たどれていないことを示す項目。
 const LINK_FIELDS = ['blockedBy', 'children', 'parent', 'issue'];
+const workFinished = issue => validWorkProgress(issue.planning.workProgressPercent) && issue.planning.workProgressPercent.value === 100;
 
 function statusProblem(read) {
   if (read.value === null) return 'Status未設定';
@@ -29,7 +31,7 @@ function scheduleProblem({ field, code }) {
   return name ? name + (code === 'missing-value' ? '未設定' : 'が不正') : '日付を計算できない';
 }
 
-export function parallelWork(snapshot, { projectId, milestone: number, baseDate = todayInTokyo() }) {
+function milestoneWork(snapshot, { projectId, milestone: number, baseDate = todayInTokyo(), mergedIssueKeys = new Set() }) {
   const model = releaseGanttModel(snapshot, { selectedProjectId: projectId, baseDate });
   if (!model.result) {
     const known = model.projects.map(p => `${p.id}（${p.title}）`).join('、');
@@ -64,19 +66,20 @@ export function parallelWork(snapshot, { projectId, milestone: number, baseDate 
     const issue = issues.get(key), planning = issue.planning, target = milestone.targetTaskKeys.includes(key);
     if (issue.completion.value === 'done') { if (target) report.done++; continue; }
     const task = tasks.get(key), direct = task.directDiagnosticIds.map(id => diagnostics.get(id));
-    const item = { title: issue.title, owner: planning.sourceProblem ? null : planning.owner.value || '未設定', notes: specs.has(key) ? ['仕様の決定'] : [] };
+    const item = { key, title: issue.title, owner: planning.sourceProblem ? null : planning.owner.value || '未設定', notes: specs.has(key) ? ['仕様の決定'] : [] };
     const add = section => { if (!target) item.notes.push('マイルストーン外の前提'); report[section].push(item); };
-    const unknown = reasons => { item.notes.push(`理由: ${reasons.join('、')}`); add('unknown'); };
+    const unknown = reasons => { item.reasons = reasons; item.notes.push(`理由: ${reasons.join('、')}`); add('unknown'); };
     if (issue.completion.value === 'unknown') { unknown(issue.completion.reasons); continue; }
-    if (validWorkProgress(planning.workProgressPercent) && planning.workProgressPercent.value === 100) { add('acceptance'); continue; }
+    if (workFinished(issue)) { add('acceptance'); continue; }
     if (direct.some(d => d.code === 'dependency-cycle')) { unknown(['前提が循環している']); continue; }
     // 前提は、日程計算が親と集約Issueから展開した末端の作業を使う。
-    const before = result.edges.filter(e => e.to === key).map(e => issues.get(e.from)).filter(i => i.completion.value !== 'done');
+    const before = result.edges.filter(e => e.to === key).map(e => issues.get(e.from)).filter(i =>
+      i.completion.value !== 'done' && !(i.completion.value === 'not-done' && workFinished(i) && mergedIssueKeys.has(i.key)));
     const status = planning.status.value, start = planning.iteration.value?.startDate;
     const later = status === 'Todo' && start > baseDate ? `開始日: ${start}` : null;
     const open = before.filter(i => i.completion.value === 'not-done').map(i => i.key).sort(byKey);
     if (open.length) {
-      const names = open.map(k => ref(k) + (issues.get(k).planning.workProgressPercent.value === 100 ? '（進捗100%）' : ''));
+      const names = open.map(k => ref(k) + (workFinished(issues.get(k)) ? '（進捗100%・mainへの取り込み確認待ち）' : ''));
       item.notes.push(`前提: ${names.join('、')}`, ...(later ? [later] : []), ...(status === 'In Progress' ? ['作業中'] : []));
       add('waiting'); continue;
     }
@@ -89,7 +92,11 @@ export function parallelWork(snapshot, { projectId, milestone: number, baseDate 
     if (task.earliestStart === null) item.notes.push(`日程なし: ${task.diagnosticIds.map(id => scheduleProblem(diagnostics.get(id))).join('、')}`);
     add(status === 'In Progress' ? 'active' : 'ready');
   }
-  return report;
+  return { report, result, milestone };
+}
+
+export function parallelWork(snapshot, options) {
+  return milestoneWork(snapshot, options).report;
 }
 
 export function formatParallelWork(report) {
@@ -109,13 +116,25 @@ export function formatParallelWork(report) {
   return [...lines, '', `完了 ${report.done}件`].join('\n');
 }
 
-export async function main(args = process.argv.slice(2), { run, now = Date.now } = {}) {
+export async function readMilestoneWork(args, usage, { run, now = Date.now } = {}) {
   const { values } = parseArgs({ args, strict: true, options: { repo: { type: 'string' }, 'project-id': { type: 'string' }, milestone: { type: 'string' } } });
   const repositories = parseRepositoryList(values.repo);
-  if (repositories.length !== 1 || !values['project-id'] || !/^[1-9]\d*$/.test(values.milestone ?? '')) throw new Error(USAGE);
-  const refresher = createGithubRefresher({ repositories, now, ...(run ? { run } : {}) });
-  const snapshot = await refresher.refresh(repositoryKey(repositories[0]));
-  return formatParallelWork(parallelWork(snapshot, { projectId: values['project-id'], milestone: Number(values.milestone), baseDate: todayInTokyo(new Date(now())) }));
+  if (repositories.length !== 1 || !values['project-id'] || !/^[1-9]\d*$/.test(values.milestone ?? '')) throw new Error(usage);
+  const [repositoryUrl] = repositories;
+  let mergedIssueKeys;
+  const refresher = createGithubRefresher({ repositories, now, ...(run ? { run } : {}),
+    onPullRequests: pullRequests => { mergedIssueKeys = mainMergedIssueKeys(repositoryUrl, pullRequests); },
+  });
+  const snapshot = await refresher.refresh(repositoryKey(repositoryUrl));
+  return milestoneWork(snapshot, {
+    projectId: values['project-id'], milestone: Number(values.milestone),
+    baseDate: todayInTokyo(new Date(snapshot.fetchedAt)), mergedIssueKeys,
+  });
+}
+
+export async function main(args = process.argv.slice(2), options) {
+  const { report } = await readMilestoneWork(args, USAGE, options);
+  return formatParallelWork(report);
 }
 
 export function errorMessage(error) {
