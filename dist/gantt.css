@@ -105,3 +105,8 @@
 @container (max-width:380px) {
   .gantt .chart[data-fit] { --name-width:108px; }
 }
+
+.gantt .gantt-export{display:flex;align-items:start;justify-content:flex-end;gap:6px 12px;flex-wrap:wrap;margin-bottom:10px}
+.gantt .gantt-export details[open]{flex:1 0 100%;order:1}
+.gantt .gantt-export summary{padding-top:5px;font-size:14px}
+.gantt .gantt-export textarea{max-width:100%;min-height:84px}
