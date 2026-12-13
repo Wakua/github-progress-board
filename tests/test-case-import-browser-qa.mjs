@@ -126,7 +126,6 @@ test('名前だけの計画にPICTのケースを追加し、取り消しと復�
 
   const planPage=await page.context().newPage();
   await planPage.goto(base+'/testing/plans.html');
-  if (await planPage.locator('#toggle').getAttribute('aria-expanded')==='false') await planPage.locator('#toggle').click();
   try { await planPage.locator('#plan-'+plan.id).click(); }
   catch (cause) { throw new Error(await planPage.locator('body').innerText(),{cause}); }
   await planPage.getByText('ケースはありません。',{exact:true}).waitFor();

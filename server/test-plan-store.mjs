@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { TestStoreError } from './test-errors.mjs';
-import { PLAN_FIELDS,PLAN_STATES,validatePlan,counts,planValues,caseHasInstructions } from '../dist/testing/plan-model.mjs';
+import { statusNames, RESULT_STATES, PLAN_FIELDS,PLAN_STATES,validatePlan,counts,planValues,caseHasInstructions } from '../dist/testing/plan-model.mjs';
 const fail=(code='invalid_plan',status=400,current)=>{throw new TestStoreError(status,code,current);};
 const object=v=>v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v,max=500)=>typeof v==='string'&&v.length<=max&&!v.includes('\0');
@@ -25,6 +25,10 @@ export function createPlanSchema(db) {
       actual TEXT NOT NULL CHECK(length(trim(actual))>0), comment TEXT NOT NULL DEFAULT '',
       PRIMARY KEY(plan_id,case_id,condition_id),
       FOREIGN KEY(plan_id,case_id,condition_id) REFERENCES plan_units(plan_id,case_id,condition_id) ON DELETE CASCADE);
+    CREATE TABLE IF NOT EXISTS plan_result_notes(
+      plan_id INTEGER NOT NULL, case_id INTEGER NOT NULL, condition_id TEXT NOT NULL, comment TEXT NOT NULL,
+      PRIMARY KEY(plan_id,case_id,condition_id),
+      FOREIGN KEY(plan_id,case_id,condition_id) REFERENCES plan_units(plan_id,case_id,condition_id) ON DELETE CASCADE);
     CREATE TABLE IF NOT EXISTS plan_case_snapshots(
       plan_id INTEGER NOT NULL REFERENCES test_plans(id), case_id INTEGER NOT NULL REFERENCES cases(id),
       content_json TEXT NOT NULL CHECK(json_valid(content_json)), PRIMARY KEY(plan_id,case_id));
@@ -32,6 +36,8 @@ export function createPlanSchema(db) {
       id INTEGER PRIMARY KEY AUTOINCREMENT, plan_id INTEGER NOT NULL REFERENCES test_plans(id),
       at TEXT NOT NULL, event TEXT NOT NULL, before_json TEXT CHECK(before_json IS NULL OR json_valid(before_json)),
       after_json TEXT CHECK(after_json IS NULL OR json_valid(after_json)));
+    CREATE TABLE IF NOT EXISTS plan_corrections(
+      history_id INTEGER PRIMARY KEY REFERENCES plan_history(id), corrected_by TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS plan_history_plan ON plan_history(plan_id,id);
     CREATE TABLE IF NOT EXISTS plan_receipts(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,response_json TEXT NOT NULL CHECK(json_valid(response_json)));`);
 }
@@ -63,10 +69,10 @@ export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
   const row=db.prepare('SELECT * FROM test_plans WHERE id=?').get(id);
   if(!row||row.deleted_at&&!includeDeleted)return null;
   const plan={...JSON.parse(row.values_json),revision:row.revision};
-  plan.results=db.prepare('SELECT u.*,d.actual,d.comment FROM plan_units u LEFT JOIN plan_failure_details d USING(plan_id,case_id,condition_id) WHERE u.plan_id=? ORDER BY u.case_id,u.condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?{}:{actual:r.actual,comment:r.comment})}));
+  plan.results=db.prepare('SELECT u.*,d.actual,coalesce(d.comment,n.comment) AS comment FROM plan_units u LEFT JOIN plan_failure_details d USING(plan_id,case_id,condition_id) LEFT JOIN plan_result_notes n USING(plan_id,case_id,condition_id) WHERE u.plan_id=? ORDER BY u.case_id,u.condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?(r.comment?{comment:r.comment}:{}):{actual:r.actual,comment:r.comment})}));
   const snapshots = db.prepare('SELECT case_id,content_json FROM plan_case_snapshots WHERE plan_id=?').all(id);
   plan.caseSnapshots = Object.fromEntries(snapshots.map(row => ['TC-'+row.case_id, JSON.parse(row.content_json)]));
-  if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json FROM plan_history WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
+  if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json,corrected_by FROM plan_history LEFT JOIN plan_corrections ON history_id=id WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,...(r.corrected_by?{corrector:r.corrected_by}:{}),before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
   return plan;
 }
 export function readPlans(db, { includeHistory = true } = {}) {
@@ -127,22 +133,26 @@ function freezeCase(db, plan, caseId, caseRevision) {
     .run(number(plan.id), number(caseId), JSON.stringify({title,purpose,preconditions,steps,expected,cleanup}));
 }
 
-export function recordTestResult(db, input, status) {
-  if (!['Passed', 'Failed'].includes(status)) fail();
+export function recordTestResult(db, input, status, correcting = false) {
+  if (!object(input) || !RESULT_STATES.includes(status) || status === 'Not Run') fail();
   const failed = status === 'Failed';
-  if (failed && (!object(input) || !text(input.actual, 20000) || !input.actual.trim() ||
-      (input.comment !== undefined && !text(input.comment, 20000)))) fail();
-  const details = failed ? {actual:input.actual.trim(), comment:(input.comment ?? '').trim()} : {};
-  if (!object(input) || !token(input.requestId) || !token(input.envId) ||
+  if (failed && (!text(input.actual, 20000) || !input.actual.trim())) fail();
+  if (input.comment !== undefined && !text(input.comment, 20000)) fail();
+  const comment = input.comment?.trim() ?? '';
+  const details = failed ? {actual:input.actual.trim(), comment}
+    : status !== 'Passed' && comment ? {comment} : {};
+  const actor = correcting ? input.corrector : input.performer;
+  if (!token(input.requestId) || !token(input.envId) ||
       !text(input.planId, 13) || !/^TP-[1-9]\d{0,9}$/.test(input.planId) ||
       !text(input.caseId, 13) || !/^TC-[1-9]\d{0,9}$/.test(input.caseId) ||
-      !text(input.performer, 200) || !input.performer.trim() ||
+      !text(actor, 200) || !actor.trim() ||
       !Number.isSafeInteger(input.revision) || input.revision < 1) fail();
 
   const { planId, caseId, envId, requestId, revision } = input;
-  const performer = input.performer.trim();
+  const author = actor.trim();
   const id = number(planId);
-  const fingerprint = createHash('sha256').update(JSON.stringify([failed ? 'fail' : 'pass', planId, caseId, envId, revision, performer, ...Object.values(details)])).digest('hex');
+  const operation = correcting ? 'correct:' + status : failed ? 'fail' : status === 'Passed' ? 'pass' : status;
+  const fingerprint = createHash('sha256').update(JSON.stringify([operation, planId, caseId, envId, revision, author, ...Object.values(details)])).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
     const plan = loadPlan(db, id);
@@ -156,17 +166,31 @@ export function recordTestResult(db, input, status) {
     if (plan.revision !== revision) fail('plan_conflict', 409, plan);
     if (plan.state !== 'In Progress') fail('plan_closed', 409, plan);
     const before = plan.results.find(unit => unit.caseId === caseId && unit.envId === envId);
-    if (!before || before.status !== 'Not Run') fail('plan_conflict', 409, plan);
+    if (!before || (correcting ? before.status === 'Not Run' : before.status !== 'Not Run')) fail('plan_conflict', 409, plan);
     freezeCase(db, plan, caseId, input.caseRevision);
+    if (correcting && before.status === status && before.actual === details.actual && before.comment === details.comment) {
+      fail('unchanged_result');
+    }
     const now = new Date().toISOString();
+    const keys = [id, number(caseId), envId];
+    // 訂正者と訂正時刻は履歴に分け、実施者と実施日時は維持する。
+    const performer = correcting ? before.performer : author;
+    const date = correcting ? before.date : now;
     db.prepare(`UPDATE plan_units SET status=?, performed_by=?, performed_at=?, recorded_at=?
-      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(status, performer, now, now, id, number(caseId), envId);
+      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(status, performer, date, now, ...keys);
+    if (correcting) {
+      db.prepare('DELETE FROM plan_failure_details WHERE plan_id=? AND case_id=? AND condition_id=?').run(...keys);
+      db.prepare('DELETE FROM plan_result_notes WHERE plan_id=? AND case_id=? AND condition_id=?').run(...keys);
+    }
     if (failed) db.prepare('INSERT INTO plan_failure_details(plan_id,case_id,condition_id,actual,comment) VALUES(?,?,?,?,?)')
-      .run(id, number(caseId), envId, details.actual, details.comment);
+      .run(...keys, details.actual, details.comment);
+    else if (details.comment) db.prepare('INSERT INTO plan_result_notes VALUES(?,?,?,?)').run(...keys, details.comment);
     db.prepare('UPDATE test_plans SET revision=revision+1, updated_at=? WHERE id=?').run(now, id);
-    const after = { ...before, status, performer, date: now, recordedAt: now, ...details };
-    db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
-      .run(id, now, `${caseId} の${failed ? '不合格' : '合格'}を記録`, JSON.stringify(before), JSON.stringify(after));
+    const after = {caseId, envId, status, retest:before.retest, performer, date, recordedAt:now, ...details};
+    const event = caseId + (correcting ? ' の結果を訂正' : ' の' + statusNames[status] + 'を記録');
+    const entry = db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
+      .run(id, now, event, JSON.stringify(before), JSON.stringify(after));
+    if (correcting) db.prepare('INSERT INTO plan_corrections VALUES(?,?)').run(entry.lastInsertRowid, author);
     const saved = loadPlan(db, id);
     db.prepare("INSERT INTO plan_receipts VALUES(?,?,?)").run(requestId, fingerprint, JSON.stringify(after));
     db.exec('COMMIT');

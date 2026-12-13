@@ -887,3 +887,135 @@ for (const { id, width } of layouts) {
     });
   }
 }
+
+for (const layout of layouts) {
+ test(layout.id + '：保留・スキップ・対象外の記録と訂正、応答断の再送で履歴を重複させない', async t=>{
+  const {editor:page,plan,testDataDir,errors}=await setup(t,{id:'verdict',runPass:true},layout);
+  const at=selector=>page.locator(selector);
+  const click=selector=>at(selector).click();
+  const read=()=>withStore(testDataDir,s=>s.loadPlans().plans[0]);
+  await click('#plan-'+plan.id);
+  for (const [caseId,condition,status] of [['TC-1','windows','Skipped'],['TC-2','windows','Blocked'],['TC-1','ios','Not Applicable']]) {
+   await click('#run-'+caseId+'-'+condition);
+   await at('#run-performer').fill('佐藤');
+   await click('[data-verdict="'+status+'"]');
+   await at('#run-comment').fill('メモ：'+status);
+   assert.ok(await at('#pass-destination').isHidden());
+   assert.ok(await at('#modal').evaluate(node=>node.scrollWidth<=node.clientWidth));
+   await click('#record-pass .primary');
+   await at('#correct-result').waitFor();
+   assert.match(await at('#modal').innerText(),new RegExp('メモ：'+status));
+   await click('#modal [data-close]');
+  }
+  assert.match(await at('.result-rates').innerText(),/進捗率 0%.*0 \/ 3[\s\S]*合格率 —/);
+  assert.match(await at('.totals .badge.Skipped').innerText(),/1\s*スキップ/);
+  const original=read();
+  await click('#result-TC-1-windows');
+  await click('#correct-result');
+  await at('#correction-status').selectOption('Failed');
+  await click('#cancel-correction');
+  assert.deepEqual(read(),original);
+  await click('#correct-result');
+  await at('#correction-status').selectOption('Failed');
+  await at('#corrector').fill('田中');
+  await click('#correction-form .primary');
+  assert.deepEqual(read(),original);
+  await at('#correction-actual').fill('一覧から予約が消えない');
+  await page.route('**/api/testing/plan-results/correct',async route=>{
+   const response=await route.fetch();
+   assert.equal(response.status(),200);
+   await route.abort();
+  },{times:1});
+  await click('#correction-form .primary');
+  await at('#modal #retry').waitFor();
+  withStore(testDataDir,store=>{
+   const latest=store.loadPlans().plans[0];
+   const added=seedCase(store,'訂正の応答待ちに追加したケース');
+   save(store,{...latest,caseIds:[...latest.caseIds,added.id]});
+  });
+  await click('#retry');
+  await at('#result-history').waitFor();
+  await page.keyboard.press('Escape');
+  await click('#run-TC-3-windows');
+  assert.match(await at('#modal').innerText(),/訂正の応答待ちに追加したケース[\s\S]*一覧を開く/);
+  await page.reload();
+  await click('#plan-'+plan.id);
+  await click('#failure-TC-1-windows');
+  const history=await at('#result-history').innerText();
+  assert.match(history,/田中[\s\S]*訂正前.*スキップ[\s\S]*訂正後.*不合格.*一覧から予約が消えない/);
+  const saved=read();
+  const fixes=saved.history.filter(h=>h.corrector);
+  assert.equal(fixes.length,1);
+  assert.equal(fixes[0].after.performer,'佐藤');
+  assert.equal(fixes[0].corrector,'田中');
+  assert.ok(await at('#modal').evaluate(node=>node.scrollWidth<=node.clientWidth));
+  await page.keyboard.press('Escape');
+  assert.match(await at('.result-rates').innerText(),/進捗率 20%.*1 \/ 5/);
+  assert.equal(await at('#run-TC-2-ios').count(),1);
+  assert.deepEqual(errors,[]);
+ });
+}
+
+for (const layout of layouts) {
+ test(layout.id+'：訂正の競合で同じケース・条件の最新結果だけを自分の入力と比較できる', async t=>{
+  const {editor,other,plan,testDataDir,errors}=await setup(t,{id:'correction-conflict',runPass:true},layout);
+  const read=()=>withStore(testDataDir,s=>s.loadPlans().plans[0]);
+  withStore(testDataDir,store=>{
+   let saved=plan;
+   for (const [caseId,envId,comment] of [['TC-1','windows','訂正前'],['TC-2','windows','別ケース'],['TC-1','ios','別条件']]) {
+    saved=store.recordFailure({planId:plan.id,caseId,envId,performer:'佐藤',actual:'元の結果'+comment,
+     comment,revision:saved.revision,requestId:crypto.randomUUID()});
+   }
+  });
+  for(const page of [editor,other]){
+   await page.reload();
+   await page.locator('#plan-'+plan.id).click();
+   await page.locator('#failure-TC-1-windows').click();
+   await page.locator('#correct-result').click();
+  }
+  await editor.locator('#correction-actual').fill('自分の観察');
+  await editor.locator('#correction-comment').fill('送信前のメモ');
+  await editor.locator('#corrector').fill('田中');
+  const blocked=layout.id==='narrow';
+  if(blocked)await other.locator('#correction-status').selectOption('Blocked');
+  else await other.locator('#correction-actual').fill('他の担当の観察');
+  await other.locator('#correction-comment').fill('相手のメモ <b>確認中</b>');
+  await other.locator('#corrector').fill('鈴木');
+  await other.locator('#correction-form .primary').click();
+  await other.locator('#result-history').waitFor();
+  const first=read();
+  await editor.locator('#correction-form .primary').click();
+  const comparison=editor.locator('#modal .global-error pre');
+  await comparison.waitFor();
+  const content=await comparison.innerText();
+  assert.match(content,/TC-1.*Windows 11/);
+  assert.match(content,blocked?/保留/:/不合格[\s\S]*実際の結果.*他の担当の観察/);
+  assert.match(content,/相手のメモ <b>確認中<\/b>[\s\S]*訂正者.*鈴木/);
+  assert.doesNotMatch(content,/元の結果|別ケース|別条件|iOS|TC-2/);
+  assert.equal(await comparison.locator('b').count(),0);
+  assert.equal(await editor.locator('#correction-status').inputValue(),'Failed');
+  assert.equal(await editor.locator('#correction-actual').inputValue(),'自分の観察');
+  assert.equal(await editor.locator('#correction-comment').inputValue(),'送信前のメモ');
+  assert.equal(await editor.locator('#corrector').inputValue(),'田中');
+  assert.ok(await editor.locator('#modal').evaluate(node=>node.scrollWidth<=node.clientWidth));
+  assert.deepEqual(read(),first);
+  assert.deepEqual(errors,[]);
+ });
+}
+
+test('次のケースで不合格を保存すると前のケースの合格通知は残らない',async t=>{
+ const {editor:page,plan,errors}=await setup(t,{id:'previous-notice',runPass:true},layouts[0]);
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#run-TC-1-windows').click();
+ await page.locator('#run-performer').fill('佐藤');
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#notice').filter({hasText:'TC-1 の合格を保存しました'}).waitFor();
+ await page.locator('#toggle-failure').click();
+ assert.equal(await page.locator('#notice').textContent(),'');
+ await page.locator('#run-actual').fill('一覧から消えない');
+ await page.locator('#record-pass .primary').click();
+ await page.locator('#correct-result').waitFor();
+ assert.match(await page.locator('#modal').innerText(),/TC-2.*不合格/);
+ assert.equal(await page.locator('#notice').textContent(),'');
+ assert.deepEqual(errors,[]);
+});

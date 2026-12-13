@@ -138,6 +138,11 @@ export class TestStore {
     return requirements.map(item => item === previous ? { ...item, mappings } : item);
   }
   newPlan() { return newPlan(this.db); }
+  recordOther(input) {
+    if (!['Blocked','Skipped','Not Applicable'].includes(input?.status)) throw new TestStoreError(400,'invalid_plan');
+    return recordTestResult(this.db, input, input.status);
+  }
+  correctResult(input) { return recordTestResult(this.db, input, input?.status, true); }
   recordPass(input) { return recordTestResult(this.db, input, 'Passed'); }
   recordFailure(input) { return recordTestResult(this.db, input, 'Failed'); }
   savePlan(input) { return savePlan(this.db,input); }

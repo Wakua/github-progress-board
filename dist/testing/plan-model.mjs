@@ -32,6 +32,27 @@ export function counts(plan) {
   for(const row of plan.results)values[row.status]++;
   return {...values,total:plan.results.length,retest:plan.results.filter(r=>r.retest).length};
 }
+// 集計は履歴を含めず、ケースと実施条件ごとの現在の判定だけを使う。
+export function resultRates(plan) {
+  if (!planResultSummary(plan)) return null;
+  const c = counts(plan);
+  const judged = c.Passed + c.Failed;
+  const target = c.total - c['Not Applicable'];
+  const ratio = (value, total) => ({value, total, percent: total ? 100 * value / total : null});
+  return {progress: ratio(judged, target), pass: ratio(c.Passed, judged)};
+}
+// 通常は小数第1位。端数が0%・100%に丸まるときだけ桁を増やす。
+export function formatResultRate({value,total,percent}) {
+  if (!total) return '—';
+  if (!value) return '0%';
+  if (value === total) return '100%';
+  const rounded = Number(percent.toFixed(1));
+  if (rounded > 0 && rounded < 100) return rounded + '%';
+  const precise = Number(percent.toFixed(2));
+  if (precise === 0) return '0.01%未満';
+  if (precise === 100) return '99.99%超';
+  return precise + '%';
+}
 export function recorded(plan,kind,id) { return plan.results.filter(r=>(kind==='case'?r.caseId:r.envId)===id&&r.recordedAt!==null).length; }
 export function canDelete(plan) { return plan.state==='Draft'&&plan.results.every(r=>r.recordedAt===null); }
 export function completion(plan) { const c=counts(plan);return {blocked:plan.caseIds.length===0||c['Not Run']>0,warning:c.Failed+c.Blocked+c.Skipped+c.retest>0,counts:c}; }
