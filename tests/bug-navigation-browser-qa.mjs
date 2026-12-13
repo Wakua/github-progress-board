@@ -119,6 +119,44 @@ try {
     assert.equal(await page.locator('#list-heading').evaluate(node=>{const rect=node.getBoundingClientRect();return rect.top>=0&&rect.bottom<=innerHeight;}),true);
     assert.equal(await page.locator('[data-filter=status] input[value=working]').isChecked(),true);
     checks.push('詳細で対応状況を進めて絞り込みから外れた報告は、一覧の見出しを画面内に表示してフォーカスを戻す');
+    // 同じ札を異なる横位置から開く。最初のタブで列を進め、他のタブは詳細を更新してから戻る。
+    const tabs=[];
+    for(const x of [100,220,360]) {
+      const tab=await context.newPage();tab.on('pageerror',error=>errors.push(error.message));
+      await tab.setViewportSize({width:390,height:844});await tab.goto(fixture.origin+'/bugs/');
+      await tab.locator('#view-board').click();
+      const card=tab.locator('.board-card').filter({hasText:'#108'});
+      await card.waitFor();
+      const board=tab.locator('.board'),backButton=tab.getByRole('button',{name:'← 報告一覧へ',exact:true});
+      await board.evaluate((node,x)=>{node.scrollLeft=x;scrollTo(0,node.getBoundingClientRect().top+scrollY-150);},x);
+      // 自動スクロールで開始位置が変わらないよう、現に見えている部分を押す。
+      const point=await card.evaluate(node=>{
+        const rect=node.getBoundingClientRect(),area=node.closest('.board').getBoundingClientRect();
+        return {x:(Math.max(rect.left,area.left)+Math.min(rect.right,area.right))/2,y:rect.top+rect.height/2,pageY:scrollY};
+      });
+      await tab.mouse.click(point.x,point.y);await backButton.waitFor();
+      await backButton.press('Enter');
+      assert.equal(await board.evaluate(node=>node.scrollLeft),x,'同じ列なら一部だけ見える札でも横位置を保つ');
+      await tab.mouse.click(point.x,point.y);await backButton.waitFor();
+      tabs.push({tab,card,backButton,x,pageY:point.pageY});
+    }
+    for(const {tab,card,backButton,x,pageY} of tabs) {
+      if(x===100)await tab.getByRole('button',{name:'修正済み・公開待ちにする',exact:true}).click();
+      else await tab.locator('#refresh').click();
+      await tab.locator('#detail > .workflow-fixed').waitFor();await backButton.press('Enter');
+      assert.equal(await focused(card),true);
+      const restored=await card.evaluate(node=>{
+        const board=node.closest('.board'),area=board.getBoundingClientRect(),rect=node.getBoundingClientRect();
+        return {boardX:board.scrollLeft,y:scrollY,left:rect.left-area.left,right:area.right-rect.right};
+      });
+      assert.equal(restored.y,pageY);
+      assert.ok(restored.left>=0&&restored.right>=0,'列を移った札が左右とも見える');
+      if(x===360)assert.equal(restored.boardX,x,'札が収まれば横位置を保つ');
+      else assert.ok(restored.boardX>x&&restored.right<1,'札の右端が見える分だけスクロールする');
+      positions.push({width:390,mode:'board-moved',start:{boardX:x,y:pageY},restored});
+      await tab.close();
+    }
+    checks.push('幅390pxのかんばんで横位置100・220・360pxから詳細を開き、同じ列の位置を保持し、別の列に移った札は全体が見える分だけ補正');
   }
   assert.deepEqual(errors,[]);
   const result={at:new Date().toISOString(),productCommit:execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim(),checks,positions,errors};

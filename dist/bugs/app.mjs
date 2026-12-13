@@ -140,13 +140,20 @@ function closeReport() {
   const board=$('.board');if(board)board.scrollLeft=listPosition.boardX;
   // 詳細の更新で条件に合わなくなった報告には戻れないため、一覧の見出しを次の操作の起点にする。
   const active=$('#reports').querySelector('.active'),target=active??$('#list-heading');
+  // 列が変わった札だけ、元の横位置からはみ出す分を補う。ページの縦位置はこの後で戻す。
+  if(board&&active&&listPosition.boardStatus&&listPosition.boardStatus!==reports.find(item=>item.id===selected)?.status) {
+    active.scrollIntoView({inline:'nearest',block:'nearest'});
+  }
   target.focus?.({preventScroll:true});
   if(active)globalThis.scrollTo?.(listPosition.x,listPosition.y);
   else target.scrollIntoView({block:'start'});
 }
 async function openReport(id,move=true) {
   const request=++reportRequest,current=actor;
-  const position=move&&!$('#detail').classList.contains('mobile-open')?{x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0}:null;
+  const position=move&&!$('#detail').classList.contains('mobile-open')?{
+    x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0,
+    boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
+  }:null;
   const {report}=await api('reports/'+id);if(actor!==current||request!==reportRequest)return;
   if(position)listPosition=position;
   selected=id;renderList();
@@ -463,11 +470,19 @@ $('#refresh').onclick=async()=>{
     let tagError='';
     if(actor.github.enabled)try {await api('github/tags',json({}));} catch(error) {tagError=error.message;}
     await refresh();
-    const failed=reports.filter(tagAcquisitionFailed).length;
-    if(tagError)notice('最新の受付情報を読み込みました。GitHubのタグは取得できませんでした。'+tagError+'前回の結果を保持しています。',true);
-    else if(failed)notice('タグ取得失敗：'+failed+'件。',true);
-    else if(rolesError)notice('最新の受付情報を読み込みました。'+rolesNotice(rolesError),true);
-    else notice('最新の受付情報を読み込みました。');
+    const failed=reports.filter(tagAcquisitionFailed);
+    let message='最新の受付情報を読み込みました。';
+    if(tagError)message+='GitHubのタグは取得できませんでした。'+tagError+'前回の結果を保持しています。';
+    else if(failed.length) {
+      message='タグ取得失敗：'+failed.length+'件。';
+      // 一括取得が200でも個々の報告には失敗が残る。役割の読込失敗と重なったら、その理由も区別して示す。
+      if(rolesError) {
+        const reasons=new Set(failed.map(report=>report.github.tags.error).filter(Boolean));
+        message+=[...reasons].join(' ');
+      }
+    }
+    if(rolesError)message+=' '+rolesNotice(rolesError);
+    notice(message,Boolean(tagError||failed.length||rolesError));
   } catch(error) {notice(error.message,true);}
   finally {button.disabled=false;}
 };
