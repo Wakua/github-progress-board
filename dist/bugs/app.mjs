@@ -463,11 +463,19 @@ $('#refresh').onclick=async()=>{
     let tagError='';
     if(actor.github.enabled)try {await api('github/tags',json({}));} catch(error) {tagError=error.message;}
     await refresh();
-    const failed=reports.filter(tagAcquisitionFailed).length;
-    if(tagError)notice('最新の受付情報を読み込みました。GitHubのタグは取得できませんでした。'+tagError+'前回の結果を保持しています。',true);
-    else if(failed)notice('タグ取得失敗：'+failed+'件。',true);
-    else if(rolesError)notice('最新の受付情報を読み込みました。'+rolesNotice(rolesError),true);
-    else notice('最新の受付情報を読み込みました。');
+    const failed=reports.filter(tagAcquisitionFailed);
+    let message='最新の受付情報を読み込みました。';
+    if(tagError)message+='GitHubのタグは取得できませんでした。'+tagError+'前回の結果を保持しています。';
+    else if(failed.length) {
+      message='タグ取得失敗：'+failed.length+'件。';
+      // 一括取得が200でも個々の報告には失敗が残る。役割の読込失敗と重なったら、その理由も区別して示す。
+      if(rolesError) {
+        const reasons=new Set(failed.map(report=>report.github.tags.error).filter(Boolean));
+        message+=[...reasons].join(' ');
+      }
+    }
+    if(rolesError)message+=' '+rolesNotice(rolesError);
+    notice(message,Boolean(tagError||failed.length||rolesError));
   } catch(error) {notice(error.message,true);}
   finally {button.disabled=false;}
 };
