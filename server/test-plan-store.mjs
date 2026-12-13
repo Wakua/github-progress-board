@@ -20,6 +20,9 @@ export function createPlanSchema(db) {
       PRIMARY KEY(plan_id,case_id,condition_id),
       CHECK((status='Not Run' AND performed_by IS NULL AND performed_at IS NULL AND recorded_at IS NULL AND retest_required=0)
         OR (status<>'Not Run' AND performed_by IS NOT NULL AND length(trim(performed_by))>0 AND performed_at IS NOT NULL AND recorded_at IS NOT NULL)));
+    CREATE TABLE IF NOT EXISTS plan_case_snapshots(
+      plan_id INTEGER NOT NULL REFERENCES test_plans(id), case_id INTEGER NOT NULL REFERENCES cases(id),
+      content_json TEXT NOT NULL CHECK(json_valid(content_json)), PRIMARY KEY(plan_id,case_id));
     CREATE TABLE IF NOT EXISTS plan_history(
       id INTEGER PRIMARY KEY AUTOINCREMENT, plan_id INTEGER NOT NULL REFERENCES test_plans(id),
       at TEXT NOT NULL, event TEXT NOT NULL, before_json TEXT CHECK(before_json IS NULL OR json_valid(before_json)),
@@ -56,6 +59,8 @@ export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
   if(!row||row.deleted_at&&!includeDeleted)return null;
   const plan={...JSON.parse(row.values_json),revision:row.revision};
   plan.results=db.prepare('SELECT * FROM plan_units WHERE plan_id=? ORDER BY case_id,condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at}));
+  const snapshots = db.prepare('SELECT case_id,content_json FROM plan_case_snapshots WHERE plan_id=?').all(id);
+  plan.caseSnapshots = Object.fromEntries(snapshots.map(row => ['TC-'+row.case_id, JSON.parse(row.content_json)]));
   if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json FROM plan_history WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
   return plan;
 }
@@ -95,6 +100,69 @@ export function savePlan(db,input) {
     db.exec('COMMIT');
     return result;
   }catch(error){db.exec('ROLLBACK');throw error;}
+}
+
+// 結果と同じトランザクションで計画内の最初の実施内容だけを確定する。
+function freezeCase(db, plan, caseId, caseRevision) {
+  if (plan.caseSnapshots[caseId]) return;
+  // コピーを持たない旧記録を現在のケースで上書きしない。
+  if (plan.results.some(unit => unit.caseId === caseId && unit.recordedAt !== null)) {
+    fail('case_snapshot_missing',409,plan);
+  }
+  const row = db.prepare(`SELECT values_json,revision FROM cases WHERE id=?
+    AND NOT EXISTS (SELECT 1 FROM test_case_import_members m WHERE m.case_id=cases.id AND m.hidden_at IS NOT NULL)`)
+    .get(number(caseId));
+  if (!row) fail('case_missing',409,plan);
+  const current = JSON.parse(row.values_json);
+  if (!caseHasInstructions(current)) fail('case_incomplete',409,plan);
+  if (current.status !== 'Active') fail('case_not_active',409,plan);
+  if (caseRevision !== undefined && caseRevision !== row.revision) fail('case_changed',409,plan);
+  const {title,purpose,preconditions,steps,expected,cleanup} = current;
+  db.prepare('INSERT INTO plan_case_snapshots(plan_id,case_id,content_json) VALUES(?,?,?)')
+    .run(number(plan.id), number(caseId), JSON.stringify({title,purpose,preconditions,steps,expected,cleanup}));
+}
+
+export function recordPass(db, input) {
+  if (!object(input) || !token(input.requestId) || !token(input.envId) ||
+      !text(input.planId, 13) || !/^TP-[1-9]\d{0,9}$/.test(input.planId) ||
+      !text(input.caseId, 13) || !/^TC-[1-9]\d{0,9}$/.test(input.caseId) ||
+      !text(input.performer, 200) || !input.performer.trim() ||
+      !Number.isSafeInteger(input.revision) || input.revision < 1) fail();
+
+  const { planId, caseId, envId, requestId, revision } = input;
+  const performer = input.performer.trim();
+  const id = number(planId);
+  const fingerprint = createHash('sha256').update(JSON.stringify(['pass', planId, caseId, envId, revision, performer])).digest('hex');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const plan = loadPlan(db, id);
+    if (!plan) fail('plan_deleted', 409);
+    const receipt = db.prepare('SELECT fingerprint FROM plan_receipts WHERE request_id=?').get(requestId);
+    if (receipt) {
+      if (receipt.fingerprint !== fingerprint) fail('request_reused', 409);
+      db.exec('COMMIT');
+      return plan;
+    }
+    if (plan.revision !== revision) fail('plan_conflict', 409, plan);
+    if (plan.state !== 'In Progress') fail('plan_closed', 409, plan);
+    const before = plan.results.find(unit => unit.caseId === caseId && unit.envId === envId);
+    if (!before || before.status !== 'Not Run') fail('plan_conflict', 409, plan);
+    freezeCase(db, plan, caseId, input.caseRevision);
+    const now = new Date().toISOString();
+    db.prepare(`UPDATE plan_units SET status='Passed', performed_by=?, performed_at=?, recorded_at=?
+      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(performer, now, now, id, number(caseId), envId);
+    db.prepare('UPDATE test_plans SET revision=revision+1, updated_at=? WHERE id=?').run(now, id);
+    const after = { ...before, status: 'Passed', performer, date: now, recordedAt: now };
+    db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
+      .run(id, now, `${caseId} の合格を記録`, JSON.stringify(before), JSON.stringify(after));
+    const saved = loadPlan(db, id);
+    db.prepare("INSERT INTO plan_receipts VALUES(?,?,?)").run(requestId, fingerprint, JSON.stringify(after));
+    db.exec('COMMIT');
+    return saved;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 }
 
 // Imports already have a write transaction. Apply the same revision, result and history checks.
@@ -145,7 +213,7 @@ function writePlan(db,input,allowEmptyImport=false) {
         if(!row||row.hidden)fail('case_missing',409,current);
         const testCase=JSON.parse(row.values_json);
         if(!current?.caseIds.includes(caseId)&&testCase.status!=='Active')fail('case_not_active',409,current);
-        if(v.state==='In Progress'&&current?.state!=='In Progress'&&!caseHasInstructions(testCase))fail('case_incomplete',409,current);
+        if(v.state==='In Progress'&&current?.state!=='In Progress'&&!caseHasInstructions(current?.caseSnapshots[caseId] ?? testCase))fail('case_incomplete',409,current);
       }
       if(current)db.prepare('UPDATE test_plans SET values_json=?,revision=?,updated_at=? WHERE id=?').run(JSON.stringify(v),revision,now,id);
       else db.prepare('INSERT INTO test_plans(id,values_json,revision,created_at,updated_at) VALUES(?,?,?,?,?)').run(id,JSON.stringify(v),revision,now,now);
