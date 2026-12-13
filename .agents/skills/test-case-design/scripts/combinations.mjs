@@ -39,11 +39,12 @@ function readModel(model) {
       'A constraint needs known factor levels and a reason.');
     return conditions;
   });
-  const groups = model.groups ?? (factors.length > 1 ? [{ factors, strength: 2 }] : []);
+  const { groups = factors.length > 1 ? [{ factors, strength: 2 }] : [] } = model;
+  check(Array.isArray(groups), 'Expected groups to be an array.');
   const requiredFactors = new Map(factors.map(factor => [JSON.stringify([factor]), [factor]]));
   const indices = new Map(factors.map((factor, index) => [factor, index]));
   for (const group of groups) {
-    const names = group.factors;
+    const names = group?.factors;
     check(Array.isArray(names) && new Set(names).size === names.length &&
       names.every(name => indices.has(name)) && Number.isInteger(group.strength) &&
       group.strength >= 1 && group.strength <= names.length, 'Invalid coverage group.');
