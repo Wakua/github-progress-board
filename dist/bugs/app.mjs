@@ -140,13 +140,20 @@ function closeReport() {
   const board=$('.board');if(board)board.scrollLeft=listPosition.boardX;
   // 詳細の更新で条件に合わなくなった報告には戻れないため、一覧の見出しを次の操作の起点にする。
   const active=$('#reports').querySelector('.active'),target=active??$('#list-heading');
+  // 列が変わった札だけ、元の横位置からはみ出す分を補う。ページの縦位置はこの後で戻す。
+  if(board&&active&&listPosition.boardStatus&&listPosition.boardStatus!==reports.find(item=>item.id===selected)?.status) {
+    active.scrollIntoView({inline:'nearest',block:'nearest'});
+  }
   target.focus?.({preventScroll:true});
   if(active)globalThis.scrollTo?.(listPosition.x,listPosition.y);
   else target.scrollIntoView({block:'start'});
 }
 async function openReport(id,move=true) {
   const request=++reportRequest,current=actor;
-  const position=move&&!$('#detail').classList.contains('mobile-open')?{x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0}:null;
+  const position=move&&!$('#detail').classList.contains('mobile-open')?{
+    x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0,
+    boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
+  }:null;
   const {report}=await api('reports/'+id);if(actor!==current||request!==reportRequest)return;
   if(position)listPosition=position;
   selected=id;renderList();
