@@ -35,3 +35,27 @@ export function counts(plan) {
 export function recorded(plan,kind,id) { return plan.results.filter(r=>(kind==='case'?r.caseId:r.envId)===id&&r.recordedAt!==null).length; }
 export function canDelete(plan) { return plan.state==='Draft'&&plan.results.every(r=>r.recordedAt===null); }
 export function completion(plan) { const c=counts(plan);return {blocked:plan.caseIds.length===0||c['Not Run']>0,warning:c.Failed+c.Blocked+c.Skipped+c.retest>0,counts:c}; }
+
+// 集計は保存されたケース・実施条件の組がそろっているときだけ表示する。
+export function planResultSummary(plan) {
+  const { caseIds, conditions, results } = plan;
+  if (!Array.isArray(caseIds) || !Array.isArray(conditions) || !Array.isArray(results)) return null;
+  if (!caseIds.length || !conditions.length || results.length !== caseIds.length * conditions.length) return null;
+  if (caseIds.some(id => !id) || conditions.some(condition => !condition?.id)) return null;
+  const cases = new Set(caseIds);
+  const environments = new Set(conditions.map(condition => condition.id));
+  const pairs = new Set();
+  let remaining = 0;
+  for (const result of results) {
+    if (!result || !cases.has(result.caseId) || !environments.has(result.envId) || !RESULT_STATES.includes(result.status)) return null;
+    const pair = result.caseId + ':' + result.envId;
+    if (pairs.has(pair)) return null;
+    pairs.add(pair);
+    if (result.status === 'Not Run') remaining++;
+  }
+  return {
+    breakdown: `${caseIds.length}ケース × ${conditions.length}条件`,
+    total: results.length,
+    remaining,
+  };
+}

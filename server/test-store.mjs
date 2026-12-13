@@ -6,7 +6,7 @@ import { invalidCase as invalid, normalizeCaseValues, object, requestToken } fro
 import { actOnCaseImport, createCaseImportSchema, listCaseImports, previewCaseImportUndo } from './test-case-import.mjs';
 import { TestStoreError } from './test-errors.mjs';
 import { evidenceNumber, retainMappingEvidence, validRequirements } from '../dist/testing/coverage-model.mjs';
-import { createPlanSchema, loadPlans, newPlan, readPlans, savePlan, recordPass } from './test-plan-store.mjs';
+import { createPlanSchema, loadPlans, newPlan, readPlans, savePlan, recordTestResult } from './test-plan-store.mjs';
 
 export { TestStoreError } from './test-errors.mjs';
 const coverageError = () => new TestStoreError(400, 'invalid_coverage');
@@ -138,7 +138,8 @@ export class TestStore {
     return requirements.map(item => item === previous ? { ...item, mappings } : item);
   }
   newPlan() { return newPlan(this.db); }
-  recordPass(input) { return recordPass(this.db, input); }
+  recordPass(input) { return recordTestResult(this.db, input, 'Passed'); }
+  recordFailure(input) { return recordTestResult(this.db, input, 'Failed'); }
   savePlan(input) { return savePlan(this.db,input); }
   listCaseImports() { return listCaseImports(this.db); }
   previewCaseImportUndo(id) { return previewCaseImportUndo(this.db, id); }
