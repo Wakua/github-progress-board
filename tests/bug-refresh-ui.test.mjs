@@ -58,6 +58,42 @@ test('タグの取得そのものに失敗しても、理由を添えた警告�
   assert.match(notice.text,/GitHubのタグは取得できませんでした/);assert.match(notice.text,/利用制限が解除されるまで待ってください/);assert.match(notice.text,/前回の結果を保持/);
   assert.equal(fx.button().disabled,false);
 });
+test('更新が429でタグの役割も読めないときは、両方の理由と前回の結果を保持したことを伝える',async()=>{
+  const fx=fixture({
+    tags:{status:429,value:{error:'GitHubの利用制限が解除されるまで待ってください。'}},
+    loadFailure:new Error('保存処理を完了できませんでした。'),
+    reports:{status:200,value:{reports:[row('failed'),row('ok','ok')]}}
+  });
+  fx.choose('#tags-filter','error');
+  await fx.click();
+  const notice=fx.notice();
+  assert.equal(notice.error,true);
+  assert.match(notice.text,/GitHubのタグは取得できませんでした。GitHubの利用制限が解除されるまで待ってください。/);
+  assert.match(notice.text,/前回の結果を保持しています。/);
+  assert.match(notice.text,/タグの役割を読み込めませんでした。保存処理を完了できませんでした。/);
+  assert.equal(fx.count(),'1 / 2件');
+  assert.equal(fx.button().disabled,false);
+});
+
+test('更新が200で一部のタグ取得と役割の読込が失敗しても、一覧の失敗件数と両方の理由が残る',async()=>{
+  const current=row('current'),old=row('old','error','qa/old-repository');
+  current.github.tags.error=old.github.tags.error='Issueが見つかりません。';
+  const fx=fixture({
+    tags:{status:200,value:{total:2,updated:1,failed:1}},
+    loadFailure:new Error('保存処理を完了できませんでした。'),
+    reports:{status:200,value:{reports:[current,old,row('ok','ok')]}}
+  });
+  fx.choose('#tags-filter','error');
+  await fx.click();
+  const notice=fx.notice();
+  assert.equal(notice.error,true);
+  assert.match(notice.text,/タグ取得失敗：2件。/);
+  assert.match(notice.text,/タグの役割を読み込めませんでした。保存処理を完了できませんでした。/);
+  assert.equal(notice.text.split('Issueが見つかりません。').length,2);
+  assert.equal(fx.count(),'2 / 3件');
+  assert.equal(fx.button().disabled,false);
+});
+
 test('GitHubの接続が無効なときは、タグを取得せず、報告だけを読み直す',async()=>{
   const fx=fixture({githubEnabled:false});await fx.click();
   assert.deepEqual(fx.calls.map(call=>call.route),['reports']);
