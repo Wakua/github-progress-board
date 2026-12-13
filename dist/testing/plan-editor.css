@@ -118,3 +118,22 @@
     flex-basis: 100%;
   }
 }
+
+.result-rates, .verdict-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.result-rates strong { color: #c5e0ff; font-size: 1.15rem; }
+.result-rates small { color: #becde1; white-space: nowrap; }
+.verdict-options { gap: 6px; margin-top: 14px; }
+.verdict-options button { font-size: .92rem; padding: 7px 10px; }
+.verdict-options [aria-pressed=true] { border-color: #a5c7ff; }
+#result-history article { padding: 10px; background: #111c2a; border-radius: 6px; margin: 8px 0; }
+#result-history p { margin: 4px 0; white-space: pre-wrap; }
+#modal { overflow-wrap: anywhere; }
+#correction-form label { display: block; margin-top: 12px; }
+.result-line .badge { white-space: normal; }
+
+.global-error pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }

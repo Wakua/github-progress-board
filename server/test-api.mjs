@@ -55,10 +55,11 @@ export async function handleTestApi(req, res, pathname, getStore) {
       send(201,getStore().newPlan()); return;
     }
     if (pathname === '/api/testing/plans' && req.method === 'PUT') { const body = await readJson(req); send(200,getStore().savePlan(body)); return; }
-    if (pathname === '/api/testing/plan-results/pass' || pathname === '/api/testing/plan-results/fail') {
+    if (/^\/api\/testing\/plan-results\/(pass|fail|other|correct)$/.test(pathname)) {
       if (req.method !== 'PUT') throw new TestStoreError(405, 'invalid_request');
       const input = await readJson(req);
-      send(200, pathname.endsWith('/fail') ? getStore().recordFailure(input) : getStore().recordPass(input));
+      const action = {pass:'recordPass', fail:'recordFailure', other:'recordOther', correct:'correctResult'}[pathname.split('/').at(-1)];
+      send(200, getStore()[action](input));
       return;
     }
     throw new TestStoreError(['/api/testing/cases','/api/testing/case-ids','/api/testing/plans','/api/testing/plan-ids'].includes(pathname) ? 405 : 404, 'invalid_request');
