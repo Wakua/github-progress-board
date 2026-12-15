@@ -157,3 +157,26 @@ test('commit failure rolls back both import and plan; retry creates each case on
   assert.equal(store.actOnCaseImport(request).added,1);
   assert.deepEqual(currentPlan(store,plan.id).caseIds,[base.id,'TC-2']);
 });
+
+test('同じ取込を取り消して再起動しても実施済みの訂正前後・訂正者・時刻を保持する',t=>{
+ const f=fixture(t),store=f.store;
+ const draft=save(store,proposal(store,[]));
+ const {id}=store.actOnCaseImport(importRequest([active('取消を確認'),active('未実施の確認')],draft.id));
+ const plan=save(store,{...currentPlan(store,draft.id),state:'In Progress'});
+ const input={planId:plan.id,caseId:plan.caseIds[0],envId:'windows',revision:plan.revision,performer:'佐藤',requestId:'first'};
+ const failed=store.recordFailure({...input,actual:'予約が残った',comment:'A-101'});
+ const fixed=store.correctResult({...input,revision:failed.revision,corrector:'田中',status:'Passed',requestId:'correction'});
+ const preview=store.previewCaseImportUndo(id);
+ assert.equal(preview.kept,1);
+ assert.equal(preview.count,1);
+ store.actOnCaseImport({action:'undo',id,token:preview.token,requestId:'undo'});
+ const restored=currentPlan(f.restart(),plan.id);
+ assert.deepEqual(restored.caseIds,[input.caseId]);
+ assert.deepEqual(restored.results,[fixed.results[0]]);
+ assert.deepEqual(restored.caseSnapshots,fixed.caseSnapshots);
+ const history=p=>p.history.filter(h=>h.after?.caseId===input.caseId && h.after.envId===input.envId);
+ assert.equal(history(fixed).length,2);
+ assert.deepEqual(history(restored),history(fixed));
+ assert.equal(history(restored)[0].corrector,'田中');
+ assert.equal(history(restored)[0].before.actual,'予約が残った');
+});

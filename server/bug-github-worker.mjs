@@ -30,11 +30,18 @@ export class GitHubWorker {
   }
   cooldown() {return this.store.db.prepare('SELECT cooldown_until FROM github_runtime WHERE id=1').get().cooldown_until;}
   rememberRate(error,attempt=1) {
+    // 保存済みの待ち時間で送信を見送った場合は、期限を延ばさない。
+    if(error instanceof BugError&&error.status===429)return this.cooldown();
     const time=retryTime(error,this.clock(),attempt);
     if(time)this.store.db.prepare('UPDATE github_runtime SET cooldown_until=max(cooldown_until,?) WHERE id=1').run(time);
     return time;
   }
   requireAvailable() {if(this.cooldown()>this.clock())throw new BugError(429,'GitHubの利用制限が解除されるまで待ってください。');}
+  // 実際の応答を受けた時点で期限を保存し、呼び出し元には待機中と同じエラーを返す。
+  rateHandler(attempt=1) {
+    return error=>this.rememberRate(error,attempt)?new BugError(429,this.safeError(error)):error;
+  }
+  pageOptions(createdAfter,attempt) {return {createdAfter,beforePage:()=>this.requireAvailable(),mapFailure:this.rateHandler(attempt)};}
   wake() {
     if(this.stopped||this.timer)return;
     this.timer=setTimeout(()=>{this.timer=null;this.serialize(()=>this.processOne()).catch(()=>{}).finally(()=>this.wakeIfPending());},1000);
@@ -74,7 +81,7 @@ export class GitHubWorker {
     try {
       const input=this.payload(row.report_id);
       // 古いバックアップの復元などで、作成済みのIssueが未登録に戻っていることがある。作成の前に必ず探す。
-      const existing=await this.client.findIssues(this.marker(row.report_id),{createdAfter:this.reportCreatedAt(row.report_id)});
+      const existing=await this.client.findIssues(this.marker(row.report_id),this.pageOptions(this.reportCreatedAt(row.report_id),row.attempts));
       if(existing.length>1) {
         this.store.db.prepare("UPDATE registration_queue SET state='unknown',error='同じ識別子のIssueが複数あります。',checked_at=?,candidates=?,revision=revision+1 WHERE report_id=?").run(this.clock(),JSON.stringify(existing.map(issue=>({number:issue.number,url:issue.html_url}))),row.report_id);
         return;
@@ -83,11 +90,12 @@ export class GitHubWorker {
       if(existing.length===1)issue=validateIssue(existing[0],this.client.repository);
       else {
         // タグの確認は読み取りだけで、作成要求を送る前に済ませる。失敗したときは、Issueを作らない。
-        const labels=await this.categoryNames(row.report_id);
+        const labels=await this.categoryNames(row.report_id,row.attempts);
+        this.requireAvailable();
         // 待ち時間は、探索の長さを含めず、作成要求を送る直前から数える。
         this.store.db.prepare('UPDATE registration_queue SET attempted_at=? WHERE report_id=?').run(this.clock(),row.report_id);
         sent=true;
-        issue=validateIssue(await this.client.createIssue(input.title,input.body,labels),this.client.repository);
+        issue=validateIssue(await this.client.createIssue(input.title,input.body,labels,this.rateHandler(row.attempts)),this.client.repository);
       }
       if(!issue.body.startsWith(this.marker(row.report_id)+'\n'))throw new GitHubFailure('作成結果の識別子を確認できません。',{uncertain:true});
       this.link(row.report_id,issue);
@@ -108,7 +116,7 @@ export class GitHubWorker {
   // 保留したカテゴリのタグのうち、GitHubに同じidで存在するものの名前を返す。作成の要求に含める。
   // GitHubは、存在しない名前を指定されると、新しいタグを作って付ける（実際のGitHubで確認した）。名前の変更や削除で作ってしまわないよう、idが一致するタグだけを送る。
   // 名前は、取得済みの報告に付いているタグの最後の名前。見つからないタグは送らない（作成後の確認で、付いていないことが分かる）。
-  async categoryNames(id) {
+  async categoryNames(id,attempt) {
     const ids=this.store.categoryIdsOf(id);
     if(!ids.length)return [];
     const names=new Map(this.store.tagRoles().tags.map(tag=>[tag.id,tag.name]));
@@ -117,7 +125,8 @@ export class GitHubWorker {
       const name=names.get(tagId);
       if(!name)continue;
       try {
-        const label=await this.client.getLabel(name);
+        this.requireAvailable();
+        const label=await this.client.getLabel(name,this.rateHandler(attempt));
         if(label.id===tagId)found.push(label.name);
       } catch(error) {
         if(!(error instanceof GitHubFailure&&error.status===404))throw error;
@@ -144,7 +153,7 @@ export class GitHubWorker {
     const row=this.row(id);
     try {
       this.requireAvailable();
-      const issue=await this.client.getIssue(row.issue_number);
+      const issue=await this.client.getIssue(row.issue_number,this.rateHandler());
       if(issue.number!==row.issue_number)throw new GitHubFailure('関連付けたIssueと一致しません。');
       this.saveLabels(id,validateLabels(issue.labels));
     } catch(error) {
@@ -152,7 +161,7 @@ export class GitHubWorker {
       this.markLabelError(id,this.safeError(error));
     }
   }
-  // タグの一括取得同士は順番を保つ。通信は登録の列を占有せず、DBの確認と反映だけをその列で行う。
+  // タグの一括取得同士は順番を保つ。通信は登録の列を占有せず、登録情報の確認と反映だけをその列で行う。
   refreshAllLabels(actor) {
     const result=this.labelTail.then(()=>this.refreshAllLabelsInOrder(actor));
     this.labelTail=result.catch(()=>{});return result;
@@ -185,10 +194,13 @@ export class GitHubWorker {
     });
     if(!rows.length)return{total:0,updated:0,failed:0};
     let issues;
-    try {issues=await this.client.listIssues({createdAfter:rows.reduce((oldest,row)=>row.created_at<oldest?row.created_at:oldest,rows[0].created_at)});}
+    const oldest=rows.reduce((date,row)=>row.created_at<date?row.created_at:date,rows[0].created_at);
+    try {issues=await this.client.listIssues(this.pageOptions(oldest));}
     catch(error) {
+      // 進行中の登録が次の要求を送る前に、登録の列を待たずに期限を共有する。
+      this.rememberRate(error);
       return this.serialize(()=>{
-        this.store.assertActive(actor);this.rememberRate(error);
+        this.store.assertActive(actor);
         return this.applyLabelResults(rows,new Map(rows.map(row=>[row.report_id,{error:this.safeError(error)}])));
       });
     }
@@ -205,13 +217,14 @@ export class GitHubWorker {
     for(const [index,row] of [...missing.slice(start),...missing.slice(0,start)].entries()) {
       if(index>=labelFallbackLimit){results.set(row.report_id,{error:'一覧に載らなかったため、今回は取得していません。もう一度「更新」してください。'});continue;}
       try {
-        const unchanged=await this.serialize(()=>{this.store.assertActive(actor);this.requireAvailable();return this.currentLabelRow(row)?.revision===row.revision;});
+        const unchanged=await this.serialize(()=>{this.store.assertActive(actor);return this.currentLabelRow(row)?.revision===row.revision;});
         if(!unchanged)continue;
-        const issue=await this.client.getIssue(row.issue_number);
+        this.requireAvailable();
+        const issue=await this.client.getIssue(row.issue_number,this.rateHandler());
         if(issue.number!==row.issue_number)throw new GitHubFailure('関連付けたIssueと一致しません。');
         results.set(row.report_id,{labels:validateLabels(issue.labels)});
       } catch(error) {
-        await this.serialize(()=>this.rememberRate(error));
+        this.rememberRate(error);
         results.set(row.report_id,{error:this.safeError(error)});
       }
     }
@@ -236,8 +249,8 @@ export class GitHubWorker {
       let candidates;
       // 照合時刻は読み取りを始めた時刻にする。一覧への反映の遅れを、読み取りの後ではなく前から数える。
       const checkedAt=this.clock();
-      try{candidates=await this.client.findIssues(this.marker(id),{createdAfter:this.reportCreatedAt(id)});}
-      catch(error){this.rememberRate(error);throw new BugError(503,this.safeError(error));}
+      try{candidates=await this.client.findIssues(this.marker(id),this.pageOptions(this.reportCreatedAt(id)));}
+      catch(error){throw new BugError(this.rememberRate(error)?429:503,this.safeError(error));}
       if(candidates.length===1) {this.link(id,validateIssue(candidates[0],this.client.repository));await this.refreshLabelsInternal(id);}
       else this.store.db.prepare('UPDATE registration_queue SET checked_at=?,candidates=?,revision=revision+1 WHERE report_id=?').run(checkedAt,JSON.stringify(candidates.map(issue=>({number:issue.number,url:issue.html_url}))),id);
       return this.store.getReport(actor,id);

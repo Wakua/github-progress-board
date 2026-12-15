@@ -2,6 +2,7 @@ import { ganttProjects, releaseGanttModel } from './release-gantt-model.mjs';
 import { releaseGoalGroups } from './gantt-groups.mjs';
 import { releasePlanGantt } from './release-plan-gantt.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
+import { addGanttExport } from './gantt-export.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 import { githubPlan, milestoneSources } from './github-planning.mjs';
 import { releaseLifecycle } from './release-lifecycle.mjs';
@@ -175,9 +176,11 @@ export function createReleaseGantt(root) {
       if (!fold.known.has(group.key)) { fold.known.add(group.key); fold.parents.add(group.key); }
     }
     const releaseTasks = overview ? plan.tasks : selected.tasks;
-    controller = mountGanttChart(card,model.input,model.result,milestone,{ arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
-      scale:selection.scales[milestone.key], onScale:scale=>{selection.scales[milestone.key]=scale;},
-      onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } });
+    const chartOptions = { arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
+      scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },
+      onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } };
+    controller = mountGanttChart(card, model.input, model.result, milestone, chartOptions);
+    addGanttExport(card, model.input, model.result, milestone, chartOptions);
     mountedRelease = view;
     if (previous) controller.restore(previous);
   }

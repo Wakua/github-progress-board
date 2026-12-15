@@ -319,4 +319,14 @@ toggle.addEventListener('click',async()=>{
   if (view==='history') {view='source';message(notice);render();content.querySelector('textarea').focus();} else await showHistory();
 });
 
+const params = new URLSearchParams(location.search);
+const requirement = params.get('requirement');
+const importId = params.get('import');
+if (requirement) {
+  document.querySelector('.case-navigation').prepend(element('a', '点検していた要求に戻る', {
+    href: '/testing/coverage.html?requirement=' + encodeURIComponent(requirement) + '#cases',
+  }));
+}
 render();
+if (importId && /^[1-9][0-9]{0,14}$/.test(importId)) void showHistory(importId);
+else toggle.disabled = false;
