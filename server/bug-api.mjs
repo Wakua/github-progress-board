@@ -53,11 +53,31 @@ export function recoverIncompleteUploads(store) {
     if (!existsSync(store.filePath(row.id))) store.db.prepare("UPDATE attachments SET state='missing' WHERE id=?").run(row.id);
   }
 }
+// 起動中は uploading に送信中の添付も含まれる。後始末が失敗したものだけを保存先ごとに覚える。
+const failedDiscards = new WeakMap();
+async function discardUpload(store,id,file) {
+  await unlink(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  store.discardIncomplete(id);
+}
+
+async function retryDiscards(store) {
+  const pending = failedDiscards.get(store);
+  if (!pending?.size) return;
+  for (const [id,file] of [...pending]) {
+    try {
+      await discardUpload(store,id,file);
+      pending.delete(id);
+    } catch {
+      // 削除できない間は予約を残し、他の添付は残りの枠で受け付ける。
+    }
+  }
+}
 async function upload(request,store,actor,reportId) {
   const length = request.headers['content-length'];
   if (typeof length !== 'string' || !/^\d+$/.test(length)) throw new BugError(411,'ファイル容量を指定してください。');
   let name;
   try { name = decodeURIComponent(request.headers['x-file-name'] || ''); } catch { throw new BugError(400,'ファイル名を確認してください。'); }
+  await retryDiscards(store);
   const file = store.reserveAttachment(actor,reportId,{name,size:Number(length),type:request.headers['x-file-type'] || ''});
   const temporary = store.filePath(file.id,true), final = store.filePath(file.id);
   const hash = createHash('sha256'); let received = 0, moved = false;
@@ -72,8 +92,13 @@ async function upload(request,store,actor,reportId) {
     await rename(temporary,final); moved = true;
     return store.finishAttachment(file.id,hash.digest('hex'),actor);
   } catch (error) {
-    await unlink(moved ? final : temporary).catch(failure => { if (failure.code !== 'ENOENT') throw failure; });
-    store.discardIncomplete(file.id);
+    const target = moved ? final : temporary;
+    try { await discardUpload(store,file.id,target); }
+    catch (failure) {
+      if (!failedDiscards.has(store)) failedDiscards.set(store,new Map());
+      failedDiscards.get(store).set(file.id,target);
+      throw failure;
+    }
     throw error;
   }
 }
