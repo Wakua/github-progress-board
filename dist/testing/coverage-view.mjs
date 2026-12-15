@@ -1,5 +1,6 @@
 import { checkRequirement, describeCombination, methodNames, numberedEvidence, resultsFor } from './coverage-model.mjs';
 import { statusNames } from './plan-model.mjs';
+import { resultBodyState } from './result-context.mjs';
 import { createCaseRepository } from './repository.mjs';
 
 const repository = createCaseRepository();
@@ -64,6 +65,7 @@ const selectedRequirement = () => snapshot.requirements.find(item => item.id ===
 const reqHref = id => '/testing/coverage.html?requirement=' + encodeURIComponent(id);
 const caseHref = (caseId, id) => '/testing/?case=' + encodeURIComponent(caseId) + '&requirement=' + encodeURIComponent(id);
 const planHref = id => '/testing/plans.html?plan=' + encodeURIComponent(id) + '&requirement=' + encodeURIComponent(selected);
+const linkedCheck = () => new URLSearchParams(location.search).get('combination');
 
 function changeSelection(id, focus) {
   selected = id;
@@ -82,7 +84,9 @@ async function load() {
     render();
     status.textContent = '';
     addRequirement.disabled = false;
-    if (location.hash === '#cases') $('#cases')?.focus();
+    const target = linkedCheck() && document.getElementById(rowId(linkedCheck()));
+    if (target) target.focus();
+    else if (location.hash === '#cases') $('#cases')?.focus();
   } catch (error) {
     status.textContent = '';
     $('#load-error [role="alert"]').textContent = error.message;
@@ -402,20 +406,29 @@ function renderResult(result) {
     link(result.planId + ' ' + result.plan, planHref(result.planId)), ' · ',
     result.version ? '版 ' + result.version : '版未設定', ' · ', environment);
 }
+function renderResults(testCase) {
+  const groups = { current: [], previous: [], unknown: [] };
+  for (const result of resultsFor(snapshot.plans, testCase.id)) {
+    groups[resultBodyState(result, testCase)].push(result);
+  }
+  return [
+    p('実施結果', 'quiet'),
+    groups.current.length ? list(groups.current.map(renderResult))
+      : p(groups.previous.length || groups.unknown.length ? '現行本文の結果なし' : '結果未登録', 'quiet'),
+    ...(groups.previous.length ? [p('旧本文の結果・実施予定', 'quiet'), list(groups.previous.map(renderResult))] : []),
+    ...(groups.unknown.length ? [p('記録時の本文不明', 'quiet'), list(groups.unknown.map(renderResult))] : []),
+  ];
+}
 function renderLink(requirement, item, check, current) {
   const testCase = current.testCase;
   const importId = snapshot.hiddenImports[current.caseId];
   const caseName = current.caseId + (testCase ? ' ' + testCase.title : '');
-  const results = testCase ? resultsFor(snapshot.plans, testCase.id) : [];
   const content = stack(
     node('header', {}, testCase ? link(caseName, caseHref(testCase.id, requirement.id)) : node('strong', {}, caseName),
       ...(current.state === '対応あり' || current.state === check.state ? [] : [node('span', { class: 'issue' }, importId ? '取込の取り消しで非表示' : current.state)])),
     ...(importId ? [link('このケースの取込履歴を開く', '/testing/import.html?import=' + importId
       + '&requirement=' + encodeURIComponent(requirement.id))] : []),
-    ...(testCase ? [
-      p('実施結果', 'quiet'),
-      results.length ? list(results.map(renderResult)) : p('結果未登録', 'quiet'),
-    ] : []),
+    ...(testCase ? renderResults(testCase) : []),
     disclosure('evidence-' + check.key + current.caseId, '対応づけた手順・期待結果',
       p('手順　' + (current.step || '未入力')), p('期待結果　' + (current.expected || '未入力'))),
     ...(!check.withheld ? [actions(
@@ -468,6 +481,11 @@ function paged(values, renderItem, className = 'rows') {
   append(false);
   return shown;
 }
+function prioritizeLinkedCheck(checks) {
+  const key = linkedCheck();
+  const target = key && checks.find(check => check.key === key);
+  return target ? [target, ...checks.filter(check => check !== target)] : checks;
+}
 function renderPolicy(requirement, item) {
   const { policy } = item;
   const textFor = values => conditionText(requirement, values);
@@ -498,9 +516,9 @@ function renderPolicy(requirement, item) {
   if (excluded.length) part.append(disclosure('excluded-' + policy.id, '抜き取り対象外 ' + excluded.length + ' 組',
     p(policy.risk), paged(excluded, values => p(textFor(values)), 'stack')));
   const gapsFirst = [...rows].sort((left, right) => Number(left.covered) - Number(right.covered));
-  part.append(paged(gapsFirst, check => renderCheck(requirement, item, check)));
+  part.append(paged(prioritizeLinkedCheck(gapsFirst), check => renderCheck(requirement, item, check)));
   if (withheld.length) part.append(disclosure('withheld-' + policy.id, '設計保留 ' + withheld.length + ' 組',
-    paged(withheld, check => renderCheck(requirement, item, check))));
+    paged(prioritizeLinkedCheck(withheld), check => renderCheck(requirement, item, check))));
   return part;
 }
 function renderAnalysis(requirement, design) {
@@ -583,8 +601,10 @@ function render() {
             p('期待結果'), node('pre', {}, item.expected || '未入力'))))))] : []),
     ),
   );
+  const checkId = linkedCheck() && rowId(linkedCheck());
+  const linkedDetails = checkId && document.getElementById(checkId)?.closest('details');
   for (const element of detail.querySelectorAll('details')) element.open = open.has(element.dataset.key)
-    || (requirement.factors.length === 0 && element.dataset.key === 'factors');
+    || element === linkedDetails || (requirement.factors.length === 0 && element.dataset.key === 'factors');
 }
 
 addRequirement.onclick = () => editRequirement();

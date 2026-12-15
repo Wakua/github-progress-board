@@ -137,3 +137,23 @@
 .result-line .badge { white-space: normal; }
 
 .global-error pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+
+.record-context { margin: 16px 0; overflow-wrap: anywhere; }
+.record-body { border-block: 1px solid #40516a; }
+.record-body summary { padding: 10px 0; cursor: pointer; color: #c6dbff; }
+.record-context h3 { font-size: 1rem; margin: 16px 0 6px; }
+.related-requirements { display: grid; gap: 6px; color: #c3cfe0; }
+.related-requirements a {
+ display: grid;
+ gap: 3px;
+ padding: 10px 12px;
+ border: 1px solid #40516a;
+ border-radius: 6px;
+ color: #b5d1ff;
+ background: #111c2a;
+ text-decoration: none;
+}
+.related-requirements strong { text-decoration: underline; text-underline-offset: 3px; }
+.related-requirements span { color: #dbe5f5; font-size: .93rem; }
+.related-requirements a:hover { border-color: #b5d1ff; }
+.related-requirements a:focus-visible { outline: 2px solid #a5c7ff; outline-offset: 2px; }

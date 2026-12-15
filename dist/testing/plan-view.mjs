@@ -4,6 +4,7 @@ import {createPlanSession} from './plan-session.mjs';
 import {canExportPlan,exportPlan,planExportUnavailable} from './plan-export.mjs';
 import {mountCaseEditor} from './case-view.mjs';
 import {createCaseRepository} from './repository.mjs';
+import {relatedRequirements,resultBodyState} from './result-context.mjs';
 const planRepository=createPlanRepository();
 const session=createPlanSession(planRepository);
 let cases=[],busy=false,loadError=null,saveError=null,retryAction=null;
@@ -417,8 +418,7 @@ function openPassDialog(plan, caseId, envId) {
   const destination = nextId
     ? `合格後 → ${esc(nextId)}　${esc(executionCase(active,nextId).title)}`
     : '合格後はこのケースに留まります';
-  const instructions = [['目的',tc.purpose], ['事前条件',tc.preconditions], ['手順',tc.steps], ['期待結果',tc.expected], ['事後処理',tc.cleanup]]
-    .filter(([,value]) => value).map(([label,value]) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join('');
+  const instructions = instructionFields(tc);
   modal.innerHTML = `<h2 id="dialog-title" tabindex="-1">${esc(tc.title)}</h2>
    <p>${esc(id)} · ${esc(condition)}</p><dl class="run-instructions">${instructions}</dl>
    ${complete ? '<p role="status">合格を保存しました。</p><button data-close>閉じる</button>' :
@@ -516,6 +516,52 @@ function openPassDialog(plan, caseId, envId) {
  showDialog('結果を入力', '', () => draw(plan, caseId));
 }
 
+function instructionFields(tc) {
+ return [['目的',tc.purpose], ['事前条件',tc.preconditions], ['手順',tc.steps], ['期待結果',tc.expected], ['事後処理',tc.cleanup]]
+  .filter(([,value]) => value).map(([label,value]) => `<dt>${label}</dt><dd>${esc(value)}</dd>`).join('');
+}
+
+function recordContext(saved) {
+ const body = saved
+  ? `<details class="record-body"><summary>記録時のケース本文</summary>
+     <dl class="run-instructions">${instructionFields(saved)}</dl></details>`
+  : '<p>記録時の本文不明</p>';
+ return `<section class="record-context">
+  ${body}
+  <h3>現在の関連要求</h3>
+  <div class="related-requirements" role="status">取得中…</div>
+ </section>`;
+}
+
+async function loadRelatedRequirements(id,saved) {
+ const panel = modal.querySelector('.related-requirements');
+ try {
+  const snapshot = await createCaseRepository().loadCoverage();
+  // 別の記録や訂正画面に切り替えた後は、前の応答を表示しない。
+  if (!modal.open || !panel.isConnected) return;
+  if (saved) {
+   const live = snapshot.cases.find(tc=>tc.id===id);
+   const state = live ? resultBodyState({caseSnapshot:saved,caseHasRecord:true},live) : 'unknown';
+   const summary = modal.querySelector('.record-body summary');
+   if (state === 'previous') summary.append(' · 旧本文での結果');
+   if (state === 'unknown') summary.append(' · 現行本文と照合できません');
+  }
+  const related = relatedRequirements(snapshot,id);
+  if (!related.length) {
+   panel.textContent = '対応なし';
+   return;
+  }
+  panel.innerHTML = related.map(({requirementId,requirementTitle,combination,state,href}) =>
+   `<a href="${esc(href)}"><strong>${esc(requirementId)}　${esc(requirementTitle)}</strong>
+     <span>${esc(combination)} · ${esc(state)}</span></a>`).join('');
+  panel.onclick = event => {
+   if (event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) modal.close();
+  };
+ } catch {
+  if (modal.open && panel.isConnected) panel.textContent = '関連要求を取得できませんでした。';
+ }
+}
+
 function showRecord(plan,id,envId) {
  clearNotice();
  const r = plan.results.find(row => row.caseId === id && row.envId === envId);
@@ -529,15 +575,20 @@ function showRecord(plan,id,envId) {
    ${r.comment ? `<dt>コメント</dt><dd>${esc(r.comment)}</dd>` : ''}
    <dt>実施者</dt><dd>${esc(r.performer)} · ${esc(localTime(r.date))}</dd>
   </dl>
+  ${recordContext(plan.caseSnapshots?.[id])}
   ${changes.length ? `<section id="result-history"><h3>訂正履歴</h3>
    ${changes.map(h=>`<article><small>${esc(localTime(h.at))} · 訂正者 ${esc(h.corrector)}</small>
    <p>訂正前　${esc(verdict(h.before))}</p><p>訂正後　${esc(verdict(h.after))}</p></article>`).join('')}</section>` : ''}
   <div class="actions">${editable ? '<button id="correct-result">結果を訂正</button>' : ''}<button data-close>閉じる</button></div>`;
- if (!modal.open) showDialog(title,content);
+ if (!modal.open) {
+  showDialog(title,content);
+  el('dialog-title').tabIndex = -1;
+ }
  else {
   modal.innerHTML = `<h2 id="dialog-title" tabindex="-1">${title}</h2>${content}`;
   modal.querySelector('[data-close]').onclick = () => modal.close();
  }
+ loadRelatedRequirements(id,plan.caseSnapshots?.[id]);
  on('correct-result','click',()=>editResult(plan,r,condition));
  focus('dialog-title');
 }

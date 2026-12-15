@@ -4,6 +4,7 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { startCoverageFixture } from './test-design-coverage-preview.mjs';
+import { startResultContextFixture } from './test-result-context-preview.mjs';
 
 const home = '/testing/';
 const button = (page, name) => page.getByRole('button', { name, exact: true });
@@ -419,4 +420,106 @@ test('Webの新規登録が会員では成立しても、制約追加後のゲ�
   assert.equal(await modal.getByLabel('この条件を確かめる期待結果の記述').inputValue(), prior.expected);
   await page.keyboard.press('Escape');
   await modal.waitFor({ state: 'hidden' });
+});
+
+test('通常の結果から選んだ要求と組に進み、旧本文と本文不明を現行の結果から分ける', async t => {
+  const fixture = await startResultContextFixture();
+  t.after(() => fixture.close());
+  const modulePath = process.env.PLAYWRIGHT_MODULE;
+  const { chromium } = await import(modulePath ? pathToFileURL(resolve(modulePath)).href : 'playwright');
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+  t.after(() => browser.close());
+  const context = await browser.newContext({ viewport: { width: 800, height: 900 }, colorScheme: 'light' });
+  await context.route('**/*', route => route.request().url().startsWith(fixture.url + '/')
+    ? route.continue() : route.abort());
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(7000);
+  const resultScreens = process.env.RESULT_CONTEXT_SCREEN_DIR;
+  const screenshot = async name => {
+    if (resultScreens) await page.screenshot({ path: join(resultScreens, name), type: 'jpeg', quality: 65 });
+  };
+
+  const plansHome = fixture.url + '/testing/plans.html';
+  await page.goto(plansHome);
+  await page.locator('#plan-' + fixture.earlier.id).click();
+  assert.equal(await page.getByRole('link', { name: '点検していた要求に戻る' }).count(), 0);
+  await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
+  const modal = page.locator('#modal');
+  const related = modal.locator('.related-requirements a');
+  await related.nth(1).waitFor();
+  assert.deepEqual((await related.allInnerTexts()).map(item => item.match(/R-\d+/)[0]), ['R-01', 'R-03']);
+  await modal.locator('.record-body summary').press('Enter');
+  await text(modal, '1. AとBは取り消されない。\n2. 下書き計画にCが残る。').waitFor();
+  await screenshot('after-01-result-requests.jpg');
+  const target = related.filter({ hasText: 'R-03' });
+  await target.press('Enter');
+  const req = page.locator('#requirement-title');
+  await req.filter({ hasText: 'R-03' }).waitFor();
+  const row = page.locator('[id="check-scenario|condition=example"]');
+  await row.and(page.locator(':focus')).waitFor();
+  await text(row, '取消前の条件＝実施条件がない別計画にCを追加').waitFor();
+
+  async function checkGroups() {
+    const listAfter = label => text(row, label).locator('xpath=following-sibling::ul[1]');
+    const current = listAfter('実施結果');
+    const previous = listAfter('旧本文の結果・実施予定');
+    const unknown = listAfter('記録時の本文不明');
+    await text(current, '合格').waitFor();
+    await text(previous, '不合格').waitFor();
+    await text(previous, '未実施').waitFor();
+    await text(unknown, '不合格').waitFor();
+    assert.equal(await current.locator('li').count(), 1);
+    assert.equal(await previous.locator('li').count(), 2);
+    assert.equal(await unknown.locator('li').count(), 1);
+    assert.match(await current.innerText(), /12月15日の取消確認/);
+    assert.match(await previous.innerText(), /12月10日の取消確認/);
+    assert.match(await unknown.innerText(), /引継ぎデータの取消確認/);
+  }
+  await checkGroups();
+  await page.reload();
+  await row.and(page.locator(':focus')).waitFor();
+  await checkGroups();
+  await screenshot('after-02-result-body-groups.jpg');
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.reload();
+  await row.and(page.locator(':focus')).waitFor();
+  await checkGroups();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await screenshot('after-03-result-body-narrow.jpg');
+
+  await page.goto(plansHome);
+  await page.locator('#plan-' + fixture.legacy.id).click();
+  await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
+  await text(modal, '記録時の本文不明').waitFor();
+  assert.equal(await modal.locator('.record-body').count(), 0);
+  await related.nth(1).waitFor();
+  await screenshot('after-04-result-legacy.jpg');
+
+  const api = fixture.url + '/api/testing/coverage';
+  const loaded = await page.request.get(api, { headers: { 'x-test-client': '1' } });
+  const design = await loaded.json();
+  const levels = Array.from({ length: 30 }, (_, i) => ({ id: 'v' + i, name: '水準' + i, pending: false }));
+  const paged = {
+    ...design.requirements[0], id: 'R-PAGED', title: '25件を超える点検の架空データ',
+    factors: [
+      { id: 'a', name: '要因A', levels },
+      { id: 'b', name: '要因B', levels: [{ id: 'fixed', name: '固定', pending: false }] },
+    ],
+    policies: [{ ...design.requirements[0].policies[0], method: 'pairwise', factors: ['a', 'b'], values: {} }],
+    mappings: [{ ...design.requirements[0].mappings[0], key: 'scenario|a=v29,b=fixed' }],
+  };
+  const response = await page.request.put(api, {
+    headers: { 'x-test-client': '1', origin: fixture.url },
+    data: { revision: design.revision, requirements: [...design.requirements, paged] },
+  });
+  assert.equal(response.ok(), true);
+  await button(modal, '閉じる').click();
+  await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
+  await related.filter({ hasText: 'R-PAGED' }).press('Enter');
+  const last = page.locator('[id="check-scenario|a=v29,b=fixed"]');
+  await last.and(page.locator(':focus')).waitFor();
+  await text(last, '要因A＝水準29 ／ 要因B＝固定').waitFor();
+  assert.deepEqual(errors, []);
 });
