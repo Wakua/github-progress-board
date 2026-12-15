@@ -61,6 +61,7 @@ npm run check
 | [テストケースの登録・編集](docs/test-case-editor.md) | ローカルDBへのケース保存、カテゴリ絞込み、競合時の操作 |
 | [要求とテストの点検](docs/test-design-coverage.md) | 要因・水準と必要な組を、保存済みのケース・結果と照合 |
 | [テストケース作成の方針](docs/test-case-design.md) | テストレベルごとの対象、良いケースの基準、観点から組み合わせを絞ってケースを導く手順 |
+| [要求からテスト結果までの設計手順](docs/test-process.md) | 要求ごとの検証の深さ、ケース、結果、次の確認を決める手順 |
 | [バグ報告](docs/bug-reporting.md) | 報告の初期設定、GitHub登録、修正版の確認 |
 
 ## ライセンス
