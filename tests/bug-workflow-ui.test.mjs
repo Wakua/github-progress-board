@@ -9,7 +9,7 @@ import * as view from '../dist/bugs/view.mjs';
 // 実際の画面のコードの「対応状況と次の操作」の帯を、擬似DOMと偽のAPIで動かし、入力欄の開き方と送信を検証する。
 const report=(overrides={})=>({id:'r1',title:'予約一覧が更新されない',status:'received',revision:3,targetVersion:'',developerNote:'',isOwn:true,...overrides});
 
-function fixture({role='admin',shared=false,fail=null}={}) {
+function fixture({role='admin',shared=false,fail=null,loadRoles=async()=>null}={}) {
   const requests=[];
   const {node,document}=createBugDom();
   Object.defineProperty(node('#report-form'),'elements',{value:{files:{}}});
@@ -21,12 +21,13 @@ function fixture({role='admin',shared=false,fail=null}={}) {
     return{ok:true,status:200,json:async()=>({matchesTarget:true})};
   };
   const panel=createFilterPanelStub();
-  const context=vm.createContext({...view,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:async()=>null,tags:()=>[]}),document,fetch,URL,location:{href:'http://127.0.0.1:4327/bugs/'},crypto:{randomUUID:()=>'request-1'},
+  const context=vm.createContext({...view,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:loadRoles,tags:()=>[]}),document,fetch,URL,location:{href:'http://127.0.0.1:4327/bugs/'},crypto:{randomUUID:()=>'request-1'},
     setTimeout:()=>0,clearTimeout(){}});
   loadBugApp(context);
   vm.runInContext('actor={id:"local-shared",role:"'+role+'",shared:'+shared+',github:{enabled:false}};',context);
   return {
-    document,requests,notice:()=>node('#notice').textContent,
+    setFailure:value=>{fail=value;},
+    document,requests,notice:()=>node('#notice').textContent,warning:()=>node('#notice').classList.contains('error'),
     build:value=>{context.__report=value;return vm.runInContext('renderWorkflow(__report)',context);}
   };
 }
@@ -42,6 +43,45 @@ test('受付済みと対応中は、入力欄を閉じたまま、ボタン1回�
     await named(box,label).onclick();
     assert.deepEqual(fx.requests,[{route:'reports/r1/status',body:{targetVersion:'QA-1',developerNote:'調査中です。',revision:3,requestId:'request-1'}}]);
     assert.equal(fx.notice(),'対応状況を更新しました。');
+  }
+});
+test('対応状況を保存した後で役割を読めないときは、保存成功と警告を併記し、次の保存で読めたら警告を消す',async()=>{
+  let failure=new Error('分類の設定に接続できません。');
+  const fx=fixture({loadRoles:async()=>failure});
+  await named(fx.build(report({status:'working'})),'修正済み・公開待ちにする').onclick();
+  assert.deepEqual(fx.requests.map(request=>request.route),['reports/r1/status']);
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/タグの役割を読み込めませんでした。/);
+  assert.match(fx.notice(),/分類の設定に接続できません。/);
+  assert.match(fx.notice(),/「更新」/);
+  assert.equal(fx.warning(),true);
+
+  failure=null;
+  await named(fx.build(report({id:'r2'})),'対応を始める').onclick();
+  assert.equal(fx.notice(),'対応状況を更新しました。');
+  assert.equal(fx.warning(),false);
+});
+test('対応状況の保存後に役割の取得が汎用エラーを返しても、保存の再試行を促さない',async()=>{
+  const error=new Error('保存処理を完了できませんでした。入力を保持して再試行してください。');
+  const fx=fixture({loadRoles:async()=>error});
+  await named(fx.build(report()),'対応を始める').onclick();
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/サーバーエラーでタグの役割を読み込めませんでした。/);
+  assert.match(fx.notice(),/分類は前回のままです。「更新」/);
+  assert.doesNotMatch(fx.notice(),/保存処理|再試行/);
+});
+test('次の対応状況の保存が失敗したら、直前の成功表示を消し、未解消の役割の警告は残す',async()=>{
+  for(const failure of [null,new Error('役割を取得できません。')]) {
+    const fx=fixture({loadRoles:async()=>failure});
+    await named(fx.build(report()),'対応を始める').onclick();
+    assert.match(fx.notice(),/対応状況を更新しました。/);
+    fx.setFailure({status:503,error:'保存できませんでした。'});
+    const next=fx.build(report({id:'r2'}));
+    await named(next,'対応を始める').onclick();
+    assert.match(next.querySelector('.error-text').textContent,/保存できませんでした。/);
+    assert.doesNotMatch(fx.notice(),/対応状況を更新しました/);
+    assert.equal(fx.warning(),Boolean(failure));
+    if(failure)assert.match(fx.notice(),/役割を取得できません。/);
   }
 });
 test('「入力して進める」で入力欄が帯の下に開き、同じ名前のボタンが2つ並ばず、閉じると戻る',async()=>{
@@ -79,6 +119,7 @@ test('ボタン1回の送信に失敗したときは、帯に理由を出し、�
   const error=box.children.find(child=>child.className==='error-text');
   assert.match(error.textContent,/保存処理を完了できませんでした。/);assert.match(error.textContent,/「更新」で保存結果を確認/);
   assert.doesNotMatch(error.textContent,/入力は保持しています/);
+  assert.doesNotMatch(fx.notice(),/対応状況を更新しました/);
   assert.equal(named(box,'対応を始める').disabled,false);
 });
 test('操作できない利用者には、帯に案内だけを出し、ボタンも入力欄も出さない',()=>{

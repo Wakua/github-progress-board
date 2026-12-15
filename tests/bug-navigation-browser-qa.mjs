@@ -157,6 +157,31 @@ try {
       await tab.close();
     }
     checks.push('幅390pxのかんばんで横位置100・220・360pxから詳細を開き、同じ列の位置を保持し、別の列に移った札は全体が見える分だけ補正');
+    // #284 役割の再読込だけが失敗したときは、一覧へ戻る前に警告と再取得の入口が見える。
+    await page.setViewportSize({width:390,height:844});
+    await page.goto(fixture.origin+'/bugs/');
+    await page.locator('#view-list').click();
+    const row=page.locator('.report-row').filter({hasText:'#102'});
+    await row.scrollIntoViewIfNeeded();await row.focus();
+    const start=await location();assert.ok(start.y>0);
+    await row.press('Enter');await back().waitFor();
+    await page.route('**/api/bugs/tag-roles',route=>route.fulfill({status:503,json:{error:'保存処理を完了できませんでした。入力を保持して再試行してください。'}}),{times:1});
+    await page.getByRole('button',{name:'対応を始める',exact:true}).click();
+    await page.locator('#detail > .workflow-working').waitFor();
+    const notice=page.locator('#notice.error');
+    await notice.waitFor();
+    const warning=await notice.textContent();
+    assert.match(warning,/タグの役割/);
+    for(const control of [notice,page.locator('#refresh'),back()]) {
+      assert.ok(await control.evaluate(node=>{const rect=node.getBoundingClientRect();return rect.top>=0&&rect.bottom<=innerHeight;}));
+    }
+    await back().press('Enter');
+    assert.ok(Math.abs((await location()).y-start.y)<=1);
+    assert.equal(await focused(row),true);
+    assert.equal(await notice.textContent(),warning);
+    await page.locator('#refresh').click();await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
+    assert.equal(await notice.count(),0);
+    checks.push('幅390pxで対応状況の保存直後に警告と更新ボタンが見え、一覧復帰で元の位置・行のフォーカスを保ち、更新で警告が消える');
   }
   assert.deepEqual(errors,[]);
   const result={at:new Date().toISOString(),productCommit:execFileSync('git',['-C',root,'rev-parse','HEAD'],{encoding:'utf8',windowsHide:true}).trim(),checks,positions,errors};
