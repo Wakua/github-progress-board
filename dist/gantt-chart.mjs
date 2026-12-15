@@ -34,6 +34,7 @@ const overlaps = result.overlaps.filter(item => item.taskKeys.some(key => milest
 const unchecked = result.overlapUnchecked.filter(item => milestone.taskKeys.includes(item.key));
 const dialog = $('#details'), chart = $('#chart');
 const dates = $('#dates'), timeline = $('.timeline-scroll');
+const frame = $('.timeline-frame'), ruler = $('.timeline-ruler');
 const fold = options.fold;
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
@@ -402,7 +403,8 @@ dialog.addEventListener('keydown', event => {
 function renderScale() {
   const fitToDeadline = Boolean(milestone.dueDate || plan) && (!selectedScale || selectedScale === 'month');
   chart.toggleAttribute('data-fit', fitToDeadline);
-  if (fitToDeadline) chart.style.removeProperty('--axis-width');
+  frame.toggleAttribute('data-fit', fitToDeadline);
+  if (fitToDeadline) frame.style.removeProperty('--axis-width');
   const width = fitToDeadline ? dates.clientWidth : null;
   if (width === 0) return;
   fittedWidth = width;
@@ -429,7 +431,7 @@ function renderScale() {
     return `<span class="${weekend ? 'weekend' : ''}" style="width:${(end-start)/span*100}%">${monthLabel ? `<span class="month-label">${label}</span>` : label}</span>`;
   }).join('');
   chart.dataset.scale = scale;
-  if (!fitToDeadline) chart.style.setProperty('--axis-width', `${axis.width}px`);
+  if (!fitToDeadline) frame.style.setProperty('--axis-width', `${axis.width}px`);
   for (const bar of chart.querySelectorAll('[data-bar], [data-goal-bar]')) {
     const key = bar.dataset.goalBar ?? bar.dataset.bar;
     const range = goalSchedules.get(key);
@@ -464,13 +466,13 @@ function drawDependencies() {
   const bars = new Map([...chart.querySelectorAll('[data-bar],[data-goal-bar]')]
     .filter(bar=>!bar.closest('[hidden]')).map(bar=>[bar.dataset.bar ?? bar.dataset.goalBar,bar.getBoundingClientRect()]));
   const leafBars = new Map([...chart.querySelectorAll('[data-bar]')].map(bar=>[bar.dataset.bar,bar]));
-  const axis = $('#dates').getBoundingClientRect();
+  const axisWidth = dates.getBoundingClientRect().width;
+  const axisLeft = origin.width - axisWidth;
   function leafX(key,finish) {
     const style = leafBars.get(key).style;
     const percent = parseFloat(style.getPropertyValue('--start')) + (finish ? parseFloat(style.getPropertyValue('--span')) : 0);
-    return axis.left-origin.left + axis.width*percent/100;
+    return axisLeft + axisWidth * percent / 100;
   }
-  $('#due-marker').style.top = `${$('#dates').getBoundingClientRect().bottom - origin.top}px`;
   const drawn = [];
   const paths = projected.filter(pair => pair.from !== pair.to && bars.has(pair.from) && bars.has(pair.to)).map(pair => {
     const edge = pair.edges.find(e => leafBars.has(e.from) && leafBars.has(e.to));
@@ -482,7 +484,6 @@ function drawDependencies() {
     const y1 = from.top-origin.top+from.height/2, y2 = to.top-origin.top+to.height/2;
     const critical = edge.criticalByMilestone[milestone.key];
     const turn = x1 + Math.max(7, Math.min(14, (x2-x1)/2));
-    const axisLeft = $('#dates').getBoundingClientRect().left-origin.left;
     const d = x2 < axisLeft+12
       ? `M ${x1} ${y1} H ${turn} V ${to.top-origin.top-8} H ${x2+Math.min(14,to.width/2)} V ${to.top-origin.top}`
       : x2-x1 > 16 ? `M ${x1} ${y1} H ${turn} V ${y2} H ${x2}` : `M ${x1} ${y1} H ${turn} V ${y2-22} H ${x2-10} V ${y2} H ${x2}`;
@@ -491,13 +492,32 @@ function drawDependencies() {
   $('#connections').innerHTML = `<defs><marker id="${options.arrowId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z"/></marker></defs>`+paths;
   $('#connections').setAttribute('aria-label', drawn.join('、') || 'この時間軸に描ける依存線なし');
 }
-const observer = new ResizeObserver(redraw); observer.observe(chart);
+let syncedRulerScroll = ruler.scrollLeft;
+function syncRuler() {
+  ruler.scrollLeft = timeline.scrollLeft;
+  syncedRulerScroll = ruler.scrollLeft;
+}
+function syncTimeline() {
+  // Ignore scroll events caused by copying the timeline's position.
+  if (ruler.scrollLeft === syncedRulerScroll) return;
+  timeline.scrollLeft = ruler.scrollLeft;
+  syncRuler();
+}
+timeline.addEventListener('scroll', syncRuler, { passive: true });
+ruler.addEventListener('scroll', syncTimeline, { passive: true });
+const observer = new ResizeObserver(() => {
+  timeline.style.setProperty('--ruler-height', `${ruler.offsetHeight}px`);
+  redraw();
+});
+observer.observe(chart);
+observer.observe(ruler);
 for (const button of root.querySelectorAll('.scale-buttons button')) button.onclick = () => {
   if (scale === button.dataset.scale) return;
   selectedScale = button.dataset.scale;
   options.onScale?.(selectedScale);
   renderScale();
   timeline.scrollLeft = 0;
+  syncRuler();
 };
 load();
 
@@ -512,6 +532,7 @@ return {
   }),
   restore: saved => {
     timeline.scrollLeft = saved.scroll;
+    syncRuler();
     if (saved.focusedRelation) {
       const links = [...root.querySelectorAll('button[data-relation]')];
       (links.find(b=>b.dataset.relation===saved.focusedRelation) ?? links[0])?.focus({preventScroll:true});
@@ -529,6 +550,11 @@ return {
       }
     }
   },
-  destroy: () => { observer.disconnect(); if(dialog.open) dialog.close(); }
+  destroy: () => {
+    timeline.removeEventListener('scroll', syncRuler);
+    ruler.removeEventListener('scroll', syncTimeline);
+    observer.disconnect();
+    if (dialog.open) dialog.close();
+  }
 };
 }
