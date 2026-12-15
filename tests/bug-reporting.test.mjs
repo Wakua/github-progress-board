@@ -144,12 +144,28 @@ test('HTTP quotas reject new files before writing, and unrelated report metadata
 });
 test('HTTP interrupted stream is removed without damaging an accepted report',async t=>{
   const fx=await httpFixture(t);const report=(await (await fx.json('reports',reportInput())).json()).report;
-  await new Promise(resolve=>{
-    const req=http.request(fx.base+'/api/bugs/reports/'+report.id+'/attachments',{method:'POST',headers:{Authorization:'Bearer '+fx.keys.a.secret,'Content-Length':'10','X-File-Name':'broken'}});
-    req.on('error',()=>resolve());req.write('abc');setTimeout(()=>req.destroy(),30);
-  });
-  await new Promise(resolve=>setTimeout(resolve,50));
-  assert.equal(fx.store.db.prepare("SELECT count(*) AS n FROM attachments WHERE state='uploading'").get().n,0);
+  const attachments=fx.store.db.prepare('SELECT id,state FROM attachments WHERE report_id=?');
+  const wait={interval:10,timeout:2000};
+  const req=http.request(fx.base+'/api/bugs/reports/'+report.id+'/attachments',{method:'POST',headers:{Authorization:'Bearer '+fx.keys.a.secret,'Content-Length':'10','X-File-Name':'broken'}});
+  let partial,requestError;
+  req.on('error',error=>{requestError=error;});
+  try {
+    req.write('abc');
+    // サーバーが添付を予約し、一時ファイルを作る前に切断すると、後処理を通らず合格してしまう。
+    await t.waitFor(()=>{
+      const file=attachments.get(report.id);
+      assert.equal(file?.state,'uploading');
+      partial=fx.store.filePath(file.id,true);
+      assert.ok(existsSync(partial),'添付の一時ファイルが作られていない');
+    },wait);
+    assert.ifError(requestError);
+  } finally {
+    req.destroy();
+  }
+  await t.waitFor(()=>{
+    assert.deepEqual({attachments:attachments.all(report.id),partial:existsSync(partial)},
+      {attachments:[],partial:false},'通信中断後に添付の記録か一時ファイルが残っている');
+  },wait);
   assert.equal((await fx.call('/api/bugs/reports/'+report.id)).status,200);
 });
 test('HTTP disk-write failure returns no successful attachment and keeps report intact',async t=>{
