@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { checkRequirement, resultsFor, validRequirements } from '../dist/testing/coverage-model.mjs';
+import { relatedRequirements, resultBodyState } from '../dist/testing/result-context.mjs';
 import { TestStore } from '../server/test-store.mjs';
 
 const testCase = { id: 'TC-1', revision: 1, status: 'Active', steps: '1. 取り消す', expected: '1. 残る' };
@@ -307,4 +308,84 @@ test('制約で元の前提が成立しなくなったペアは、別の水準�
   assert.equal(row(removal, unaffected).state, '対応あり');
   assert.deepEqual(removal.requirements[1], initial.requirements[1]);
   assert.equal(removal.requirements[0].mappings[0].links[0].expected, storedMappings[0].links[0].expected);
+});
+
+test('現在の関連要求と組はケース単位で求め、対象外と他のケースを含めない', () => {
+  const first = requirement();
+  first.policies = [
+    policy('scenario', [], { values: { batch: 'yes' } }),
+    policy('scenario', [], { id: 'unmapped', values: { batch: 'no' } }),
+    policy('scenario', [], { id: 'invalid', values: { batch: 'no', result: 'yes', reuse: 'yes' } }),
+  ];
+  first.mappings = [
+    { key: 'scenario|batch=yes', decision: 'mapped', links: [caseLink] },
+    { key: 'removed|batch=no', decision: 'mapped', links: [caseLink] },
+    { key: 'invalid|batch=no,result=yes,reuse=yes', decision: 'mapped', links: [caseLink] },
+  ];
+  const second = { ...structuredClone(first), id: 'pending', title: '仕様確認待ち' };
+  second.factors[0].levels[1].pending = true;
+  const third = { ...structuredClone(first), id: 'recheck' };
+  third.mappings[0].links[0].requiresReview = true;
+  const fourth = { ...structuredClone(first), id: 'other-case' };
+  fourth.mappings[0].links[0].caseId = 'TC-20';
+  fourth.mappings.pop();
+  const snapshot = { requirements: [first, second, third, fourth], cases: [testCase] };
+  const actual = relatedRequirements(snapshot, testCase.id);
+  assert.deepEqual(actual.map(item => [item.requirementId, item.state]),
+    [['req', '対応あり'], ['pending', '設計保留'], ['recheck', '要再確認']]);
+  for (const item of actual) {
+    const url = new URL(item.href, 'http://localhost');
+    assert.equal(url.searchParams.get('requirement'), item.requirementId);
+    assert.equal(url.searchParams.get('combination'), 'scenario|batch=yes');
+    assert.equal(url.hash, '#cases');
+    assert.equal(item.combination, 'batch＝yes');
+  }
+  assert.deepEqual(relatedRequirements(snapshot, 'TC-404'), []);
+});
+
+test('同一IDの結果でも計画の確定本文と、分類変更・旧本文・コピーなし・未実施を区別する', () => {
+  const body = { title: '取消', purpose: '保持', preconditions: '準備', steps: '1. 取り消す',
+    expected: '1. 残る', cleanup: '片付ける' };
+  const live = { ...body, id: 'TC-1', category: '改名後', priority: 'High', status: 'Active', revision: 12 };
+  const plan = (id, snapshot, statuses) => ({
+    id, caseSnapshots: snapshot && { 'TC-1': snapshot }, conditions: [],
+    results: statuses.map(status => ({ caseId: 'TC-1', status })),
+  });
+  const results = resultsFor([
+    plan('TP-1', body, ['Passed']),
+    plan('TP-2', { ...body, preconditions: '別の準備' }, ['Failed', 'Not Run']),
+    plan('TP-3', undefined, ['Failed', 'Not Run']),
+    plan('TP-4', undefined, ['Not Run']),
+    plan('TP-5', { title: '本文の一部しかない' }, ['Passed']),
+  ], live.id);
+  assert.deepEqual(results.map(result => resultBodyState(result, live)),
+    ['current', 'previous', 'previous', 'unknown', 'unknown', 'current', 'unknown']);
+  for (const field of Object.keys(body)) {
+    assert.equal(resultBodyState({ caseSnapshot: body, caseHasRecord: true }, { ...live, [field]: '変更' }), 'previous');
+  }
+});
+
+test('要求と水準が同じ複数の組は方針と対応手順で見分けられる', () => {
+  const req = requirement();
+  const live = { ...testCase, steps: '1. 一覧を開く\n2. 下書きを開く', expected: '1. Aが残る\n2. Bが残る' };
+  function add(id, name, number) {
+    req.policies.push(policy('scenario', [], { id, name, values: { batch: 'yes' } }));
+    req.mappings.push({ key: id + '|batch=yes', decision: 'mapped', links: [{ ...caseLink,
+      step: live.steps.split('\n')[number - 1], expected: live.expected.split('\n')[number - 1],
+    }] });
+  }
+  add('first', '一覧の保持', 1);
+  add('second', '別計画の利用', 2);
+  const snapshot = { requirements: [req], cases: [live] };
+  const results = relatedRequirements(snapshot, live.id);
+  assert.deepEqual(results.map(({ policyLabel }) => policyLabel), ['方針 一覧の保持 · 手順 1', '方針 別計画の利用 · 手順 2']);
+  assert.deepEqual(results.map(({ href }) => new URL(href, 'http://localhost').searchParams.get('combination')),
+    ['first|batch=yes', 'second|batch=yes']);
+  add('third', '別計画の利用', 2);
+  const repeated = relatedRequirements(snapshot, live.id);
+  assert.equal(new Set(repeated.map(({ policyLabel }) => policyLabel)).size, 3);
+  req.mappings.at(-1).links[0].expected = '旧本文の期待結果';
+  const recheck = relatedRequirements(snapshot, live.id).at(-1);
+  assert.equal(recheck.policyLabel, '方針 別計画の利用');
+  assert.equal(recheck.state, '同じ番号の期待結果を要確認');
 });

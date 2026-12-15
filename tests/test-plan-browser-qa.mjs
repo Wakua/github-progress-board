@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createProgressServer } from '../server.mjs';
 import { TestStore } from '../server/test-store.mjs';
-import { proposal, save, seedCase } from './support/test-plan-fixture.mjs';
+import { proposal, recordFixture, save, seedCase } from './support/test-plan-fixture.mjs';
 
 const pending = '1.4.1';
 const competing = '1.4.2';
@@ -944,6 +944,9 @@ for (const layout of layouts) {
   const history=await at('#result-history').innerText();
   assert.match(history,/田中[\s\S]*訂正前.*スキップ[\s\S]*訂正後.*不合格.*一覧から予約が消えない/);
   const saved=read();
+  await at('.record-body summary').click();
+  assert.match(await at('.record-body').innerText(),/一覧を開く[\s\S]*登録した内容が見える/);
+  assert.deepEqual(saved.caseSnapshots['TC-1'],original.caseSnapshots['TC-1']);
   const fixes=saved.history.filter(h=>h.corrector);
   assert.equal(fixes.length,1);
   assert.equal(fixes[0].after.performer,'佐藤');
@@ -1017,5 +1020,120 @@ test('次のケースで不合格を保存すると前のケースの合格通�
  await page.locator('#correct-result').waitFor();
  assert.match(await page.locator('#modal').innerText(),/TC-2.*不合格/);
  assert.equal(await page.locator('#notice').textContent(),'');
+ assert.deepEqual(errors,[]);
+});
+
+function planRequirement(id,tc,pending=false) {
+ const factors=[{id:'source',name:'受付',levels:[{id:'web',name:'オンライン',pending}]}];
+ const policies=[{id:'check',name:'予約の確認',method:'scenario',values:{source:'web'},
+  reason:'一覧の表示',observation:'予約内容を確認できる',risk:'',factors:[],samples:[]}];
+ const links=[{caseId:tc.id,step:tc.steps,expected:tc.expected,reviewedRevision:tc.revision}];
+ return {id,title:'予約の確認 <'+id+'>',source:'予約仕様',outcome:'予約を表示する',reviewedBy:'確認担当',
+  openQuestions:'',factors,constraints:[],policies,mappings:[{key:'check|source=web',decision:'mapped',links}]};
+}
+
+test('記録を見る：実施時の本文を保ち、開き直した時点の要求と組を選ぶ',async t=>{
+ const {editor:page,plan,testDataDir,errors}=await setup(t,{id:'record-links',runPass:true},layouts[0]);
+ const {saved,req}=withStore(testDataDir,store=>{
+  const tc=store.load().cases.find(c=>c.id==='TC-1');
+  const saved=store.recordFailure({planId:plan.id,caseId:tc.id,envId:'windows',actual:'予約がない',
+   performer:'佐藤',revision:plan.revision,requestId:'record-links'});
+  const req=planRequirement('R1',tc);
+  store.saveCoverage({revision:0,requirements:[req]});
+  return {saved,req};
+ });
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ const open=page.locator('#failure-TC-1-windows'),links=page.locator('.related-requirements a');
+ await open.click();
+ await links.first().waitFor();
+ assert.equal(await links.count(),1);
+ assert.match(await page.locator('.record-body summary').innerText(),/現行本文と一致/);
+ assert.match(await links.innerText(),/R1[\s\S]*オンライン/);
+ await page.keyboard.press('Escape');
+ editFirstCase(testDataDir,{title:'新タイトル',expected:'改訂後の期待結果'});
+ withStore(testDataDir,store=>{
+  const tc=store.load().cases.find(c=>c.id==='TC-1');
+  store.saveCoverage({revision:1,requirements:[req,planRequirement('R2',tc,true)]});
+ });
+ await open.press('Enter');
+ await links.nth(1).waitFor();
+ assert.equal(await links.count(),2);
+ assert.match(await page.locator('.record-body summary').innerText(),/旧本文での結果/);
+ assert.match(await links.filter({hasText:'R1'}).innerText(),/要再確認/);
+ assert.match(await links.filter({hasText:'R2'}).innerText(),/設計保留/);
+ await page.locator('.record-body summary').press('Enter');
+ const modal=page.locator('#modal');
+ assert.match(await modal.innerText(),/予約を確認[\s\S]*予約がない[\s\S]*一覧を開く[\s\S]*登録した内容が見える/);
+ assert.doesNotMatch(await modal.innerText(),/新タイトル|改訂後の期待結果/);
+ assert.ok(await modal.evaluate(node=>node.scrollWidth<=node.clientWidth));
+ await page.keyboard.press('Escape');
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ await open.click();
+ await links.nth(1).waitFor();
+ const target=links.filter({hasText:'R2'});
+ const url=new URL(await target.getAttribute('href'),page.url());
+ assert.equal(url.pathname,'/testing/coverage.html');
+ assert.equal(url.searchParams.get('requirement'),'R2');
+ assert.equal(url.searchParams.get('combination'),'check|source=web');
+ await target.press('Enter');
+ await page.waitForURL(url.href);
+ await page.locator('[id="check-check|source=web"]:focus').waitFor();
+ assert.deepEqual(withStore(testDataDir,s=>s.loadPlans().plans[0]),saved);
+ assert.deepEqual(errors,[]);
+});
+
+test('記録を見る：遅い応答が他ケースに残らず、対応なしと取得失敗を区別できる',{timeout:20000},async t=>{
+ const {editor:page,plan,testDataDir,errors}=await setup(t,{id:'record-switch',runPass:true},layouts[1]);
+ withStore(testDataDir,store=>{
+  let active=plan;
+  for(const caseId of plan.caseIds)active=store.recordPass({planId:plan.id,caseId,envId:'ios',
+   performer:'佐藤',revision:active.revision,requestId:'save-'+caseId});
+  store.saveCoverage({revision:0,requirements:[planRequirement('R1',store.load().cases.find(c=>c.id==='TC-1'))]});
+ });
+ const back=new URL('coverage.html?requirement=R1#cases',page.url());
+ await page.goto(page.url()+'?plan='+plan.id+'&requirement=R1');
+ const info=page.locator('.related-requirements');
+ const delayed=Promise.withResolvers();
+ await page.route('**/api/testing/coverage',route=>delayed.resolve(route),{times:1});
+ await page.locator('#result-TC-1-ios').click();
+ const first=await delayed.promise;
+ assert.match(await page.locator('.record-body summary').innerText(),/現行本文と照合中/);
+ await page.keyboard.press('Escape');
+ await page.locator('#result-TC-2-ios').click();
+ await info.filter({hasText:'対応なし'}).waitFor();
+ const arrived=page.waitForResponse('**/api/testing/coverage');
+ await first.continue();
+ await (await arrived).finished();
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ assert.equal(await info.innerText(),'対応なし');
+ await page.keyboard.press('Escape');
+ await page.route('**/api/testing/coverage',route=>route.abort(),{times:1});
+ await page.locator('#result-TC-1-ios').click();
+ await info.filter({hasText:'取得できません'}).waitFor();
+ assert.match(await page.locator('.record-body summary').innerText(),/現行本文の照合に失敗/);
+ assert.doesNotMatch(await info.innerText(),/対応なし/);
+ await page.locator('.record-body summary').click();
+ assert.match(await page.locator('.record-body').innerText(),/登録した内容が見える/);
+ await page.locator('#correct-result').click();
+ await page.locator('#cancel-correction').click();
+ await info.locator('a').waitFor();
+ await page.keyboard.press('Escape');
+ await page.getByRole('link',{name:'点検していた要求に戻る'}).click();
+ await page.waitForURL(back.href);
+ assert.deepEqual(errors,[]);
+});
+
+test('記録を見る：保存本文のない旧結果を現行の内容で埋めない',async t=>{
+ const {editor:page,plan,testDataDir,errors}=await setup(t,{id:'legacy-record',runPass:true},layouts[1]);
+ withStore(testDataDir,store=>recordFixture(store,plan));
+ await page.reload();
+ await page.locator('#plan-'+plan.id).click();
+ await page.locator('#result-TC-1-windows').click();
+ const modal=page.locator('#modal');
+ assert.match(await modal.innerText(),/記録時の本文不明/);
+ assert.doesNotMatch(await modal.innerText(),/予約を確認|一覧を開く|登録した内容が見える/);
+ assert.equal(await modal.locator('#correct-result').count(),0);
  assert.deepEqual(errors,[]);
 });
