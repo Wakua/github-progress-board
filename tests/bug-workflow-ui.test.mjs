@@ -33,6 +33,7 @@ function fixture({role='admin',shared=false,fail=null,loadRoles=async()=>null,re
     routes,notify:context.notice,
     tick:async()=>{assert.equal(timer?.ms,5000);await timer.callback();},
     setFailure:value=>{fail=value;},
+    setListError:value=>{listError=value;},
     document,requests,notice:()=>node('#notice').textContent,warning:()=>node('#notice').classList.contains('error'),
     build:value=>{context.__report=value;return vm.runInContext('renderWorkflow(__report)',context);}
   };
@@ -149,6 +150,30 @@ test('別の通知が出た後の自動更新では、その通知を保ち、�
   await fx.tick();
   assert.equal(fx.notice(),'別の処理のエラー');
   assert.equal(fx.warning(),true);
+});
+
+test('保存後の自動更新で一覧が503なら成功と分類警告を保ち、次に読めたら警告だけを消す',async()=>{
+  const failures=[new Error('分類設定の取得がタイムアウトしました。'),null];
+  const fx=fixture({reports:[listed('r2','pending')],loadRoles:async()=>failures.shift()});
+  await named(fx.build(report()),'対応を始める').onclick();
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/分類設定の取得がタイムアウトしました。/);
+
+  fx.setListError('保存処理を完了できませんでした。入力を保持して再試行してください。');
+  await fx.tick();
+  assert.deepEqual(fx.routes,['reports/r1/status','reports','tag-roles','reports']);
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/分類設定の取得がタイムアウトしました。/);
+  assert.match(fx.notice(),/サーバーエラーで報告一覧/);
+  assert.doesNotMatch(fx.notice(),/保存処理|再試行/);
+  assert.equal(fx.warning(),true);
+
+  fx.setListError('');
+  await fx.tick();
+  assert.deepEqual(fx.routes.slice(4),['reports','tag-roles']);
+  assert.equal(fx.notice(),'対応状況を更新しました。');
+  assert.equal(fx.warning(),false);
+  assert.equal(fx.requests.length,1);
 });
 
 test('「入力して進める」で入力欄が帯の下に開き、同じ名前のボタンが2つ並ばず、閉じると戻る',async()=>{

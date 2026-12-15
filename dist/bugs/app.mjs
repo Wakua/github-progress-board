@@ -21,11 +21,12 @@ async function api(route,options={}) {
 const json = value => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
 // 登録状況の自動更新は、直前の操作結果とは別に役割の警告だけを差し替える。
 let currentNotice={message:'',error:false,roles:''};
-function notice(message,error=false,roles='') {
+function notice(message,error=false,roles='',listWarning='') {
+  // 自動更新での一覧取得の失敗は次の更新に持ち越さない。
   currentNotice={message,error,roles};
-  const node=$('#notice'),text=[message,roles].filter(Boolean).join(' ');
+  const node=$('#notice'),text=[message,listWarning,roles].filter(Boolean).join(' ');
   if(node.textContent!==text)node.textContent=text;
-  node.classList.toggle('error',error||Boolean(roles));node.hidden=!text;
+  node.classList.toggle('error',error||Boolean(roles||listWarning));node.hidden=!text;
 }
 const tagRoles = mountTagRoles({api,json,element,notice,onSave:()=>{renderFilters();renderList();}});
 function clearDraft() { $('#report-form').reset(); uploaded.clear(); draftId=null; pending=[]; $('#selected-files').replaceChildren(); $('#pending-files').replaceChildren(); $('#form-error').textContent=''; }
@@ -482,9 +483,17 @@ function scheduleStatusRefresh() {
   if(!actor||!reports.some(report=>report.github.state==='creating'||report.github.state==='pending'&&report.github.repository))return;
   statusTimer=setTimeout(async()=>{
     const current=actor;
-    try {
-      const result=await api('reports');
+    let result;
+    try { result=await api('reports'); }
+    catch(error) {
       if(actor!==current)return;
+      // 役割を取り直す前に止まったので、直前の操作結果と分類の警告をそのまま残す。
+      notice(currentNotice.message,currentNotice.error,currentNotice.roles,readFailure('報告一覧',error.message));
+      scheduleStatusRefresh();
+      return;
+    }
+    if(actor!==current)return;
+    try {
       await reload(result,{deferRolesNotice:true});
       notice(currentNotice.message,currentNotice.error,classificationWarning());
       const report=reports.find(item=>item.id===selected),box=$('#github-status');
