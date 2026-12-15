@@ -19,7 +19,15 @@ async function api(route,options={}) {
   return value;
 }
 const json = value => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
-function notice(message,error=false) { const node=$('#notice'); node.textContent=message; node.classList.toggle('error',error); node.hidden=!message; }
+// 登録状況の自動更新は、直前の操作結果とは別に役割の警告だけを差し替える。
+let currentNotice={message:'',error:false,roles:''};
+function notice(message,error=false,roles='',listWarning='') {
+  // 自動更新での一覧取得の失敗は次の更新に持ち越さない。
+  currentNotice={message,error,roles};
+  const node=$('#notice'),text=[message,listWarning,roles].filter(Boolean).join(' ');
+  if(node.textContent!==text)node.textContent=text;
+  node.classList.toggle('error',error||Boolean(roles||listWarning));node.hidden=!text;
+}
 const tagRoles = mountTagRoles({api,json,element,notice,onSave:()=>{renderFilters();renderList();}});
 function clearDraft() { $('#report-form').reset(); uploaded.clear(); draftId=null; pending=[]; $('#selected-files').replaceChildren(); $('#pending-files').replaceChildren(); $('#form-error').textContent=''; }
 function savedDraftUploads() {
@@ -61,16 +69,39 @@ async function search() {
 }
 // タグの役割を読み込めないと、割り当てが前回のまま（初回は空）になり、全報告が「未分類」に見える。
 const rolesNotice = message => 'タグの役割を読み込めませんでした。'+message;
-async function reload(result) {
+const statusSaved='対応状況を更新しました。';
+// GETでも保存用の汎用エラーが返る。保存の再試行を促さず、取得先と固有の理由を伝える。
+function readFailure(target,message) {
+  const generic=message==='保存処理を完了できませんでした。'||message==='保存処理を完了できませんでした。入力を保持して再試行してください。';
+  return generic?'サーバーエラーで'+target+'を読み込めませんでした。':target+'を読み込めませんでした。'+message;
+}
+function classificationWarning() {
+  return rolesError?readFailure('タグの役割',rolesError)+' 分類は前回のままです。「更新」で再確認してください。':'';
+}
+async function reload(result,{deferRolesNotice=false}={}) {
   reports=result.reports;
   const failure=await tagRoles.load(); rolesError=failure?failure.message:'';
-  if(failure)notice(rolesNotice(failure.message),true);
+  if(!deferRolesNotice&&(failure||currentNotice.roles))notice('',false,failure?rolesNotice(failure.message):'');
   renderFilters(); await search();
 }
-async function refresh() {
-  const current=actor,result=await api('reports'); if(actor!==current)return; await reload(result);
-  if(selected && $('#detail').classList.contains('mobile-open') && reports.some(report=>report.id===selected)) await openReport(selected,false);
-  else if(deepLink) {const id=deepLink;deepLink=null;try{await openReport(id);}catch(error){notice(error.message,true);}}
+async function refresh({afterStatusSave=false}={}) {
+  const current=actor;
+  let result;
+  try { result=await api('reports'); }
+  catch(error) {
+    if(!afterStatusSave)throw error;
+    return readFailure('報告一覧',error.message);
+  }
+  if(actor!==current)return;
+  await reload(result,{deferRolesNotice:afterStatusSave});
+  if(selected && $('#detail').classList.contains('mobile-open') && reports.some(report=>report.id===selected)) {
+    try { await openReport(selected,false); }
+    catch(error) {
+      if(!afterStatusSave)throw error;
+      scheduleStatusRefresh();
+      return readFailure('報告の詳細',error.message);
+    }
+  } else if(deepLink) {const id=deepLink;deepLink=null;try{await openReport(id);}catch(error){notice(error.message,true);}}
   scheduleStatusRefresh();
 }
 function renderList() {
@@ -243,9 +274,19 @@ function renderWorkflow(report) {
     try {
       const result=await api('reports/'+report.id+(canUpdate?'/status':'/confirmations'),json(payload));
       if(actor!==current)return;
-      await refresh();
-      notice(canUpdate?'対応状況を更新しました。':!result.matchesTarget?'対象と異なるバージョンの結果を記録しました。確認待ちを続けます。':input.result==='resolved'?'対象バージョンでの解消を記録しました。確認完了です。':'まだ起きることを記録しました。開発側の対応を続けます。');
+      const readError=await refresh({afterStatusSave:canUpdate});
+      if(actor!==current)return;
+      if(canUpdate) {
+        const warning=classificationWarning();
+        const message=readError?statusSaved+' '+readError+(warning?'':' 「更新」で再確認してください。'):statusSaved;
+        notice(message,Boolean(readError),warning);
+        if((warning||readError)&&selected===report.id&&$('#detail').classList.contains('mobile-open')) {
+          $('#workspace').scrollIntoView({block:'start'});
+        }
+      } else notice(!result.matchesTarget?'対象と異なるバージョンの結果を記録しました。確認待ちを続けます。':input.result==='resolved'?'対象バージョンでの解消を記録しました。確認完了です。':'まだ起きることを記録しました。開発側の対応を続けます。');
     } catch(failure) {
+      // 別の報告の保存成功を今回の結果に見せない。更新などの通知は残す。
+      if(canUpdate&&currentNotice.message.startsWith(statusSaved))notice('',false,classificationWarning());
       error.textContent=failure.message+(form.hidden?'':' 入力は保持しています。')+' 通信が途切れた場合は「更新」で保存結果を確認できます。';
       for(const control of controls())control.disabled=false;
     }
@@ -442,10 +483,19 @@ function scheduleStatusRefresh() {
   if(!actor||!reports.some(report=>report.github.state==='creating'||report.github.state==='pending'&&report.github.repository))return;
   statusTimer=setTimeout(async()=>{
     const current=actor;
-    try {
-      const result=await api('reports');
+    let result;
+    try { result=await api('reports'); }
+    catch(error) {
       if(actor!==current)return;
-      await reload(result);
+      // 役割を取り直す前に止まったので、直前の操作結果と分類の警告をそのまま残す。
+      notice(currentNotice.message,currentNotice.error,currentNotice.roles,readFailure('報告一覧',error.message));
+      scheduleStatusRefresh();
+      return;
+    }
+    if(actor!==current)return;
+    try {
+      await reload(result,{deferRolesNotice:true});
+      notice(currentNotice.message,currentNotice.error,classificationWarning());
       const report=reports.find(item=>item.id===selected),box=$('#github-status');
       if(report&&box)box.replaceChildren(renderGitHub(report));
       const categoryBox=$('#category-status');
@@ -481,8 +531,7 @@ $('#refresh').onclick=async()=>{
         message+=[...reasons].join(' ');
       }
     }
-    if(rolesError)message+=' '+rolesNotice(rolesError);
-    notice(message,Boolean(tagError||failed.length||rolesError));
+    notice(message,Boolean(tagError||failed.length),rolesError?rolesNotice(rolesError):'');
   } catch(error) {notice(error.message,true);}
   finally {button.disabled=false;}
 };
