@@ -321,11 +321,17 @@ export function checkRequirement(requirement, cases) {
 }
 
 export function resultsFor(plans, caseId) {
-  return plans.flatMap(plan => plan.results.filter(result => result.caseId === caseId).map(result => ({
-    ...result,
-    planId: plan.id,
-    plan: plan.name,
-    version: plan.version,
-    condition: plan.conditions.find(condition => condition.id === result.envId),
-  })));
+  return plans.flatMap(plan => {
+    const results = plan.results.filter(result => result.caseId === caseId);
+    const caseHasRecord = results.some(result => result.status !== 'Not Run');
+    return results.map(result => ({
+      ...result,
+      planId: plan.id,
+      plan: plan.name,
+      version: plan.version,
+      condition: plan.conditions.find(condition => condition.id === result.envId),
+      caseSnapshot: plan.caseSnapshots?.[caseId],
+      caseHasRecord,
+    }));
+  });
 }
