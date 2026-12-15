@@ -90,7 +90,59 @@ async function verifyRuler(page, surface) {
       await settle(page);
       const keyboard = await measure(page);
       check(keyboard.x < actual.x && Math.abs(keyboard.axisOffset) < 1, 'keeps the same horizontal position after keyboard scroll');
+
+      const body = await horizontal.boundingBox();
+      await page.mouse.move(body.x + body.width - 12, 16);
+      await page.mouse.wheel(-190, 0);
+      await page.waitForFunction(x => document.querySelector('.timeline-scroll').scrollLeft <= x - 189, keyboard.x);
+      await settle(page);
+      const wheel = await measure(page);
+      check(Math.abs(wheel.x - (keyboard.x - 190)) < 1 && Math.abs(wheel.axisOffset) < 1,
+        'scrolls the time axis by the same distance as a horizontal wheel over the ruler');
     }
+  }
+}
+
+async function verifyFocusBelowRuler(page, surface) {
+  const firstTask = page.getByRole('button', { name: /出力テストの詳細/ });
+  const lastGoal = page.locator('[data-parent$="/350"]');
+  const cases = [
+    { name: 'task', height: 500, previous: firstTask,
+      next: page.getByRole('button', { name: /正式納品の詳細/ }) },
+    { name: 'goal', height: 500, previous: lastGoal,
+      next: page.locator('.goal-issue[href$="/350"]') },
+    { name: 'link', height: 660, previous: page.locator('.goal-issue[href$="/300"]'),
+      next: firstTask, x: 8 },
+  ];
+  await page.locator('button[data-scale="day"]').click();
+  for (const { name, height, previous, next, x } of cases) {
+    await page.setViewportSize({ width: 800, height });
+    await next.evaluate((control, x) => {
+      const timeline = control.closest('.timeline-scroll');
+      timeline.scrollLeft = x ?? Math.floor((timeline.scrollWidth - timeline.clientWidth) / 2);
+      control.focus({ preventScroll: true });
+    }, x);
+    await previous.evaluate(control => window.scrollBy(0, control.getBoundingClientRect().top - 4));
+    await settle(page);
+    const visibility = () => previous.evaluate(control => {
+      const timeline = control.closest('.timeline-scroll');
+      const ruler = timeline.parentElement.querySelector('.row.header').getBoundingClientRect();
+      const rect = control.getBoundingClientRect();
+      const front = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      return { x: timeline.scrollLeft, top: rect.top, rulerBottom: ruler.bottom, visible: control.contains(front) };
+    });
+    const label = surface + ' ' + name;
+    const before = await visibility();
+    assert.ok(before.x > 0 && before.top < before.rulerBottom && !before.visible,
+      label + ' starts with the previous control behind the ruler: ' + JSON.stringify(before));
+    await page.keyboard.press('Shift+Tab');
+    await settle(page);
+    assert.ok(await previous.evaluate(control => control === document.activeElement), label + ' receives focus');
+    const after = await visibility();
+    if (after.top < after.rulerBottom || !after.visible) {
+      failures.push(label + ' becomes visible below the ruler on Shift+Tab: ' + JSON.stringify(after));
+    }
+    assert.equal(after.x, before.x, label + ' retains horizontal scroll when revealing the control');
   }
 }
 
@@ -117,12 +169,14 @@ try {
   await (await downloaded).saveAs(file);
   if (screens) await copyFile(file, join(screens, 'gantt-ruler.html'));
   await verifyRuler(page, 'board');
+  await verifyFocusBelowRuler(page, 'board');
 
   const offline = await browser.newPage({ viewport, offline: true });
   offline.on('request', request => { if (/^https?:/.test(request.url())) requests.push(request.url()); });
   offline.on('pageerror', error => errors.push(error.message));
   await offline.goto(pathToFileURL(file).href);
   await verifyRuler(offline, 'offline');
+  await verifyFocusBelowRuler(offline, 'offline');
   assert.deepEqual(requests, [], 'offline HTML makes no web requests');
   assert.deepEqual(errors, [], 'no browser errors');
   assert.deepEqual(failures, []);

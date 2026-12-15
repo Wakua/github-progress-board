@@ -492,11 +492,25 @@ function drawDependencies() {
   $('#connections').innerHTML = `<defs><marker id="${options.arrowId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z"/></marker></defs>`+paths;
   $('#connections').setAttribute('aria-label', drawn.join('、') || 'この時間軸に描ける依存線なし');
 }
+let syncedRulerScroll = ruler.scrollLeft;
 function syncRuler() {
   ruler.scrollLeft = timeline.scrollLeft;
+  syncedRulerScroll = ruler.scrollLeft;
+}
+function syncTimeline() {
+  // Ignore scroll events caused by copying the timeline's position.
+  if (ruler.scrollLeft === syncedRulerScroll) return;
+  timeline.scrollLeft = ruler.scrollLeft;
+  syncRuler();
 }
 timeline.addEventListener('scroll', syncRuler, { passive: true });
-const observer = new ResizeObserver(redraw); observer.observe(chart);
+ruler.addEventListener('scroll', syncTimeline, { passive: true });
+const observer = new ResizeObserver(() => {
+  timeline.style.setProperty('--ruler-height', `${ruler.offsetHeight}px`);
+  redraw();
+});
+observer.observe(chart);
+observer.observe(ruler);
 for (const button of root.querySelectorAll('.scale-buttons button')) button.onclick = () => {
   if (scale === button.dataset.scale) return;
   selectedScale = button.dataset.scale;
@@ -538,6 +552,7 @@ return {
   },
   destroy: () => {
     timeline.removeEventListener('scroll', syncRuler);
+    ruler.removeEventListener('scroll', syncTimeline);
     observer.disconnect();
     if (dialog.open) dialog.close();
   }
