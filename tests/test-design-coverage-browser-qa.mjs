@@ -500,6 +500,13 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   const api = fixture.url + '/api/testing/coverage';
   const loaded = await page.request.get(api, { headers: { 'x-test-client': '1' } });
   const design = await loaded.json();
+  const [first, other, third] = design.requirements;
+  const second = {
+    ...first,
+    policies: [...first.policies, { ...first.policies[0], id: 'second', name: '別の下書き計画での利用を残す',
+      observation: fixture.current.expected.split('\n')[1] }],
+    mappings: [...first.mappings, { ...third.mappings[0], key: 'second|condition=example' }],
+  };
   const levels = Array.from({ length: 30 }, (_, i) => ({ id: 'v' + i, name: '水準' + i, pending: false }));
   const paged = {
     ...design.requirements[0], id: 'R-PAGED', title: '25件を超える点検の架空データ',
@@ -512,11 +519,30 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   };
   const response = await page.request.put(api, {
     headers: { 'x-test-client': '1', origin: fixture.url },
-    data: { revision: design.revision, requirements: [...design.requirements, paged] },
+    data: { revision: design.revision, requirements: [second, other, third, paged] },
   });
   assert.equal(response.ok(), true);
   await button(modal, '閉じる').click();
-  await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
+  const showEarlier = async () => {
+    await page.goto(plansHome);
+    await page.locator('#plan-' + fixture.earlier.id).click();
+    await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
+  };
+  const linksToFirst = related.filter({ hasText: 'R-01' });
+  await showEarlier();
+  await linksToFirst.nth(1).waitFor();
+  assert.notEqual(await linksToFirst.nth(0).innerText(), await linksToFirst.nth(1).innerText());
+  for (const [label, key, expected] of [
+    ['必須のシナリオ · 手順 1', 'scenario', '1. 午前のA・Bが同じケースIDで残る。'],
+    ['別の下書き計画での利用を残す · 手順 2', 'second', '2. 下書き計画にCが同じケースIDで残る。'],
+  ]) {
+    await linksToFirst.filter({ hasText: label }).press('Enter');
+    const chosen = page.locator('[id="check-' + key + '|condition=example"]');
+    await chosen.and(page.locator(':focus')).waitFor();
+    await chosen.locator('details[data-key^=evidence] summary').click();
+    await text(chosen, '期待結果　' + expected).waitFor();
+    await showEarlier();
+  }
   await related.filter({ hasText: 'R-PAGED' }).press('Enter');
   const last = page.locator('[id="check-scenario|a=v29,b=fixed"]');
   await last.and(page.locator(':focus')).waitFor();

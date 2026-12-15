@@ -523,7 +523,7 @@ function instructionFields(tc) {
 
 function recordContext(saved) {
  const body = saved
-  ? `<details class="record-body"><summary>記録時のケース本文</summary>
+  ? `<details class="record-body"><summary>記録時のケース本文 · <span class="record-body-comparison" aria-live="polite">現行本文と照合中…</span></summary>
      <dl class="run-instructions">${instructionFields(saved)}</dl></details>`
   : '<p>記録時の本文不明</p>';
  return `<section class="record-context">
@@ -535,30 +535,31 @@ function recordContext(saved) {
 
 async function loadRelatedRequirements(id,saved) {
  const panel = modal.querySelector('.related-requirements');
+ const comparison = modal.querySelector('.record-body-comparison');
  try {
   const snapshot = await createCaseRepository().loadCoverage();
   // 別の記録や訂正画面に切り替えた後は、前の応答を表示しない。
   if (!modal.open || !panel.isConnected) return;
-  if (saved) {
+  if (comparison) {
    const live = snapshot.cases.find(tc=>tc.id===id);
    const state = live ? resultBodyState({caseSnapshot:saved,caseHasRecord:true},live) : 'unknown';
-   const summary = modal.querySelector('.record-body summary');
-   if (state === 'previous') summary.append(' · 旧本文での結果');
-   if (state === 'unknown') summary.append(' · 現行本文と照合できません');
+   comparison.textContent = {current:'現行本文と一致',previous:'旧本文での結果',unknown:'現行本文と照合できません'}[state];
   }
   const related = relatedRequirements(snapshot,id);
   if (!related.length) {
    panel.textContent = '対応なし';
    return;
   }
-  panel.innerHTML = related.map(({requirementId,requirementTitle,combination,state,href}) =>
+  panel.innerHTML = related.map(({requirementId,requirementTitle,combination,state,href,policyLabel}) =>
    `<a href="${esc(href)}"><strong>${esc(requirementId)}　${esc(requirementTitle)}</strong>
-     <span>${esc(combination)} · ${esc(state)}</span></a>`).join('');
+     <span>${esc([combination,policyLabel,state].filter(Boolean).join(' · '))}</span></a>`).join('');
   panel.onclick = event => {
    if (event.target.closest('a') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) modal.close();
   };
  } catch {
-  if (modal.open && panel.isConnected) panel.textContent = '関連要求を取得できませんでした。';
+  if (!modal.open || !panel.isConnected) return;
+  panel.textContent = '関連要求を取得できませんでした。';
+  if (comparison?.textContent === '現行本文と照合中…') comparison.textContent = '現行本文の照合に失敗';
  }
 }
 

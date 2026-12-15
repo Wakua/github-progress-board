@@ -1048,6 +1048,7 @@ test('記録を見る：実施時の本文を保ち、開き直した時点の�
  await open.click();
  await links.first().waitFor();
  assert.equal(await links.count(),1);
+ assert.match(await page.locator('.record-body summary').innerText(),/現行本文と一致/);
  assert.match(await links.innerText(),/R1[\s\S]*オンライン/);
  await page.keyboard.press('Escape');
  editFirstCase(testDataDir,{title:'新タイトル',expected:'改訂後の期待結果'});
@@ -1098,6 +1099,7 @@ test('記録を見る：遅い応答が他ケースに残らず、対応なし�
  await page.route('**/api/testing/coverage',route=>delayed.resolve(route),{times:1});
  await page.locator('#result-TC-1-ios').click();
  const first=await delayed.promise;
+ assert.match(await page.locator('.record-body summary').innerText(),/現行本文と照合中/);
  await page.keyboard.press('Escape');
  await page.locator('#result-TC-2-ios').click();
  await info.filter({hasText:'対応なし'}).waitFor();
@@ -1110,6 +1112,7 @@ test('記録を見る：遅い応答が他ケースに残らず、対応なし�
  await page.route('**/api/testing/coverage',route=>route.abort(),{times:1});
  await page.locator('#result-TC-1-ios').click();
  await info.filter({hasText:'取得できません'}).waitFor();
+ assert.match(await page.locator('.record-body summary').innerText(),/現行本文の照合に失敗/);
  assert.doesNotMatch(await info.innerText(),/対応なし/);
  await page.locator('.record-body summary').click();
  assert.match(await page.locator('.record-body').innerText(),/登録した内容が見える/);

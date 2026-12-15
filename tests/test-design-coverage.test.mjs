@@ -364,3 +364,28 @@ test('同一IDの結果でも計画の確定本文と、分類変更・旧本文
     assert.equal(resultBodyState({ caseSnapshot: body, caseHasRecord: true }, { ...live, [field]: '変更' }), 'previous');
   }
 });
+
+test('要求と水準が同じ複数の組は方針と対応手順で見分けられる', () => {
+  const req = requirement();
+  const live = { ...testCase, steps: '1. 一覧を開く\n2. 下書きを開く', expected: '1. Aが残る\n2. Bが残る' };
+  function add(id, name, number) {
+    req.policies.push(policy('scenario', [], { id, name, values: { batch: 'yes' } }));
+    req.mappings.push({ key: id + '|batch=yes', decision: 'mapped', links: [{ ...caseLink,
+      step: live.steps.split('\n')[number - 1], expected: live.expected.split('\n')[number - 1],
+    }] });
+  }
+  add('first', '一覧の保持', 1);
+  add('second', '別計画の利用', 2);
+  const snapshot = { requirements: [req], cases: [live] };
+  const results = relatedRequirements(snapshot, live.id);
+  assert.deepEqual(results.map(({ policyLabel }) => policyLabel), ['方針 一覧の保持 · 手順 1', '方針 別計画の利用 · 手順 2']);
+  assert.deepEqual(results.map(({ href }) => new URL(href, 'http://localhost').searchParams.get('combination')),
+    ['first|batch=yes', 'second|batch=yes']);
+  add('third', '別計画の利用', 2);
+  const repeated = relatedRequirements(snapshot, live.id);
+  assert.equal(new Set(repeated.map(({ policyLabel }) => policyLabel)).size, 3);
+  req.mappings.at(-1).links[0].expected = '旧本文の期待結果';
+  const recheck = relatedRequirements(snapshot, live.id).at(-1);
+  assert.equal(recheck.policyLabel, '方針 別計画の利用');
+  assert.equal(recheck.state, '同じ番号の期待結果を要確認');
+});
