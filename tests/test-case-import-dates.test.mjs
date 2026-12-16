@@ -24,6 +24,20 @@ test('invalid Excel dates keep the original text',()=>{
   assert.equal(excelSerialText('40729',format(14),null),'40729');
 });
 
+test('time and date-time formats keep values outside the two Excel serial ranges',()=>{
+  for (const [date1904,lastDay] of [[false,2958465],[true,2957003]]) {
+    assert.equal(excelSerialText('0',format(21),date1904),'00:00:00');
+    assert.equal(excelSerialText('0.5',format(21),date1904),'12:00:00');
+    assert.equal(excelSerialText(lastDay+'.5',format(21),date1904),'12:00:00');
+    assert.equal(excelSerialText(lastDay+'.5',format(22),date1904),'9999-12-31 12:00:00');
+    const firstOutOfRange=String(lastDay+1);
+    for (const raw of [firstOutOfRange,firstOutOfRange+'.5','1e100']) {
+      assert.equal(excelSerialText(raw,format(21),date1904),raw);
+      assert.equal(excelSerialText(raw,format(22),date1904),raw);
+    }
+  }
+});
+
 test('number formats distinguish date, clock, elapsed time, and ordinary numeric values',()=>{
   for (const [raw,style,expected] of [
     ['0.5',format(32),'12:00:00'],

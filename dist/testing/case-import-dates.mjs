@@ -5,6 +5,8 @@ const millisecondsPerDay = 86_400_000;
 const base1900 = Date.UTC(1899,11,31);
 const base1904 = Date.UTC(1904,0,1);
 const dateLimit = Date.UTC(10000,0,1);
+const serialLimit1900 = (dateLimit-base1900)/millisecondsPerDay+1;
+const serialLimit1904 = (dateLimit-base1904)/millisecondsPerDay;
 const decimal = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 function customKind(format, value) {
@@ -47,7 +49,8 @@ function timeText(iso) {
 export function excelSerialText(saved, format, date1904) {
   if (!format || !decimal.test(saved.trim())) return saved;
   const serial = Number(saved);
-  if (!Number.isFinite(serial) || serial<0) return saved;
+  const serialLimit = date1904 ? serialLimit1904 : serialLimit1900;
+  if (!Number.isFinite(serial) || serial<0 || serial>=serialLimit) return saved;
   const kind = numberFormatKind(format.id,format.custom,serial);
   if (!kind) return saved;
   let days = Math.floor(serial);
