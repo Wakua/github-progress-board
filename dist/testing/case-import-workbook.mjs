@@ -1,4 +1,5 @@
 import { normalizeTable } from './case-import-model.mjs';
+import { excelIsoText, excelSerialText } from './case-import-dates.mjs';
 
 const maxBytes = 8 * 1024 * 1024;
 const decoder = new TextDecoder();
@@ -82,15 +83,36 @@ function columnIndex(cell,fallback) {
   return Array.from(found[1]).reduce((n,letter)=>n*26+letter.charCodeAt(0)-64,0)-1;
 }
 
+function workbookFormats(styles) {
+  const child = (name, item) => direct(direct(styles,name)[0] ?? {children:[]},item);
+  const custom = new Map(child('numFmts','numFmt').map(item=>[
+    Number(item.getAttribute('numFmtId')),item.getAttribute('formatCode')
+  ]));
+  const masters = child('cellStyleXfs','xf');
+  return child('cellXfs','xf').map(style=>{
+    const own = style.getAttribute('numFmtId');
+    const master = masters[style.getAttribute('xfId')];
+    const inherited = master?.getAttribute('numFmtId');
+    const useMaster = ['0','false'].includes(style.getAttribute('applyNumberFormat'));
+    const id = Number(useMaster ? inherited ?? 0 : own ?? inherited ?? 0);
+    return {id,custom:custom.get(id)};
+  });
+}
+
 export async function openCaseWorkbook(file) {
   try {
     if (file.size>maxBytes) throw new RangeError('一度に取り込めるExcelファイルは8 MiBまでです。');
     const zip=zipEntries(await file.arrayBuffer());
     const workbook=xml(await zip.readPart('xl/workbook.xml'));
     const links=xml(await zip.readPart('xl/_rels/workbook.xml.rels'));
-    const targets=new Map(names(links,'Relationship')
-      .filter(link=>link.getAttribute('Type')?.endsWith('/worksheet') && link.getAttribute('TargetMode')!=='External')
+    const relationships=names(links,'Relationship').filter(link=>link.getAttribute('TargetMode')!=='External');
+    const targets=new Map(relationships.filter(link=>link.getAttribute('Type')?.endsWith('/worksheet'))
       .map(link=>[link.getAttribute('Id'),link.getAttribute('Target')]));
+    const styles=relationships.find(link=>link.getAttribute('Type')?.endsWith('/styles'));
+    const formats=styles ? workbookFormats(xml(await zip.readPart(workbookTarget(styles.getAttribute('Target')))).documentElement) : [];
+    const epoch=names(workbook,'workbookPr')[0]?.getAttribute('date1904')?.trim() ?? '0';
+    const epochs=new Map([['0',false],['false',false],['1',true],['true',true]]);
+    const date1904=epochs.get(epoch);
     const strings=zip.has('xl/sharedStrings.xml')
       ? names(xml(await zip.readPart('xl/sharedStrings.xml')),'si').map(inlineText) : [];
     const sheets=names(workbook,'sheet').filter(sheet=>sheet.getAttribute('state')!=='hidden' && sheet.getAttribute('state')!=='veryHidden')
@@ -118,7 +140,11 @@ export async function openCaseWorkbook(file) {
               const at=columnIndex(cell,cells.length);
               const type=cell.getAttribute('t'), saved=direct(cell,'v')[0]?.textContent || '';
               const inline=direct(cell,'is')[0];
-              const value=type==='inlineStr' && inline ? inlineText(inline) : type==='s' ? strings[Number(saved)] || '' : saved;
+              let value=saved;
+              if (type==='inlineStr' && inline) value=inlineText(inline);
+              else if (type==='s') value=strings[Number(saved)] || '';
+              else if (type==='d') value=excelIsoText(saved);
+              else if (!type || type==='n') value=excelSerialText(saved,formats[cell.getAttribute('s') ?? 0],date1904);
               if (!value.trim()) continue;
               if (at>=50) throw new RangeError('一度に取り込める列は50列までです。');
               cells[at]=value;
