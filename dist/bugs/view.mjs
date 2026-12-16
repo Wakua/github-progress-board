@@ -69,15 +69,15 @@ const inKind=(reports,kind)=>{const wanted=asList(kind);return wanted.length?rep
 export function mainChoices(reports,tags,kind='all') {
   const roles=roleMap(tags),scope=inKind(reports,kind);
   return [{value:'all',text:'すべて'},
-    ...tags.filter(tag=>tag.role==='main').sort(byName).map(tag=>({value:'label:'+tag.id,text:tag.name+'（'+countUnaddressed(scope.filter(report=>inMain(report,'label:'+tag.id,roles)))+'）'})),
-    {value:uncategorized,text:'未分類（'+countUnaddressed(scope.filter(report=>inMain(report,uncategorized,roles)))+'）'}];
+    ...tags.filter(tag=>tag.role==='main').sort(byName).map(tag=>({value:'label:'+tag.id,text:tag.name,unaddressed:countUnaddressed(scope.filter(report=>inMain(report,'label:'+tag.id,roles)))})),
+    {value:uncategorized,text:'未分類',unaddressed:countUnaddressed(scope.filter(report=>inMain(report,uncategorized,roles)))}];
 }
 // サブの選択肢。選んだメインの報告に付いているサブだけを出し、未対応の件数を添える。
 export function subChoices(reports,tags,main,kind='all') {
   const roles=roleMap(tags),scope=inKind(reports,kind).filter(report=>inMain(report,main,roles));
   return [{value:'all',text:'すべて'},
     ...tags.filter(tag=>tag.role==='sub').sort(byName).map(tag=>({tag,reports:scope.filter(report=>categoriesOf(report,roles).sub.some(label=>label.id===tag.id))}))
-      .filter(entry=>entry.reports.length).map(entry=>({value:'label:'+entry.tag.id,text:entry.tag.name+'（'+countUnaddressed(entry.reports)+'）'}))];
+      .filter(entry=>entry.reports.length).map(entry=>({value:'label:'+entry.tag.id,text:entry.tag.name,unaddressed:countUnaddressed(entry.reports)}))];
 }
 // found: 本文の検索に一致した報告のIDの集合。検索していないときはnull。roles: roleMapの結果。
 // 条件ごとの値は、選んだ値の配列。同じ条件の中は「どれか」、条件同士は「すべて」に当てはまる報告を通す。
