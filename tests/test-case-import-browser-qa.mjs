@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProgressServer } from '../server.mjs';
 import { TestStore } from '../server/test-store.mjs';
 import { createWorkbook } from '../dist/testing/plan-workbook.mjs';
@@ -241,3 +241,45 @@ test('取り消しの確認画面と保存結果が、実施済みと別の下�
   assert.equal(updated.results.find(row=>row.caseId===recorded.id).status,'Failed');
   assert.equal(store.load().cases.some(item=>item.id===unused.id),false);
 });
+
+// The two synthetic Excel files contain matching dates stored with different date systems.
+for (const [dateSystem, firstDate, invalidDate] of [[1900,'1900-01-01','60.5'],[1904,'1904-01-01','-1']]) {
+  test('Excelの'+dateSystem+'年方式で日付・時刻をプレビューから登録して再読込できる',async t=>{
+    const {base,page,store,capture}=await setup(t,800);
+    const expected=[
+      ['日付と時刻','2026-12-16','12:34:56'],
+      ['日時と割合','2026-12-16 07:08:09','0.125'],
+      ['無効な日付と小数',invalidDate,'12.5'],
+      ['文字列と小数秒','45992','12:00:01.250'],
+      ['日付方式の起点と経過時間',firstDate,'1.5']
+    ];
+    await startImport(page,base);
+    const input=new URL('./fixtures/case-import-dates-'+dateSystem+'.xlsx',import.meta.url);
+    await page.getByLabel('Excelファイル（.xlsx）').setInputFiles(fileURLToPath(input));
+    await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).click();
+    await page.getByRole('button',{name:'プレビュー',exact:true}).click();
+
+    const rows=page.locator('.import-entry details');
+    for (const [title] of expected.slice(0,2)) await page.getByText(title+' · Draft',{exact:true}).click();
+    await capture('excel-dates-'+dateSystem+'-preview.jpg');
+    for (const [index,[title,preconditions,notes]] of expected.entries()) {
+      const summary=rows.nth(index).locator('summary');
+      assert.equal(await summary.textContent(),title+' · Draft');
+      if (index>=2) await summary.click();
+      assert.deepEqual(await rows.nth(index).locator('dd').allTextContents(),[preconditions,notes]);
+    }
+    await page.getByRole('button',{name:'5件を登録',exact:true}).click();
+    await page.getByText('5件を登録しました',{exact:true}).waitFor();
+    assert.deepEqual(store.load().cases.map(record=>[record.title,record.preconditions,record.notes]),expected);
+
+    await page.getByRole('link',{name:'テストケース',exact:true}).click();
+    await page.getByText('日付と時刻',{exact:true}).click();
+    await page.getByText('補足',{exact:true}).click();
+    assert.equal(await page.getByLabel('事前条件',{exact:true}).inputValue(),expected[0][1]);
+    assert.equal(await page.getByLabel('備考',{exact:true}).inputValue(),expected[0][2]);
+    await page.getByLabel('事前条件',{exact:true}).scrollIntoViewIfNeeded();
+    await capture('excel-dates-'+dateSystem+'-reloaded-date.jpg');
+    await page.getByLabel('備考',{exact:true}).scrollIntoViewIfNeeded();
+    await capture('excel-dates-'+dateSystem+'-reloaded.jpg');
+  });
+}
