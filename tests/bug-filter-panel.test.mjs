@@ -16,7 +16,7 @@ function fixture() {
   const boxes=id=>[...menu(id).walk()].filter(node=>node.tag==='input');
   const clear=id=>[...menu(id).walk()].find(node=>node.className.includes('filter-clear'));
   const check=(id,value,on=true)=>{const box=boxes(id).find(input=>input.value===value);box.checked=on;box.onchange();};
-  const texts=id=>[...menu(id).walk()].filter(node=>node.tag==='span').map(node=>node.textContent);
+  const texts=id=>menu(id).children.filter(node=>node.tag==='label').map(label=>[...label.walk()].map(node=>node.textContent).join(''));
   return {root,panel,changes,group,summary,menu,boxes,clear,check,texts,outsideClick:()=>clicks.forEach(listener=>listener({target:new Node()})),insideClick:()=>clicks.forEach(listener=>listener({target:group('kind')}))};
 }
 const tags=[{id:1,name:'予約',role:'main'},{id:2,name:'通知',role:'main'},{id:3,name:'一覧',role:'sub'},{id:4,name:'画面',role:'sub'}];
@@ -86,25 +86,29 @@ test('「解除」は、その条件の選びをすべて外し、onChangeを呼
 });
 test('メインとサブの選択肢は、渡されたものを並べる。ボタンには件数を出さない。なくなった値の選びは外す。選択肢がなければ隠す',()=>{
   const fx=fixture();
-  fx.panel.setChoices('main',[{value:'label:1',text:'予約（3）'},{value:'label:2',text:'通知（1）'},{value:'uncategorized',text:'未分類（0）'}]);
-  assert.equal(fx.group('main').hidden,false);assert.deepEqual(fx.texts('main'),['予約（3）','通知（1）','未分類（0）']);
+  fx.panel.setChoices('main',[{value:'label:1',text:'予約',unaddressed:3},{value:'label:2',text:'通知',unaddressed:1},{value:'uncategorized',text:'未分類',unaddressed:0}]);
+  assert.equal(fx.group('main').hidden,false);assert.deepEqual(fx.texts('main'),['予約（受付済み＋対応中 計3件）','通知（受付済み＋対応中 計1件）','未分類（受付済み＋対応中 計0件）']);
   fx.check('main','label:1');fx.check('main','label:2');
   assert.equal(fx.summary('main').textContent,'メイン：予約・通知');
-  fx.panel.setChoices('main',[{value:'label:2',text:'通知（2）'},{value:'uncategorized',text:'未分類（0）'}]);
+  fx.panel.setChoices('main',[{value:'label:2',text:'通知',unaddressed:2},{value:'uncategorized',text:'未分類',unaddressed:0}]);
   assert.deepEqual(fx.panel.values('main'),['label:2']);assert.equal(fx.summary('main').textContent,'メイン：通知');
+  fx.panel.setChoices('sub',[{value:'label:4',text:'画面（2）',unaddressed:12}]);
+  fx.check('sub','label:4');
+  assert.deepEqual(fx.texts('sub'),['画面（2）（受付済み＋対応中 計12件）']);
+  assert.equal(fx.summary('sub').textContent,'サブ：画面（2）');
   fx.panel.setChoices('main',[]);
   assert.equal(fx.group('main').hidden,true);assert.deepEqual(fx.panel.values('main'),[]);
 });
 test('選択肢が変わらないときは、メニューを作り直さず、チェックボックスを残す。変わったときは、作り直す',()=>{
   const fx=fixture();
-  const list=[{value:'label:1',text:'予約（3）'},{value:'label:2',text:'通知（1）'}];
+  const list=[{value:'label:1',text:'予約',unaddressed:3},{value:'label:2',text:'通知',unaddressed:1}];
   fx.panel.setChoices('main',list);
   const first=fx.boxes('main');
   fx.check('main','label:1');
   fx.panel.setChoices('main',list.map(choice=>({...choice})));
   assert.deepEqual(fx.boxes('main'),first);assert.equal(fx.boxes('main')[0],first[0]);
   assert.deepEqual(fx.panel.values('main'),['label:1']);
-  fx.panel.setChoices('main',[{value:'label:1',text:'予約（4）'},{value:'label:2',text:'通知（1）'}]);
+  fx.panel.setChoices('main',[{value:'label:1',text:'予約',unaddressed:4},{value:'label:2',text:'通知',unaddressed:1}]);
   assert.notEqual(fx.boxes('main')[0],first[0]);assert.deepEqual(fx.panel.values('main'),['label:1']);assert.equal(fx.boxes('main')[0].checked,true);
 });
 test('メニューは、1つだけ開く。枠の外を押すと閉じ、枠の中を押しても閉じない。Escapeで閉じて、ボタンへ戻る',()=>{
@@ -150,13 +154,12 @@ test('判定：同じ条件の中は「どれか」、条件同士は「すべ�
 });
 test('件数：種別を複数選んだときは、選んだ種別だけで数える。サブは、選んだメインのどれかの報告に付いているものだけを出す',()=>{
   const reports=[report('a',{ids:[1,3]}),report('b',{kind:'request',ids:[2,4]}),report('c',{status:'complete',kind:'question',ids:[1,3]}),report('d',{kind:'question',ids:[1,4]})];
-  const text=choices=>choices.map(choice=>choice.text);
-  const counts=choices=>Object.fromEntries(choices.slice(1).map(choice=>[choice.value,choice.text.replace(/^.*（(\d+)）$/,'$1')]));
-  assert.deepEqual(counts(mainChoices(reports,tags)),{'label:1':'2','label:2':'1',uncategorized:'0'});
-  assert.deepEqual(counts(mainChoices(reports,tags,['request','question'])),{'label:1':'1','label:2':'1',uncategorized:'0'});
-  assert.deepEqual(counts(mainChoices(reports,tags,['bug'])),{'label:1':'1','label:2':'0',uncategorized:'0'});
-  assert.deepEqual(counts(subChoices(reports,tags,['label:2'])),{'label:4':'1'});
-  assert.deepEqual(counts(subChoices(reports,tags,['label:1','label:2'])),{'label:3':'1','label:4':'2'});
-  assert.deepEqual(counts(subChoices(reports,tags,[],['request'])),{'label:4':'1'});
+  const counts=choices=>Object.fromEntries(choices.slice(1).map(choice=>[choice.value,choice.unaddressed]));
+  assert.deepEqual(counts(mainChoices(reports,tags)),{'label:1':2,'label:2':1,uncategorized:0});
+  assert.deepEqual(counts(mainChoices(reports,tags,['request','question'])),{'label:1':1,'label:2':1,uncategorized:0});
+  assert.deepEqual(counts(mainChoices(reports,tags,['bug'])),{'label:1':1,'label:2':0,uncategorized:0});
+  assert.deepEqual(counts(subChoices(reports,tags,['label:2'])),{'label:4':1});
+  assert.deepEqual(counts(subChoices(reports,tags,['label:1','label:2'])),{'label:3':1,'label:4':2});
+  assert.deepEqual(counts(subChoices(reports,tags,[],['request'])),{'label:4':1});
   assert.equal(summaryText('種別',[]),'種別');assert.equal(summaryText('種別',['要望','確認']),'種別：要望・確認');
 });

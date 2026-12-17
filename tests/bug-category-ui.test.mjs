@@ -132,9 +132,12 @@ test('登録前の報告は保留したカテゴリで領域と絞り込みに�
 });
 test('メインとサブの選択肢の件数に、登録前の報告の保留したカテゴリを数える',()=>{
   const reports=[report('a',{categories:[11,12]}),report('b',{categories:[11]}),report('c',{state:'registered',labels:[label(11),label(12)],tagState:'ok'}),report('d',{categories:[13]}),report('e')];
-  const main=view.mainChoices(reports,tags).map(choice=>choice.text);
-  assert.equal(main[0],'すべて');assert.equal(main.at(-1),'未分類（1）');assert.deepEqual(main.slice(1,-1).sort(),['予約（3）','通知（1）'].sort());
-  assert.deepEqual(view.subChoices(reports,tags,'label:11').map(choice=>choice.text),['すべて','一覧（2）']);
+  const counts=choices=>choices.slice(1).map(({text,unaddressed})=>[text,unaddressed]);
+  const main=view.mainChoices(reports,tags);
+  assert.equal(main[0].text,'すべて');assert.equal(main.at(-1).text,'未分類');
+  assert.deepEqual(counts(main).sort(),[['予約',3],['通知',1],['未分類',1]].sort());
+  const sub=view.subChoices(reports,tags,'label:11');
+  assert.equal(sub[0].text,'すべて');assert.deepEqual(counts(sub),[['一覧',2]]);
   assert.deepEqual(view.subChoices(reports,tags,'label:13').map(choice=>choice.text),['すべて']);
   const selectable=view.selectableCategories(tags);
   assert.deepEqual(ids(selectable.main),[11,13]);assert.deepEqual(selectable.sub,[{id:12,name:'一覧'}]);
