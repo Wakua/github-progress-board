@@ -7,7 +7,9 @@ test('[CI-01-1][CI-02-2] BOM付きCRLFのPICT入力は2行を読み、未知の�
   const table=readTable('\uFEFFOS\tブラウザー\r\nWindows\tChrome\r\nmacOS\tSafari\r\n');
   assert.deepEqual(table.headers,['OS','ブラウザー']);
   assert.deepEqual(table.rows,[['Windows','Chrome'],['macOS','Safari']]);
-  assert.deepEqual(suggestMapping(table.headers,'PICT'),['parameters','parameters']);
+  const mapping = suggestMapping(table.headers, 'PICT');
+  assert.deepEqual(mapping, ['parameters', 'parameters']);
+  assert.equal(prepareImportRows(table, mapping).length, 2);
 });
 
 test('PICTの列名でタイトルと実際の組み合わせを作り、共通の手順を使える',()=>{
