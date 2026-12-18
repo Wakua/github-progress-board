@@ -7,7 +7,7 @@ const tags=[{id:1,name:'bug',color:'cc0000',role:'none'},{id:2,name:'予約',col
 const label=id=>tags.find(tag=>tag.id===id);
 const withTags=(id,status,ids,registration='registered',state='ok')=>({id,status,github:{state:registration,repository:'Wakua/github-progress-board',tags:{state,labels:ids.map(label)}}});
 const roles=roleMap(tags);
-const texts=choices=>choices.map(choice=>choice.text);
+const counts=choices=>choices.map(({text,unaddressed})=>[text,unaddressed]);
 test('割り当てたメインとサブだけをカテゴリに数え、使わないタグと未設定のタグは数えない',()=>{
   assert.deepEqual([...roles],[[2,{role:'main',name:'予約'}],[3,{role:'sub',name:'一覧'}],[4,{role:'main',name:'決済'}],[5,{role:'sub',name:'画面'}]]);
   assert.deepEqual(categoriesOf(withTags('r','received',[1,2,3,6]),roles),{main:[label(2)],sub:[label(3)]});
@@ -65,17 +65,17 @@ test('メインの選択肢は、割り当てたメインと未分類に、未�
   const reports=[withTags('a','received',[2,3]),withTags('b','working',[2]),withTags('c','fixed',[2]),withTags('d','complete',[2]),withTags('e','received',[1]),withTags('f','received',[],'pending','unfetched'),withTags('g','checking',[3]),withTags('h','complete',[4])];
   const choices=mainChoices(reports,tags);
   assert.equal(choices[0].value,'all');assert.equal(choices[0].text,'すべて');
-  assert.deepEqual(texts(choices.slice(1)).sort(),['予約（2）','決済（0）','未分類（2）'].sort());
-  assert.equal(choices.find(choice=>choice.value===uncategorized).text,'未分類（2）');
-  assert.deepEqual(mainChoices([],[]),[{value:'all',text:'すべて'},{value:uncategorized,text:'未分類（0）'}]);
+  assert.deepEqual(counts(choices.slice(1)).sort(),[['予約',2],['決済',0],['未分類',2]].sort());
+  assert.equal(choices.find(choice=>choice.value===uncategorized).text,'未分類');
+  assert.deepEqual(mainChoices([],[]),[{value:'all',text:'すべて'},{value:uncategorized,text:'未分類',unaddressed:0}]);
 });
 test('サブの選択肢は、選んだメインの報告に付いているサブだけを出し、未対応の件数を添える',()=>{
   const reports=[withTags('a','received',[2,3]),withTags('b','working',[2,3]),withTags('c','received',[4,5]),withTags('d','complete',[4,3])];
   const choose=main=>subChoices(reports,tags,main);
   assert.equal(choose('all')[0].text,'すべて');
-  assert.deepEqual(texts(choose('all').slice(1)).sort(),['一覧（2）','画面（1）'].sort());
-  assert.deepEqual(choose('label:2'),[{value:'all',text:'すべて'},{value:'label:3',text:'一覧（2）'}]);
-  assert.deepEqual(texts(choose('label:4').slice(1)).sort(),['一覧（0）','画面（1）'].sort());
+  assert.deepEqual(counts(choose('all').slice(1)).sort(),[['一覧',2],['画面',1]].sort());
+  assert.deepEqual(choose('label:2'),[{value:'all',text:'すべて'},{value:'label:3',text:'一覧',unaddressed:2}]);
+  assert.deepEqual(counts(choose('label:4').slice(1)).sort(),[['一覧',0],['画面',1]].sort());
   assert.deepEqual(choose(uncategorized),[{value:'all',text:'すべて'}]);
   assert.deepEqual(subChoices([],[],'all'),[{value:'all',text:'すべて'}]);
 });

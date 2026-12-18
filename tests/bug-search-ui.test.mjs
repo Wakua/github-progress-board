@@ -33,7 +33,7 @@ function fixture({reports=sample(),githubEnabled=true,search,tags=[],loadFailure
     numbers:()=>box().children.map(row=>row.children[0].children[0].children.find(part=>part.className==='report-number')?.textContent??null),
     areas:()=>box().children.map(row=>row.children[0].children[1]?.textContent??null),
     panel,
-    choices:selector=>panel.texts(selector),
+    choices:selector=>panel.counts(selector),
     choose:(selector,value)=>panel.choose(selector,value),
     filters:()=>vm.runInContext('renderFilters()',context),
     mounted,
@@ -147,10 +147,10 @@ const categorized=()=>[
 ];
 test('メインとサブの選択肢に、未対応の件数を添え、サブは選んだメインの報告に付いているものだけを出す',()=>{
   const fx=fixture({reports:categorized(),tags:categoryTags});fx.filters();
-  assert.deepEqual(fx.choices('#main-filter').sort(),['予約（2）','決済（1）','未分類（2）'].sort());
-  assert.deepEqual(fx.choices('#sub-filter').sort(),['一覧（1）','画面（1）'].sort());
+  assert.deepEqual(fx.choices('#main-filter').sort(),[['予約',2],['決済',1],['未分類',2]].sort());
+  assert.deepEqual(fx.choices('#sub-filter').sort(),[['一覧',1],['画面',1]].sort());
   fx.choose('#main-filter','label:2');
-  assert.deepEqual(fx.choices('#sub-filter').sort(),['一覧（1）','画面（1）'].sort());
+  assert.deepEqual(fx.choices('#sub-filter').sort(),[['一覧',1],['画面',1]].sort());
   fx.choose('#main-filter','label:4');
   assert.deepEqual(fx.choices('#sub-filter'),[]);
 });
@@ -177,13 +177,13 @@ test('メインを変えて、選んでいたサブがなくなったときは�
 });
 test('カテゴリの設定を保存すると、選択肢と行の領域を、新しい割り当てで描き直す',()=>{
   const fx=fixture({reports:categorized(),tags:categoryTags.map(tag=>({...tag,role:'none'}))});fx.filters();fx.render();
-  assert.deepEqual(fx.choices('#main-filter').sort(),['未分類（5）'].sort());assert.deepEqual(fx.areas().filter(Boolean),[]);
+  assert.deepEqual(fx.choices('#main-filter').sort(),[['未分類',5]].sort());assert.deepEqual(fx.areas().filter(Boolean),[]);
   fx.setTags(categoryTags);fx.mounted.options.onSave();
-  assert.ok(fx.choices('#main-filter').includes('予約（2）'));assert.equal(fx.areas()[0],'予約 / 一覧');
+  assert.ok(fx.choices('#main-filter').some(([name,count])=>name==='予約'&&count===2));assert.equal(fx.areas()[0],'予約 / 一覧');
 });
 test('タグの役割を割り当てていないときは、行に領域を出さない',()=>{
   const fx=fixture();fx.filters();fx.render();
-  assert.deepEqual(fx.areas(),[null,null,null]);assert.deepEqual(fx.choices('#main-filter'),['未分類（3）']);
+  assert.deepEqual(fx.areas(),[null,null,null]);assert.deepEqual(fx.choices('#main-filter'),[['未分類',3]]);
 });
 
 test('タグの役割を読み込めなかったときは、理由を通知し、前回の割り当てのまま一覧を出す',async()=>{

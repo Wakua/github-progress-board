@@ -29,7 +29,7 @@ export function toggled(checked, value, on, exclusive = null) {
 }
 
 // root：条件のボタンを並べる枠。onChange(id)：選びが変わったときに呼ぶ。
-// 戻り値：values(id)＝選んだ値の配列、setChoices(id,[{value,text}])＝選択肢を渡す（なくなった値の選びは外す）。
+// 戻り値：values(id)＝選んだ値の配列、setChoices(id,[{value,text,unaddressed}])＝選択肢を渡す（なくなった値の選びは外す）。
 export function mountFilterPanel({ root, onChange = () => {} }) {
   const make = (tag, text, className) => {
     const node = document.createElement(tag);
@@ -42,8 +42,7 @@ export function mountFilterPanel({ root, onChange = () => {} }) {
 
   function sync(group) {
     for (const input of group.inputs) input.checked = group.checked.has(input.value);
-    // 選択肢の文字の末尾にある未対応の件数（例：「予約（7）」の「（7）」）は、ボタンには出さない。
-    group.summary.textContent = summaryText(group.def.name, group.choices.filter(choice => group.checked.has(choice.value)).map(choice => choice.text.replace(/（\d+）$/, '')));
+    group.summary.textContent = summaryText(group.def.name, group.choices.filter(choice => group.checked.has(choice.value)).map(choice => choice.text));
     group.clear.hidden = !group.checked.size;
     group.details.className = 'filter-group' + (group.checked.size ? ' on' : '');
   }
@@ -57,7 +56,9 @@ export function mountFilterPanel({ root, onChange = () => {} }) {
         sync(group); onChange(group.def.id);
       };
       group.inputs.push(input);
-      label.append(input, make('span', choice.text));
+      const text = make('span', choice.text);
+      if (choice.unaddressed !== undefined) text.append(make('span', '（受付済み＋対応中 計' + choice.unaddressed + '件）', 'filter-count'));
+      label.append(input, text);
       return label;
     });
     group.menu.replaceChildren(...options, group.clear);
