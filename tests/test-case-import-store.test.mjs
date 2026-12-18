@@ -28,8 +28,12 @@ test('[CI-11-2] 実施条件のある下書きにActiveだけを追加し、履�
   const request=importRequest([active('WindowsとChrome'),{title:'macOSとSafari',status:'Draft'}],plan.id);
   const done=store.actOnCaseImport(request);
   assert.deepEqual(done,{id:1,count:2,active:1,added:1});
-  assert.deepEqual(currentPlan(store,plan.id).caseIds,[original.id,'TC-2']);
-  assert.equal(currentPlan(store,plan.id).results[1].status,'Not Run');
+  const updated = currentPlan(store, plan.id);
+  assert.deepEqual(updated.caseIds, [original.id, 'TC-2']);
+  assert.equal(updated.results.length, 2);
+  const pairs = updated.results.map(({ caseId, envId, status }) => [caseId, envId, status]);
+  pairs.sort(([first], [second]) => first.localeCompare(second));
+  assert.deepEqual(pairs, [[original.id, 'windows', 'Not Run'], ['TC-2', 'windows', 'Not Run']]);
   const registered = store.load().cases.slice(1);
   assert.deepEqual(registered.map(item => [item.title, item.status]), [['WindowsとChrome', 'Active'], ['macOSとSafari', 'Draft']]);
   assert.equal(registered[1].steps, '');
@@ -112,13 +116,17 @@ test('[CI-15-2] 実施条件のない下書きでケースを外して隠し、�
   assert.deepEqual(store.load().cases,[]);
 });
 
+function emptyActivePlan(store) {
+  const plan = save(store, proposal(store, []));
+  const { id } = store.actOnCaseImport(importRequest([active('取り消す前に実施開始')], plan.id));
+  save(store, { ...currentPlan(store, plan.id), state: 'In Progress' });
+  undo(store, id, store.previewCaseImportUndo(id), 'undo-active-plan');
+  return { plan, retained: currentPlan(store, plan.id) };
+}
+
 test('[CI-17-2] 取消で0件になった実施中の計画を残し、完了を拒否する',t=>{
-  const {store}=fixture(t), plan=save(store,proposal(store,[]));
-  const {id}=store.actOnCaseImport(importRequest([active('取り消す前に実施開始')],plan.id));
-  save(store,{...currentPlan(store,plan.id),state:'In Progress'});
-  const preview=store.previewCaseImportUndo(id);
-  store.actOnCaseImport({action:'undo',id,token:preview.token,requestId:'undo-active-plan'});
-  const retained=currentPlan(store,plan.id);
+  const { store } = fixture(t);
+  const { plan, retained } = emptyActivePlan(store);
   assert.equal(retained.state,'In Progress');
   assert.deepEqual(retained.caseIds,[]);
   assert.throws(()=>save(store,{...retained,state:'Completed'}),code('invalid_plan'));
@@ -129,6 +137,17 @@ test('[CI-17-2] 取消で0件になった実施中の計画を残し、完了を
   assert.deepEqual(after.conditions, plan.conditions);
   assert.ok(after.history.some(item => item.text.includes('ケースを除外')));
   assert.deepEqual(after.history.slice(-plan.history.length), plan.history);
+});
+
+test('取消で0件になった実施中の計画も名前を変更して保存できる', t => {
+  const db = fixture(t);
+  const { retained } = emptyActivePlan(db.store);
+  const saved = save(db.store, { ...retained, name: '実施中の計画を保持' });
+  assert.equal(saved.name, '実施中の計画を保持');
+  const reopened = currentPlan(db.restart(), retained.id);
+  assert.equal(reopened.name, saved.name);
+  assert.deepEqual(reopened.caseIds, []);
+  assert.equal(reopened.state, 'In Progress');
 });
 
 test('[CI-18-4] 削除済みの元計画から別の計画にケースを追加する',t=>{

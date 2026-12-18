@@ -305,6 +305,7 @@ test('[CI-09-2] 2番目のワークシートからだけ1行ずつ登録候補�
   const fixture=new URL('./fixtures/case-import-two-sheets.xlsx',import.meta.url);
   await page.getByLabel('Excelファイル（.xlsx）').setInputFiles(fileURLToPath(fixture));
   const sheets=page.getByLabel('ワークシート');
+  await sheets.waitFor();
   assert.deepEqual(await sheets.locator('option').allTextContents(),['午前','午後']);
   await sheets.selectOption({index:1});
   await importButton(page,'Excelの列を選ぶ').click();

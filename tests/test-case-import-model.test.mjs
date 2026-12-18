@@ -7,17 +7,16 @@ test('[CI-01-1][CI-02-2] BOM付きCRLFのPICT入力は2行を読み、未知の�
   const table=readTable('\uFEFFOS\tブラウザー\r\nWindows\tChrome\r\nmacOS\tSafari\r\n');
   assert.deepEqual(table.headers,['OS','ブラウザー']);
   assert.deepEqual(table.rows,[['Windows','Chrome'],['macOS','Safari']]);
-  const mapping=suggestMapping(table.headers,'PICT');
-  assert.deepEqual(mapping,['parameters','parameters']);
-  const rows=prepareImportRows(table,mapping,{steps:'予約一覧を開く',expected:'一覧が表示される'});
-  assert.deepEqual(rows.map(row=>row.preconditions),['OS=Windows\nブラウザー=Chrome','OS=macOS\nブラウザー=Safari']);
+  assert.deepEqual(suggestMapping(table.headers,'PICT'),['parameters','parameters']);
 });
 
 test('PICTの列名でタイトルと実際の組み合わせを作り、共通の手順を使える',()=>{
   const table=readTable('\uFEFFOS\tブラウザー\r\nWindows\tChrome\r\nmacOS\tSafari\r\n');
   const mapping=suggestMapping(table.headers,'PICT');
   const actual=prepareImportRows(table,mapping,{steps:'サイトを開く',expected:'見える'});
+  // Q-01・Q-08の既存の挙動は、決定表の合否から外して確認する。
   assert.deepEqual(actual[0],{title:'OS=Windows / ブラウザー=Chrome',preconditions:'OS=Windows\nブラウザー=Chrome',steps:'サイトを開く',expected:'見える',status:'Active'});
+  assert.deepEqual(actual.map(row=>row.preconditions),['OS=Windows\nブラウザー=Chrome','OS=macOS\nブラウザー=Safari']);
   assert.equal(prepareImportRows(table,mapping)[1].status,'Draft');
 });
 
@@ -44,15 +43,22 @@ test('Excelの列対応は空欄を補完せず、引用符で括ったタブと
   ]);
 });
 
-test('[CI-02-1] PICTの因子名がケースの属性名と同じでも組み合わせとして残す',()=>{
+test('[CI-02-1] PICTの因子名がケースの項目名と同じでも組み合わせに初期対応する',()=>{
+  const table=readTable('Type\tstatus\tpriority\n予約\t新規\t最優先');
+  assert.deepEqual(suggestMapping(table.headers,'PICT'),['parameters','parameters','parameters']);
+});
+
+test('PICTの既存形式で項目名と同じ因子からタイトルと事前条件を作る',()=>{
   const table=readTable('Type\tstatus\tpriority\n予約\t新規\t最優先');
   const mapping=suggestMapping(table.headers,'PICT');
-  assert.deepEqual(mapping,['parameters','parameters','parameters']);
   const [item]=prepareImportRows(table,mapping,{steps:'開く',expected:'表示される'});
   assert.equal(item.title,'Type=予約 / status=新規 / priority=最優先');
   assert.equal(item.preconditions,'Type=予約\nstatus=新規\npriority=最優先');
   assert.equal(item.status,'Active');
-  assert.deepEqual(suggestMapping([...table.headers,'余分な列'],'Excel'),['type','status','priority','']);
+});
+
+test('Excelの項目名を対応づけ、余分な列を取り込まない初期値にする',()=>{
+  assert.deepEqual(suggestMapping(['Type','status','priority','余分な列'],'Excel'),['type','status','priority','']);
 });
 
 test('貼り付けのエラーは空行と引用符内の改行を含めた行番号を示す',()=>{
@@ -87,9 +93,9 @@ test('[CI-03-1] 対応づけた全列の値を登録内容に入れる',()=>{
 });
 
 test('[CI-03-2] 取り込まない列の値を登録内容から外す',()=>{
-  const table=readTable('観点\t手順\t期待結果\t状態\t備考\n予約\t一覧を開く\t予約を表示\tActive\t取込対象外');
+  const table=readTable('観点\t手順\t期待結果\t状態\t備考\n予約\t一覧を開く\t予約を表示\tDraft\t取込対象外');
   const [row]=prepareImportRows(table,['title','steps','expected','status','']);
-  assert.deepEqual(row,{title:'予約',steps:'一覧を開く',expected:'予約を表示',status:'Active'});
+  assert.deepEqual(row,{title:'予約',steps:'一覧を開く',expected:'予約を表示',status:'Draft'});
 });
 
 test('[CI-04-1] 状態を指定しない行も入力した手順と期待結果を保持する',()=>{
