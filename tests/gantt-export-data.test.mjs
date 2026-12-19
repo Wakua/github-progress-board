@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { exportData, filterGanttGroups } from '../dist/gantt-export-data.mjs';
+import { exportData } from '../dist/gantt-export-data.mjs';
+import { filterGanttGroups } from '../dist/gantt-filter-model.mjs';
 import { releaseGanttModel } from '../dist/release-gantt-model.mjs';
 import { releasePlanGantt } from '../dist/release-plan-gantt.mjs';
 import { releaseGoalGroups } from '../dist/gantt-groups.mjs';

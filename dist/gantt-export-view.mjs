@@ -1,4 +1,4 @@
-import { filterGanttGroups } from './gantt-export-data.mjs';
+import { filterGanttGroups } from './gantt-filter-model.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 
