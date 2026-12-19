@@ -49,6 +49,11 @@ test('Markdownの不合格と入力どおりのコメントを保存し、比較
     assert.ok(labels('DT-CI-09').includes('ファイルの選び方（任意）'));
     assert.ok(labels('DT-CI-10').includes('プレビュー後の操作（任意）'));
 
+    const legendSheets = [...sheets].filter(([, sheet]) => sheet.includes('「ー」はこのケースで確認しない項目。空欄はその値を選択しないことを示す。'));
+    assert.deepEqual(legendSheets.map(([id]) => id), ['03', '04', '05', '10', '11', '14', '15', '16', '17', '18', '19'].map(number => 'DT-CI-' + number));
+    const notImported = workbookRows(sheets.get('DT-CI-03')).find(({ C, E }) => C === '取り込まない列の値' && E === 'ー');
+    assert.ok(notImported);
+
     await writeFile(manual, input + '\nCI-21-2 D 佐藤');
     assert.throws(() => execFileSync(process.execPath, args, { stdio: 'pipe' }), error => {
       assert.equal(error.status, 1);

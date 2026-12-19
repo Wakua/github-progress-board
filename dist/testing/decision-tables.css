@@ -38,7 +38,7 @@ tbody th:first-child,tbody tr:nth-child(even){background:#f0f5f6}
 .verdict-A{background:#deefe7;color:#145745}
 .verdict-D,.verdict-E,.verdict-Z{background:#f9e4de;color:#872d1b}
 .records td:last-child{min-width:14rem;white-space:pre-wrap;overflow-wrap:anywhere}
-.records tr:target,.records tr:target th{background:#e3f1ff}
+.records tr.record-target,.records tr.record-target th{background:#e3f1ff}
 details{padding:9px 12px;border:1px solid #c8d7db;border-radius:7px;background:#fff;margin-block:12px}
 summary{cursor:pointer;font-weight:650;color:#124a52}
 dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.4rem .8rem;font-size:.9rem}

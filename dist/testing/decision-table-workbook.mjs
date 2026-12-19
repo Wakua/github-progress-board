@@ -1,4 +1,4 @@
-import { comparisonRows, matrixRows, resultLabel, tally, verdicts } from './decision-table-model.mjs';
+import { comparisonRows, matrixLegend, matrixRows, resultLabel, tally, verdicts } from './decision-table-model.mjs';
 import { createSpreadsheet, spreadsheet, xmlText } from './spreadsheet-package.mjs';
 
 const styles = {
@@ -106,6 +106,8 @@ function detailSheet(table, snapshot) {
     const kind = group === '期待される結果' ? 'expected' : 'condition';
     rows.push([cell(''), cell(group, kind), cell(item), cell(value), ...marks.map(mark => cell(mark, mark === '●' ? kind : 'rule'))]);
   }
+  const legend = matrixLegend(table);
+  if (legend) metadata('記号', legend);
   for (const note of table.notes) metadata('設計メモ', note);
   rows.push([cell(''), ...cells(['判定', '', ''], 'matrix'), ...verdictCells]); span(1, 3);
   add([]);

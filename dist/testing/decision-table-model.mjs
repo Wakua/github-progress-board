@@ -11,6 +11,12 @@ export function tally(cases) {
   return counts;
 }
 
+export function matrixLegend(table) {
+  return table.fields.some(({ values }) => values.some(({ marks }) => marks.some(mark => mark.startsWith('ー'))))
+    ? '「ー」はこのケースで確認しない項目。空欄はその値を選択しないことを示す。'
+    : '';
+}
+
 export function matrixRows(table) {
   return table.fields.flatMap(({ group, item, values }) => values.map(({ value, marks }) => ({
     group, item: item === '備考' ? '設計時の備考' : item, value,

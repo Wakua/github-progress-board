@@ -1,4 +1,4 @@
-import { comparisonRows, matrixRows, resultLabel, tally, verdicts } from './decision-table-model.mjs';
+import { comparisonRows, matrixLegend, matrixRows, resultLabel, tally, verdicts } from './decision-table-model.mjs';
 
 const content = document.querySelector('#content');
 const status = document.querySelector('#status');
@@ -8,6 +8,9 @@ const download = document.querySelector('#download');
 const counts = ['A', 'D', 'E', 'Z', 'none'];
 const countLabels = counts.map(code => code === 'none' ? '判定なし' : verdicts[code]);
 let snapshot;
+let displayedTable;
+let indexViewState;
+history.scrollRestoration = 'manual';
 
 function el(tag, label, attributes = {}) {
   const element = document.createElement(tag);
@@ -42,13 +45,64 @@ function tableHref(id) {
   return id ? '?table=' + encodeURIComponent(id) : location.pathname;
 }
 
+function selectedTable() {
+  const id = new URLSearchParams(location.search).get('table');
+  return snapshot?.tables.find(item => item.id === id);
+}
+
+function plainClick(event) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+function rememberView(focusId) {
+  const view = {
+    table: displayedTable,
+    focusId,
+    y: scrollY,
+    scroll: [...content.querySelectorAll('.table-scroll')].map(region => region.scrollLeft),
+    expanded: [...content.querySelectorAll('details')].map(detail => detail.open),
+  };
+  history.replaceState({ decisionTableView: view }, '');
+  if (!displayedTable) indexViewState = view;
+}
+
+function restoreView({ decisionTableView: view } = {}) {
+  if (!view || view.table !== displayedTable) return false;
+  content.querySelectorAll('details').forEach((detail, index) => { detail.open = Boolean(view.expanded[index]); });
+  content.querySelectorAll('.table-scroll').forEach((region, index) => { region.scrollLeft = view.scroll[index] ?? 0; });
+  document.getElementById(view.focusId)?.focus({ preventScroll: true });
+  window.scrollTo({ top: view.y, behavior: 'instant' });
+  return true;
+}
+
+function highlightRecord() {
+  const id = location.hash.slice(1);
+  const record = id.startsWith('record-') ? document.getElementById(id) : null;
+  const previous = content.querySelector('.record-target');
+  if (previous !== record) {
+    previous?.classList.remove('record-target');
+    record?.classList.add('record-target');
+  }
+  return record;
+}
+
+function showRecord() {
+  const record = highlightRecord();
+  if (!record) return;
+  record.focus({ preventScroll: true });
+  record.scrollIntoView({ block: 'start', inline: 'nearest' });
+}
+
 function tableLink(label, id) {
-  const a = el('a', label, { href: tableHref(id) });
+  const a = el('a', label, { href: tableHref(id), id: id ? 'table-' + id : 'return-to-tables' });
   a.addEventListener('click', event => {
-    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (!plainClick(event)) return;
     event.preventDefault();
-    history.pushState(null, '', tableHref(id));
-    render(true);
+    rememberView(a.id);
+    const state = !id && indexViewState ? { decisionTableView: indexViewState } : null;
+    history.pushState(state, '', tableHref(id));
+    render(!state);
+    if (state) restoreView(state);
   });
   return a;
 }
@@ -65,6 +119,25 @@ function indexView() {
   return [header, tableElement(null, '表一覧の判定件数', ['確認すること', 'ケース数', ...countLabels], [body], 'index')];
 }
 
+function keepVerdictFocusVisible(region, label) {
+  region.addEventListener('focusin', event => {
+    const link = event.target.closest('.verdict');
+    if (!link) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== link) return;
+      const container = region.getBoundingClientRect();
+      const cell = link.getBoundingClientRect();
+      const left = container.left + region.clientLeft;
+      const style = getComputedStyle(link);
+      const margin = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      const visibleLeft = Math.max(left, label.getBoundingClientRect().right) + margin;
+      const visibleRight = left + region.clientWidth - margin;
+      if (cell.left < visibleLeft) region.scrollLeft -= Math.ceil(visibleLeft - cell.left);
+      else if (cell.right > visibleRight) region.scrollLeft += Math.ceil(cell.right - visibleRight);
+    });
+  });
+}
+
 function compareTable(table) {
   const bodies = comparisonRows(table).map(({ label, rows }) => {
     const body = el('tbody', null);
@@ -77,18 +150,30 @@ function compareTable(table) {
   verdictsRow.append(row(['判定', ...table.cases.map(({ id, result }) => {
     const cell = textCell('');
     const link = el('a', resultLabel(result), {
-      href: '#record-' + id, class: 'verdict verdict-' + (result.decision || 'none'),
+      href: '#record-' + id, id: 'verdict-' + id, class: 'verdict verdict-' + (result.decision || 'none'),
       'aria-label': id + ' ' + resultLabel(result) + 'の実施記録',
+    });
+    link.addEventListener('click', event => {
+      if (!plainClick(event)) return;
+      event.preventDefault();
+      rememberView(link.id);
+      history.pushState(null, '', link.hash);
+      showRecord();
     });
     cell.append(link);
     return cell;
   })]));
-  return tableElement('比較表', 'ケース別の条件と期待結果', ['項目', ...table.cases.map(({ id }) => id)], [...bodies, verdictsRow], 'comparison');
+  const region = tableElement('比較表', 'ケース別の条件と期待結果', ['項目', ...table.cases.map(({ id }) => id)],
+    [...bodies, verdictsRow], 'comparison');
+  keepVerdictFocusVisible(region, verdictsRow.querySelector('th'));
+  return region;
 }
 
 function matrix(table) {
   const detail = el('details', null);
   detail.append(el('summary', '条件マトリクスを開く'));
+  const legend = matrixLegend(table);
+  if (legend) detail.append(el('p', legend, { class: 'source' }));
   const body = el('tbody', null);
   for (const { group, item, value, marks } of matrixRows(table)) {
     const expected = group === '期待される結果';
@@ -140,8 +225,8 @@ function detailView(table) {
 
 function render(focus) {
   if (!snapshot) return;
-  const requested = new URLSearchParams(location.search).get('table');
-  const table = snapshot.tables.find(item => item.id === requested);
+  const table = selectedTable();
+  displayedTable = table?.id;
   const info = el('div', null, { class: 'source', 'data-version': snapshot.version });
   const version = el('code', snapshot.version.slice(0, 12), { title: snapshot.version });
   const commit = snapshot.autoCommits.length ? snapshot.autoCommits.map(value => value.slice(0, 12)).join('、') : 'なし';
@@ -163,6 +248,7 @@ async function load() {
     if (!result.ok) throw new Error(payload.message || '入力を読み込めませんでした。');
     snapshot = payload;
     render(false);
+    showRecord();
     status.textContent = '';
   } catch (failure) {
     status.textContent = '';
@@ -174,7 +260,12 @@ async function load() {
   }
 }
 
-window.addEventListener('popstate', () => render(false));
+window.addEventListener('popstate', event => {
+  if (!snapshot) return;
+  if (selectedTable()?.id !== displayedTable) render(false);
+  if (restoreView(event.state ?? {})) highlightRecord();
+  else showRecord();
+});
 reload.addEventListener('click', load);
 download.addEventListener('click', async () => {
   const displayed = snapshot;
