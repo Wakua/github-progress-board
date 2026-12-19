@@ -2,22 +2,12 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { workbookRows, workbookSheets } from './support/stored-workbook.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
-const location = process.env.ARTIFACT_TOOL_MODULE
-  ? pathToFileURL(resolve(process.env.ARTIFACT_TOOL_MODULE)).href : '@oai/artifact-tool';
-const { FileBlob, SpreadsheetFile } = await import(location);
-
-function recordRow(sheet, caseId) {
-  const used = sheet.getUsedRange();
-  const row = used.values.findIndex(([id]) => id === caseId);
-  assert.notEqual(row, -1, caseId + ' の実施記録がありません。');
-  return used.getRow(row);
-}
-
 test('Markdownの不合格と入力どおりのコメントを保存し、比較表に任意条件を示す', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'gpb-dt-workbook-'));
   try {
@@ -42,25 +32,27 @@ test('Markdownの不合格と入力どおりのコメントを保存し、比較
     execFileSync(process.execPath, args, { stdio: 'pipe' });
     const path = join(output, 'デシジョンテーブル.xlsx');
     const saved = await readFile(path);
-    const book = await SpreadsheetFile.importXlsx(await FileBlob.load(path));
-    const hands = book.worksheets.getItem('DT-CI-21');
-    const first = recordRow(hands, 'CI-21-1');
-    const second = recordRow(hands, 'CI-21-2');
-    assert.deepEqual(first.values[0].slice(0, 3), ['CI-21-1', 'D', '田中']);
-    assert.deepEqual(second.values[0].slice(0, 3), ['CI-21-2', 'A', '佐藤']);
-    assert.equal(first.values[0][4], "'=1+1");
-    assert.equal(second.values[0][4], '=1+1');
-    assert.equal(first.formulas[0][4], '');
-    assert.equal(second.formulas[0][4], '');
+    const sheets = workbookSheets(saved);
+    const hands = sheets.get('DT-CI-21');
+    const first = workbookRows(hands).find(({ B }) => B === 'CI-21-1');
+    const second = workbookRows(hands).find(({ B }) => B === 'CI-21-2');
+    assert.deepEqual([first.C, first.D, first.F], ['D', '田中', "'=1+1"]);
+    assert.deepEqual([second.C, second.D, second.F], ['A', '佐藤', '=1+1']);
+    assert.doesNotMatch(hands, /<f[ >]/);
 
-    const qa = book.worksheets.getItem('DT-QA-01');
-    const quote = recordRow(qa, 'QA-01-1');
-    assert.equal(quote.values[0][4], "'先頭に引用符");
-    assert.equal(quote.formulas[0][4], '');
-    assert.ok(qa.getUsedRange().values.flat().includes('引用符が残る'));
-    const labels = id => book.worksheets.getItem(id).getUsedRange().values.map(([, label]) => label);
+    const qa = sheets.get('DT-QA-01');
+    const quote = workbookRows(qa).find(({ B }) => B === 'QA-01-1');
+    assert.equal(quote.F, "'先頭に引用符");
+    assert.doesNotMatch(qa, /<f[ >]/);
+    assert.match(qa, /引用符が残る/u);
+    const labels = id => workbookRows(sheets.get(id)).map(({ C }) => C);
     assert.ok(labels('DT-CI-09').includes('ファイルの選び方（任意）'));
     assert.ok(labels('DT-CI-10').includes('プレビュー後の操作（任意）'));
+
+    const legendSheets = [...sheets].filter(([, sheet]) => sheet.includes('「ー」はこのケースで確認しない項目。空欄はその値を選択しないことを示す。'));
+    assert.deepEqual(legendSheets.map(([id]) => id), ['03', '04', '05', '10', '11', '14', '15', '16', '17', '18', '19'].map(number => 'DT-CI-' + number));
+    const notImported = workbookRows(sheets.get('DT-CI-03')).find(({ C, E }) => C === '取り込まない列の値' && E === 'ー');
+    assert.ok(notImported);
 
     await writeFile(manual, input + '\nCI-21-2 D 佐藤');
     assert.throws(() => execFileSync(process.execPath, args, { stdio: 'pipe' }), error => {

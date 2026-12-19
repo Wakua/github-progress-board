@@ -8,12 +8,14 @@ import { createGithubRefresher, configuredRepositories } from './scripts/local-g
 import { repositoryKey } from './dist/github-snapshot.mjs';
 import { TestStore } from './server/test-store.mjs';
 import { handleTestApi } from './server/test-api.mjs';
+import { readDecisionTableSnapshot } from './scripts/decision-table-input.mjs';
 import { BugStore } from './server/bug-store.mjs';
 import { handleBugApi, acquireDataLock, recoverIncompleteUploads } from './server/bug-api.mjs';
 import { GitHubClient, parseBugRepository } from './server/bug-github-client.mjs';
 import { GitHubWorker } from './server/bug-github-worker.mjs';
 
 const defaultRoot = path.resolve(fileURLToPath(new URL('./dist/', import.meta.url)));
+const defaultDecisionTables = fileURLToPath(new URL('./docs/verification/296/', import.meta.url));
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8' };
 const failure = (status, code) => Object.assign(new Error(code), { status, code });
 async function readRequest(req) {
@@ -33,7 +35,8 @@ async function readRequest(req) {
   });
 }
 
-export function createProgressServer({ root = defaultRoot, repositories = configuredRepositories(), refresher = createGithubRefresher({ repositories }), dataDir = process.env.BUG_REPORTING_DATA_DIR || path.resolve('.bug-reporting-data'), githubRepository = process.env.BUG_REPORTING_GITHUB_REPO || null, githubClient, testDataDir = process.env.TEST_MANAGEMENT_DATA_DIR || path.resolve('.test-management-data') } = {}) {
+export function createProgressServer({ root = defaultRoot, repositories = configuredRepositories(), refresher = createGithubRefresher({ repositories }), dataDir = process.env.BUG_REPORTING_DATA_DIR || path.resolve('.bug-reporting-data'), githubRepository = process.env.BUG_REPORTING_GITHUB_REPO || null, githubClient, testDataDir = process.env.TEST_MANAGEMENT_DATA_DIR || path.resolve('.test-management-data'),
+  decisionTableDir = process.env.DECISION_TABLE_DATA_DIR || defaultDecisionTables } = {}) {
   const bugRepository = parseBugRepository(githubRepository);
   const relative = path.relative(root, path.resolve(dataDir));
   if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) throw new Error('報告の保存先はdistの外に置いてください。');
@@ -70,7 +73,7 @@ export function createProgressServer({ root = defaultRoot, repositories = config
       }
       if (pathname.startsWith('/api/')) {
         if (url.search || url.hash || req.headers.origin && req.headers.origin !== origin || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw failure(403, 'forbidden');
-        if (pathname.startsWith('/api/testing/')) { await handleTestApi(req, res, pathname, getTestStore); return; }
+        if (pathname.startsWith('/api/testing/')) { await handleTestApi(req, res, pathname, getTestStore, () => readDecisionTableSnapshot({ directory: decisionTableDir })); return; }
         if (pathname === '/api/local-github') {
           if (req.method !== 'GET') throw failure(405, 'invalid_request');
           if (req.headers['x-progress-client'] !== '1') throw failure(403, 'forbidden');
