@@ -1,4 +1,4 @@
-import { filterGanttGroups, PHASE_NAMES, taskOwner, UNKNOWN_OWNER } from './gantt-filter-model.mjs';
+import { filterGanttGroups, PHASE_NAMES, taskOwner, taskOwnerLabel, UNKNOWN_OWNER } from './gantt-filter-model.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 
@@ -36,42 +36,43 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   }
   const owner = host.querySelector('select');
   for (const [index, name] of ownerNames.entries()) {
-    const title = name === UNKNOWN_OWNER ? '担当不明' : name ?? '担当未定';
-    owner.add(new Option(title, String(index), false, name === selection.owner));
+    owner.add(new Option(taskOwnerLabel(name), String(index), false, name === selection.owner));
   }
   const empty = document.createElement('p');
   empty.className = 'gantt-filter-empty';
   empty.setAttribute('role', 'status');
   chart.before(empty);
 
-  let controller;
-  const filteredFold = { collapsed: false, parents: new Set() };
+  let controller, savedScroll = 0;
+  const filteredFold = selection.filteredFold ??= { collapsed: false, parents: new Set() };
+  function captureChart() {
+    const state = controller.capture();
+    if (!chart.classList.contains('gantt-no-results')) savedScroll = state.scroll;
+    return { ...state, scroll: savedScroll };
+  }
   function draw(previous) {
     const query = search?.value.trim() ?? '';
     const filtered = Boolean(query || selection.owner !== undefined || selection.phases.size !== PHASE_NAMES.length);
     const visible = filtered ? filterGanttGroups(groups, issues, query, selection.owner, selection.phases) : groups;
     controller?.destroy();
-    controller = null;
     chart.classList.remove('goals-only');
-    chart.hidden = !visible.length;
+    chart.classList.toggle('gantt-no-results', visible.length === 0);
     empty.hidden = Boolean(visible.length);
     empty.textContent = visible.length ? '' : '該当する作業はありません';
-    chart.innerHTML = visible.length ? ganttTemplate : '';
-    if (visible.length) {
-      controller = mountGanttChart(chart, input, result, milestone, {
-        ...options, groups: visible, fullGroups, unfilteredGroups: groups,
-        fold: filtered ? filteredFold : fold,
-        onScale: scale => { options.scale = scale; options.onScale?.(scale); },
-      });
-      if (previous) controller.restore(previous);
-    }
+    // The details dialog remains available when the filtered chart has no rows.
+    chart.innerHTML = ganttTemplate;
+    controller = mountGanttChart(chart, input, result, milestone, {
+      ...options, groups: visible, fullGroups, unfilteredGroups: groups,
+      fold: filtered ? filteredFold : fold, filterFocus: owner,
+      onScale: scale => { options.scale = scale; options.onScale?.(scale); },
+    });
+    if (previous) controller.restore(previous);
   }
-  let lastScroll;
   function update() {
-    lastScroll = controller?.capture() ?? lastScroll;
+    const previous = captureChart();
     filteredFold.parents.clear();
     filteredFold.collapsed = false;
-    draw(lastScroll);
+    draw(previous);
   }
   host.onchange = event => {
     const { target } = event;
@@ -86,12 +87,12 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   return {
     redraw: () => controller?.redraw(),
     capture: () => ({
-      chart: controller?.capture() ?? lastScroll,
+      chart: captureChart(),
       filter: host.contains(document.activeElement) ? document.activeElement.dataset.ganttFilter : null,
     }),
     restore: previous => {
-      lastScroll = previous.chart;
-      if (previous.chart) controller?.restore(previous.chart);
+      savedScroll = previous.chart.scroll;
+      controller.restore(previous.chart);
       [...host.querySelectorAll('[data-gantt-filter]')].find(control => control.dataset.ganttFilter === previous.filter)?.focus({ preventScroll: true });
     },
     destroy: () => controller?.destroy(),

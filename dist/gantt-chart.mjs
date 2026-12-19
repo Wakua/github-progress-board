@@ -4,7 +4,7 @@ import { releaseDependencies, projectDependencies } from './gantt-dependencies.m
 import { validWorkProgress } from './milestone-schedule.mjs';
 import { incompleteForecast } from './gantt-forecast-judgment.mjs';
 import { goalTaskCounts } from './release-task-counts.mjs';
-import { taskPhase } from './gantt-filter-model.mjs';
+import { taskOwner, taskOwnerLabel, taskPhase } from './gantt-filter-model.mjs';
 import { planRelationLabels } from './release-plan-relations.mjs';
 
 const boundFactors = { dependencies: '依存関係と開始条件', workload: '担当者の作業量', both: '依存関係と担当者の作業量' };
@@ -326,14 +326,15 @@ function showDetails(key) {
   } else {
     const item = task(key), original = source(key);
     heading = title(key);
+    const owner = escape(taskOwnerLabel(taskOwner(original)));
     if (plan?.closedWithoutSchedule.has(key)) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
-      body = '<dl class="facts">'+fact('期間',period)+fact('担当',escape(original.planning.owner.value ?? '不明'))+'</dl>';
+      body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
       body += taskDependencyDetails(key, original);
     } else if (!item) {
       body = `<p>${original ? (original.state.value ?? '状態未取得') : 'Issue未取得'}・${original?.children.keys.length ? '集約Issue' : original?.completion.value === 'done' ? '完了済み' : '日程未算出'}</p><ul>${(original?.children.keys || []).map(k => `<li>${taskLink(k)}</li>`).join('')}</ul>`;
       if (original?.children.complete && original.children.totalCount === 0) {
-        body += '<dl class="facts">'+fact('担当',escape(original.planning.owner.value ?? '不明'))+'</dl>';
+        body += '<dl class="facts">'+fact('担当',owner)+'</dl>';
         body += taskDependencyDetails(key, original);
       }
     } else {
@@ -341,7 +342,7 @@ function showDetails(key) {
       const progress = progressDisplay(original.planning.workProgressPercent);
       const progressText = escape(progress.label) + (progress.value === 100 && item.completion.value !== 'done' ? '・未完了' : '');
       const meter = progress.value === null ? '' : `<span class="progress-track" role="progressbar" aria-label="${escape(heading)}の作業進捗率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.value}"><span style="width:${progress.value}%"></span></span>`;
-      body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', escape(original.planning.owner.value ?? '不明'))}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
+      body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', owner)}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
       if (item.iterationOverflow) body += `<p class="warn">Iteration終了 ${original.planning.iteration.value.endDate} を${item.iterationOverflow.display}超過</p>`;
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
       body += taskDependencyDetails(key, original);
@@ -394,7 +395,11 @@ function relationsHtml(edges, direction, incomplete = false) {
 $('#back').onclick = () => { history.pop(); const previous = history.pop(); showDetails(previous); $('#details-title').focus(); };
 $('#release-details').onclick = event => openDetails('release', event.currentTarget);
 $('#close').onclick = () => dialog.close();
-dialog.addEventListener('close', () => opener?.focus({ preventScroll: true }));
+function restoreDetailsFocus() {
+  const target = opener?.getClientRects().length ? opener : options.filterFocus;
+  target?.focus({ preventScroll: true });
+}
+dialog.addEventListener('close', restoreDetailsFocus);
 dialog.addEventListener('keydown', event => {
   if (event.key !== 'Tab') return;
   const controls = [...dialog.querySelectorAll('button:not([hidden]), summary, a[href], select')].filter(item => item.getClientRects().length);
@@ -556,6 +561,7 @@ return {
     timeline.removeEventListener('scroll', syncRuler);
     ruler.removeEventListener('scroll', syncTimeline);
     observer.disconnect();
+    dialog.removeEventListener('close', restoreDetailsFocus);
     if (dialog.open) dialog.close();
   }
 };

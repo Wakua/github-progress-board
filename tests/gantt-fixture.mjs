@@ -84,7 +84,7 @@ function audioPlanInput(closedComposition, crossRelease) {
   }
   return input;
 }
-function phasePlanInput() {
+function phasePlanInput(includeUnavailable) {
   const input = structuredClone(samples.basic.input);
   const key = number => repositoryUrl + '/issues/' + number;
   const links = numbers => ({ keys: numbers.map(key), totalCount: numbers.length, complete: true, problem: null });
@@ -102,6 +102,10 @@ function phasePlanInput() {
     { number: 507, title: 'G 予約のサンプル整理', parent: 510, owner: 'Codex' },
     { number: 508, title: 'H 変更結果の検証', parent: 510, phase: '検証' },
   ];
+  if (includeUnavailable) {
+    rows.find(row => row.number === 510).children.push(509);
+    rows.push({ number:509, title:'I 予約一覧の確認', parent:510 });
+  }
   input.issues = rows.map(({ number, title, parent, children = [], blockedBy = [], phase, owner }) => {
     const issue = structuredClone(example);
     Object.assign(issue, { key: key(number), title, parent: read(parent ? key(parent) : null),
@@ -126,7 +130,7 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const crossRelease = name === 'audio-plan-cross-release' || closedDelivery;
   const ruler = name === 'audio-plan-ruler';
   const isAudioPlan = ruler || name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
-  const input = name === 'phases' ? phasePlanInput() : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  const input = ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
   if (closedDelivery) input.milestones[2].state = 'closed';
   if (ruler) input.milestones.find(m => m.title === '音源納品').dueDate = null;
   const updatedAt = '2026-10-30T00:00:00Z';
@@ -158,6 +162,10 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
         blockedBy:i.blockedBy.keys.map(k=>({...ref(k),title:input.issues.find(x=>x.key===k)?.title||k,state:input.issues.find(x=>x.key===k)?.state.value||'open',spec:false})),pullRequests:[],spec:false})),
       milestones:input.milestones.map(m=>({number:Number(m.key.split('/').at(-1)),url:m.key,title:m.title,description:null,state:m.state,dueOn:m.dueDate?m.dueDate+'T00:00:00Z':null,updatedAt,closedAt:m.state==='closed'?updatedAt:null})),
       schedule:{schemaVersion:1,sourceUrl:'https://api.github.com/graphql',issues:rows} }};
+  if (name === 'phase-review') {
+    snapshot.planning.issues.find(issue => issue.number === 509).projects = [];
+    snapshot.planning.schedule.issues.find(issue => issue.key.endsWith('/509')).projects = [];
+  }
   if (isAudioPlan) {
     for (const item of snapshot.items.filter(item=>item.state==='closed')) item.notPlanned = false;
     for (const issue of snapshot.planning.issues) {

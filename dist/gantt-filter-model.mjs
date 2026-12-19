@@ -12,6 +12,10 @@ export function taskOwner(issue) {
   return typeof owner.value === 'string' && owner.value.trim() ? owner.value : null;
 }
 
+export function taskOwnerLabel(owner) {
+  return owner === UNKNOWN_OWNER ? '担当不明' : owner ?? '担当未定';
+}
+
 export function filterGanttGroups(groups, issuesByKey, query, owner, phases) {
   const term = query.trim().toLocaleLowerCase('ja');
   function matches(entries) {
