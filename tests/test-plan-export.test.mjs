@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { crc32 } from 'node:zlib';
+import { storedWorkbookParts } from './support/stored-workbook.mjs';
 import { canExportPlan, exportPlan } from '../dist/testing/plan-export.mjs';
 
 const plan = {
@@ -72,20 +72,7 @@ test('Markdown starts a paragraph when the saved body begins with a blank line',
 });
 
 async function workbookParts(blob) {
-  const zip = Buffer.from(await blob.arrayBuffer());
-  const parts = new Map();
-  let offset = 0;
-  while (zip.readUInt32LE(offset) === 0x04034b50) {
-    const nameSize = zip.readUInt16LE(offset + 26);
-    const dataSize = zip.readUInt32LE(offset + 18);
-    const name = zip.toString('utf8', offset + 30, offset + 30 + nameSize);
-    const start = offset + 30 + nameSize;
-    const bytes = zip.subarray(start, start + dataSize);
-    assert.equal(crc32(bytes), zip.readUInt32LE(offset + 14));
-    parts.set(name, bytes.toString('utf8'));
-    offset = start + dataSize;
-  }
-  assert.equal(zip.readUInt32LE(offset), 0x02014b50);
+  const parts = storedWorkbookParts(await blob.arrayBuffer());
   assert.equal(parts.size, 6);
   return parts;
 }
