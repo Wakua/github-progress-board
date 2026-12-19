@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { exportData } from '../dist/gantt-export-data.mjs';
-import { filterGanttGroups } from '../dist/gantt-filter-model.mjs';
+import { filterGanttGroups, UNKNOWN_OWNER } from '../dist/gantt-filter-model.mjs';
 import { releaseGanttModel } from '../dist/release-gantt-model.mjs';
 import { releasePlanGantt } from '../dist/release-plan-gantt.mjs';
 import { releaseGoalGroups } from '../dist/gantt-groups.mjs';
@@ -106,8 +106,22 @@ test('作業名と担当を重ね、どちらかが不一致なら作業を除�
   assert.deepEqual(filterGanttGroups(groups, issues, '日程', 'Wakua'), []);
 });
 
-test('担当不明を選んだ場合は担当が入力されていない作業を残す', () => {
+test('担当未定を選んだ場合は取得済みの担当が空欄の作業を残す', () => {
   assert.deepEqual(filterGanttGroups(groups, issues, '', null), [
     { key: 'parent', children: [{ key: 'subgroup', children: [beta] }] },
   ]);
+});
+
+test('担当未定と取得できない担当を区別し、未分類の工程を表示できる', () => {
+  const rows = [
+    ['unassigned', { value:null, problem:null }, { value:'検証', problem:null }],
+    ['unfetched', { value:null, problem:'not-fetched' }, { value:null, problem:'forbidden' }],
+    ['old', { value:'Codex', problem:null }, undefined],
+    ['other', { value:'Codex', problem:null }, { value:'その他', problem:null }],
+  ];
+  const issues = new Map(rows.map(([key, owner, phase]) => [key, { title:key, planning:{ owner, phase } }]));
+  const groups = rows.map(([key]) => ({ key, task:{} }));
+  assert.deepEqual(filterGanttGroups(groups, issues, '', null).map(g => g.key), ['unassigned']);
+  assert.deepEqual(filterGanttGroups(groups, issues, '', UNKNOWN_OWNER).map(g => g.key), ['unfetched']);
+  assert.deepEqual(filterGanttGroups(groups, issues, '', undefined, new Set(['未分類'])).map(g => g.key), ['unfetched','old','other']);
 });

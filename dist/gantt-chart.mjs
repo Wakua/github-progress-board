@@ -4,6 +4,7 @@ import { releaseDependencies, projectDependencies } from './gantt-dependencies.m
 import { validWorkProgress } from './milestone-schedule.mjs';
 import { incompleteForecast } from './gantt-forecast-judgment.mjs';
 import { goalTaskCounts } from './release-task-counts.mjs';
+import { taskPhase } from './gantt-filter-model.mjs';
 import { planRelationLabels } from './release-plan-relations.mjs';
 
 const boundFactors = { dependencies: '依存関係と開始条件', workload: '担当者の作業量', both: '依存関係と担当者の作業量' };
@@ -39,7 +40,7 @@ const fold = options.fold;
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
-const dependencyData = releaseDependencies(input,result,milestone,options.groups);
+const dependencyData = releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
 const targets = new Set(milestone.targetTaskKeys);
 const releaseByTask = new Map(input.milestones.flatMap(m => m.tasks.keys.map(k => [k,m.title])));
 let projected = [];
@@ -154,8 +155,9 @@ function load() {
   const taskRow = item => {
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const warning = item.iterationOverflow ? '期間外' : '';
+    const phase = taskPhase(source(item.key));
     const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
-    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
+    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
     const ids = plan?.byRow.get(key) ?? [];

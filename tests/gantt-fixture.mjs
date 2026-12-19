@@ -1,5 +1,5 @@
 import { samples } from '../docs/prototypes/milestone-gantt-samples.mjs';
-import { SCHEDULE_FIELDS } from '../dist/github-schedule-data.mjs';
+import { SCHEDULE_FIELDS, PHASE_FIELD } from '../dist/github-schedule-data.mjs';
 import { validateSnapshot } from '../dist/github-snapshot.mjs';
 import { issuePlanRelations } from '../dist/release-plan-relations.mjs';
 export const repositoryUrl = 'https://github.com/example/gantt-sample';
@@ -84,6 +84,37 @@ function audioPlanInput(closedComposition, crossRelease) {
   }
   return input;
 }
+function phasePlanInput() {
+  const input = structuredClone(samples.basic.input);
+  const key = number => repositoryUrl + '/issues/' + number;
+  const links = numbers => ({ keys: numbers.map(key), totalCount: numbers.length, complete: true, problem: null });
+  const read = value => ({ value, problem: null });
+  const example = input.issues.find(issue => issue.key === key(201));
+  const rows = [
+    { number: 500, title: 'P 予約の変更', children: [501, 502, 503] },
+    { number: 501, title: 'A 変更画面の設計', parent: 500, phase: '設計', owner: 'Wakua' },
+    { number: 502, title: 'B 変更処理の実装', parent: 500, phase: '実装', owner: 'Codex', blockedBy: [501] },
+    { number: 503, title: 'C 画面の実装', parent: 500, phase: '実装', owner: 'Claude' },
+    { number: 510, title: 'Q 予約変更の提供', children: [504, 505, 506, 507, 508] },
+    { number: 504, title: 'D 変更フローの検証', parent: 510, phase: '検証', owner: 'Codex', blockedBy: [500] },
+    { number: 505, title: 'E 操作手順の作成', parent: 510, phase: '資料' },
+    { number: 506, title: 'F 公開手順の実行', parent: 510, phase: '公開準備', owner: 'Claude', blockedBy: [504] },
+    { number: 507, title: 'G 予約のサンプル整理', parent: 510, owner: 'Codex' },
+    { number: 508, title: 'H 変更結果の検証', parent: 510, phase: '検証' },
+  ];
+  input.issues = rows.map(({ number, title, parent, children = [], blockedBy = [], phase, owner }) => {
+    const issue = structuredClone(example);
+    Object.assign(issue, { key: key(number), title, parent: read(parent ? key(parent) : null),
+      children: links(children), blockedBy: links(blockedBy), state: read('open') });
+    Object.assign(issue.planning, { phase: read(phase ?? null), owner: read(owner ?? null),
+      estimatePoints: read(2), workProgressPercent: read(0), iteration: read({ startDate:'2026-11-02', endDate:'2026-11-29' }) });
+    return issue;
+  });
+  input.milestones = [{ key: repositoryUrl + '/milestone/1', title:'予約変更の提供', state:'open',
+    dueDate:'2026-11-20', tasks:links(rows.filter(row => row.parent).map(row => row.number)) }];
+  return input;
+}
+
 const audioRecords = new Map([
   [21,'- 受け渡し｜#11｜採用した演奏'],
   [32,'- 受け渡し｜#23｜採用音源と版'],
@@ -95,7 +126,7 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const crossRelease = name === 'audio-plan-cross-release' || closedDelivery;
   const ruler = name === 'audio-plan-ruler';
   const isAudioPlan = ruler || name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
-  const input = isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  const input = name === 'phases' ? phasePlanInput() : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
   if (closedDelivery) input.milestones[2].state = 'closed';
   if (ruler) input.milestones.find(m => m.title === '音源納品').dueDate = null;
   const updatedAt = '2026-10-30T00:00:00Z';
@@ -103,8 +134,9 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const toProject = i => {
     const p=i.planning;
     return { id:p.sourceProjectId, title:p.sourceProjectId==='sample-project'?'予約管理 開発':'共通基盤', url:'https://github.com/users/example/projects/'+(p.sourceProjectId==='sample-project'?1:2),
-      fieldSources:Object.fromEntries(Object.entries(SCHEDULE_FIELDS).map(([k,name])=>[k,{id:p.sourceProjectId+'-'+k,name}])),
-      ...Object.fromEntries(Object.keys(SCHEDULE_FIELDS).map(k=>[k,structuredClone(p[k])])) };
+      fieldSources:Object.fromEntries(Object.entries(p.phase ? {...SCHEDULE_FIELDS, phase:PHASE_FIELD} : SCHEDULE_FIELDS).map(([k,name])=>[k,{id:p.sourceProjectId+'-'+k,name}])),
+      ...Object.fromEntries(Object.keys(SCHEDULE_FIELDS).map(k=>[k,structuredClone(p[k])])),
+      ...(p.phase ? { phase:p.phase } : {}) };
   };
   const rows = input.issues.map(i=>({ key:i.key,title:i.title,updatedAt,state:i.state,parent:i.parent,children:i.children,blockedBy:i.blockedBy,projects:[toProject(i)],projectsComplete:true,projectsProblem:null }));
   const local = input.issues.filter(i=>i.key.startsWith(repositoryUrl+'/issues/'));
