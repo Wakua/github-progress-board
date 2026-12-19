@@ -16,6 +16,8 @@
    カテゴリは既存候補から選ぶか、新しい名前を入力する。
 3. 一覧のカテゴリ・状態で絞り、ケースを選んで編集する。
    Deprecatedにしても記録は残り、状態の絞込みで開ける。
+   別画面からブラウザーで戻ってケースを再取得すると、一覧は全カテゴリのDraftとActiveを表示する。
+   絞り込み欄も「すべて」「Draft・Active」に戻る。
 
 ケース項目と必須条件は[テスト管理の仕様](test-management.md#テストケース)を正本とする。
 一覧を閉じると編集欄が広がり、再び開いてもケース、絞込み、一覧位置、未保存の入力を保持する。
@@ -108,7 +110,10 @@ node tests/test-case-screens-server.mjs <Git管理外の専用フォルダー> 4
 `http://127.0.0.1:4497/testing/` で、保存・再読込み・同時編集を確認できる。
 既存のテスト用メモリ接続は `tests/support/test-case-fixture.mjs` に分離し、製品の保存先には使わない。
 
-一括取込のブラウザー検証は、[ブラウザ検証](development.md#ブラウザ検証)と同じ環境で `npm run test:case-import:browser` を実行する。
+[ブラウザ検証](development.md#ブラウザ検証)の環境で、次の操作を確認する。
+
+- ブラウザーで戻った後の絞り込みは `node --test tests/test-case-navigation-browser-qa.mjs` で確認する。
+- 一括取込は `npm run test:case-import:browser` で確認する。
 
 ### 一括取込のUIレビュー
 
