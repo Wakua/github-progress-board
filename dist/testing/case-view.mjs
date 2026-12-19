@@ -36,6 +36,8 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
   const list = make('section', undefined, 'case-list'); list.id = listId; list.setAttribute('aria-label', 'ケース一覧');
   const filters = make('div', undefined, 'case-filters');
   const category = select([['', 'すべて']]), state = select([['current', 'Draft・Active'], ['all', 'すべて'], ...CASE_STATES.map(value => [value, value])]);
+  // 履歴移動でブラウザーが選択欄だけを復元すると、一覧の条件とずれる。
+  category.autocomplete = state.autocomplete = 'off';
   filters.append(field('カテゴリ', category), field('状態', state));
   if (mode === 'activate') filters.lastChild.hidden = true;
   const count = make('p', undefined, 'case-meta'); count.setAttribute('aria-live', 'polite');
@@ -134,6 +136,7 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
         for (const control of [category, categoryNames]) { const option = make('option', name); option.value = name; control.append(option); }
       }
       category.value = value.category;
+      state.value = value.status;
     }
     if (['select', 'saved'].includes(kind)) {
       for (const key of CASE_FIELDS) {
