@@ -103,7 +103,7 @@ Hostedの対応範囲は[ガント情報の取得と保存](#ガント情報の�
 | --- | --- |
 | Issue | 正規化したURL `key`、タイトル、更新日時、開閉、親、子の一覧、blocked by |
 | Project | ID・タイトル・URL、一覧の取得完全性と取得不能の原因 |
-| 計画フィールド | Status・担当・Estimate・作業進捗率・Iterationの取得結果。`fieldSources` にフィールド名と取得できたIDを保持する |
+| 計画フィールド | Status・担当・Estimate・作業進捗率・Iterationの取得結果。単一選択の「工程」は任意項目として取得する。`fieldSources` にフィールド名と取得できたIDを保持する |
 | 値の取得結果 | `value` と `problem`。取得済みの空欄は `value: null, problem: null`、未取得・権限不足・失敗はそれぞれ `not-fetched`・`forbidden`・`failed` とする |
 | 一覧の取得結果 | キーの一覧 `keys`、全件数 `totalCount`、完全性 `complete`、取得不能の `problem` を保持する |
 
@@ -143,7 +143,7 @@ APIの一次・二次制限と時間切れには、既存の `rate_limited`・`t
 
 完了判定は出典を絞る前のProject一覧に対して求める。
 計画値は選ばれたProjectだけから渡し、別Projectの値で不足を埋めない。
-Milestoneの期日は日時の年月日部分を使い、旧snapshotで不足する前提・親子・進捗率は未取得のまま渡す。
+Milestoneの期日は日時の年月日部分を使い、旧snapshotで不足する前提・親子・進捗率・工程は未取得のまま渡す。
 入出力の意味は[計算側の入力契約](milestone-gantt-calculation.md#入力)を参照する。
 このadapterは保存・通信・画面の組込みを行わない。
 

@@ -172,3 +172,32 @@ test('旧planningの構造と集計値を拡張取得で変更しない', async 
   assert.deepEqual(actual, legacy);
   assert.ok(schedule);
 });
+
+test('工程は出典Projectの単一選択を使い、旧snapshotでも日程を保つ', async () => {
+  const data = scheduleFixture();
+  const [child] = data.hierarchyPages[0].data.repository.issues.nodes;
+  const phases = [['P1', '設計'], ['P2', '検証']].map(([id, phase]) => {
+    const project = projectNode(id);
+    project.fieldValues = connection([...project.fieldValues.nodes, {
+      __typename: 'ProjectV2ItemFieldSingleSelectValue', name: phase, field: { id: id + '-工程', name: '工程' },
+    }]);
+    return project;
+  });
+  child.projectItems = connection(phases);
+  const snapshot = await scheduleSnapshot(data);
+  const projects = snapshot.planning.schedule.issues.find(issue => issue.key === url(1)).projects;
+  assert.deepEqual(projects[0].fieldSources.phase, { id: 'P1-工程', name: '工程' });
+  const getPhase = input => input.issues.find(issue => issue.key === url(1)).planning.phase;
+  const current = githubScheduleInput(snapshot, options);
+  assert.deepEqual(getPhase(current), { value:'設計', problem:null });
+  assert.deepEqual(getPhase(githubScheduleInput(snapshot, { ...options, selectedProjectId:'P2' })), { value:'検証', problem:null });
+  for (const issue of snapshot.planning.schedule.issues) {
+    for (const project of issue.projects) {
+      delete project.phase;
+      delete project.fieldSources.phase;
+    }
+  }
+  const previous = githubScheduleInput(snapshot, options);
+  assert.deepEqual(getPhase(previous), { value:null, problem:'not-fetched' });
+  assert.deepEqual(calculateMilestoneSchedule(previous), calculateMilestoneSchedule(current));
+});
