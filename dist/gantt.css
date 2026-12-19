@@ -40,7 +40,7 @@
 .gantt .goal-metrics { display:flex; justify-content:flex-start; align-items:center; flex-wrap:wrap; gap:2px 6px; font-size:14px; color:#c8d7e5; font-variant-numeric:tabular-nums; }
 .gantt .goal-complete { color:#8bd6bc; font-weight:650; }
 .gantt .goal-issue { display:inline-block; margin:6px 12px; font-size:13px; }
-.gantt.goals-only .legend .key:not([data-gantt="due-legend"]) { display:none; }
+.gantt .goals-only .legend .key:not([data-gantt="due-legend"]) { display:none; }
 
 .gantt .other-heading { border:0; margin-top:8px; }
 .gantt .other-heading .fold-button { font-size:13px; font-weight:400; color:#c6d2e3; }
@@ -117,3 +117,22 @@
 .gantt .gantt-export details[open]{flex:1 0 100%;order:1}
 .gantt .gantt-export summary{padding-top:5px;font-size:14px}
 .gantt .gantt-export textarea{max-width:100%;min-height:84px}
+
+.gantt .gantt-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; margin:0 0 12px; }
+.gantt .gantt-phases { min-inline-size:0; margin:0; padding:0; border:0; }
+.gantt .gantt-phases legend { padding:0; font-size:13px; font-weight:700; }
+.gantt .gantt-phases div { display:flex; flex-wrap:wrap; gap:4px 10px; }
+.gantt .gantt-phases label { display:inline-flex; gap:5px; align-items:center; min-height:32px; white-space:nowrap; font-size:13px; }
+.gantt .gantt-phases label::before { content:''; flex:0 0 9px; height:9px; border-radius:2px; background:var(--phase-color, #829abb); }
+.gantt .gantt-owner { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; font-size:13px; }
+.gantt .gantt-owner select { min-height:32px; }
+.gantt .gantt-no-results > :not(dialog) { display:none; }
+.gantt .gantt-filters :focus-visible { outline:3px solid #8dccff; outline-offset:2px; }
+.gantt [data-phase="設計"] { --phase-color:#4581bc; }
+.gantt [data-phase="実装"] { --phase-color:#428868; }
+.gantt [data-phase="検証"] { --phase-color:#ae8a2b; }
+.gantt [data-phase="資料"] { --phase-color:#8b65ae; }
+.gantt [data-phase="公開準備"] { --phase-color:#b06939; }
+.gantt [data-phase="未分類"] { --phase-color:#6d7279; }
+.gantt .bar[data-phase] { background-color:var(--phase-color); }
+.gantt .gantt-phase-tag { align-self:flex-start; margin:0 0 4px; color:#c6d2e3; font-size:12px; }

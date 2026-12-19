@@ -29,10 +29,9 @@ h1{margin:0;font-size:1.35rem;overflow-wrap:anywhere}
 <p class="export-meta" id="export-date"></p>
 <div class="export-filters">
 <label>作業名<input id="task-search" type="search"></label>
-<label>担当<select id="owner-filter"><option value="">すべて</option></select></label>
+
 </div>
-<p id="empty-filter" role="status" hidden>該当する作業はありません</p>
-<section class="gantt" id="export-chart" aria-label="ガントチャート"></section>
+<section class="gantt" aria-label="ガントチャート"><div class="gantt-filters"></div><div class="gantt-chart-view" id="export-chart"></div></section>
 </main>
 <script id="gantt-data" type="application/json">${json}</script>
 <script>${runtime.replace(/<\/script/gi, '<\\/script')}</script>
