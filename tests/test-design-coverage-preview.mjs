@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { createProgressServer } from '../server.mjs';
 import { TestStore } from '../server/test-store.mjs';
+import { caseValues } from '../dist/testing/case-editor.mjs';
 import { proposal, recordFixture, save } from './support/test-plan-fixture.mjs';
 
 const source = '製品仕様 docs/test-management.md の一括取込と、設計試行 #235 の TC-19・I-D01水準B';
@@ -28,9 +29,13 @@ const kept = {
   reference: '試行 #235 TC-19 手順3から下書き計画の観察を抽出', status: 'Active',
 };
 
-function seed(store, withLargeDesign) {
+function seed(store, withLargeDesign, withSingleImport) {
   const batch = cases => store.actOnCaseImport({ action: 'import', source: 'Excel', planId: null, cases, requestId: randomUUID() });
-  batch([mixed, kept]);
+  if (withSingleImport) {
+    for (const testCase of [mixed, kept]) {
+      store.save({ values: { ...caseValues(), id: store.newCase().id, ...testCase }, revision: null, requestId: randomUUID() });
+    }
+  } else batch([mixed, kept]);
   batch([resultOnly]); // この取込で作るケースは1件。取消・復元で1件だけを変えられる。
   const cases = store.load().cases;
   const [morning, draftPlan, change] = cases;
@@ -97,13 +102,13 @@ function seed(store, withLargeDesign) {
   return { cases, plans: [recorded, notRun] };
 }
 
-export async function startCoverageFixture({ port = 0, withLargeDesign = false } = {}) {
+export async function startCoverageFixture({ port = 0, withLargeDesign = false, withSingleImport = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'gpb249-'));
   const testDataDir = join(directory, 'testing');
   const store = new TestStore(testDataDir);
   let server;
   try {
-    const initial = seed(store, withLargeDesign);
+    const initial = seed(store, withLargeDesign, withSingleImport);
     server = createProgressServer({ repositories: [], githubRepository: null,
       testDataDir, dataDir: join(directory, 'bugs') });
     server.listen(port, '127.0.0.1');

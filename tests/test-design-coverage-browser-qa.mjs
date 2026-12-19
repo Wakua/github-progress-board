@@ -549,3 +549,29 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   await text(last, '要因A＝水準29 ／ 要因B＝固定').waitFor();
   assert.deepEqual(errors, []);
 });
+
+
+test('[CI-20-2] 非表示ケースから1件だけの取込履歴を開き、対象を復元する', async t => {
+  const { fixture, page, read } = await setup(t, 800, { withSingleImport: true });
+  const hiddenCase = fixture.cases[2];
+  const importPage = await page.context().newPage();
+  await importPage.goto(fixture.url + home);
+  await button(importPage, '一括取込').click();
+  await button(importPage, '取込履歴').click();
+  await importPage.locator('#import-heading-1').waitFor();
+  assert.equal(await importPage.locator('[id^="import-heading-"]').count(), 1);
+  await button(importPage, 'この取込を取り消す').click();
+  await button(importPage, '取り消す').click();
+  await text(importPage, '1件を取り消しました').waitFor();
+  await page.reload();
+  await text(page, '取込の取り消しで非表示').waitFor();
+  await page.getByRole('link', { name: 'このケースの取込履歴を開く', exact: true }).click();
+  const heading = page.locator('#import-heading-1');
+  await heading.waitFor();
+  assert.equal(await page.locator('[id^="import-heading-"]').count(), 1);
+  await button(heading.locator('..'), '取り消したケースを戻す').click();
+  await button(page, 'ケースを戻す').click();
+  await text(page, '1件を一覧に戻しました').waitFor();
+  assert.ok((await read('coverage')).cases.some(testCase => testCase.id === hiddenCase.id));
+  await importPage.close();
+});

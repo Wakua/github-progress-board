@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createProgressServer } from '../server.mjs';
 import { TestStore } from '../server/test-store.mjs';
 import { createWorkbook } from '../dist/testing/plan-workbook.mjs';
-import { proposal, save } from './support/test-plan-fixture.mjs';
+import { proposal, recordFixture, save, seedCase } from './support/test-plan-fixture.mjs';
 
 let browser;
 before(async()=>{
@@ -65,7 +65,7 @@ async function paste(page) {
   await page.getByRole('button',{name:'2件を登録',exact:true}).waitFor();
 }
 
-test('名前だけの計画にPICTのケースを追加し、取り消しと復元を経て同じ計画へ戻せる',async t=>{
+test('[CI-19-4] 名前だけの計画にPICTのケースを追加し、取り消しと復元を経て同じ計画へ戻せる',async t=>{
   const {base,page,store,capture}=await setup(t,800);
   await page.goto(base+'/testing/plans.html');
   await page.locator('#new').click();
@@ -151,23 +151,28 @@ test('名前だけの計画にPICTのケースを追加し、取り消しと復�
   await page.getByRole('button',{name:'2件を追加',exact:true}).click();
   await page.getByText('計画に2件追加しました',{exact:true}).waitFor();
   const restored=store.loadPlans().plans[0];
+  assert.equal(store.listCaseImports().imports[0].hidden,0);
   assert.equal(restored.id,named.id);
   assert.deepEqual(restored.caseIds,imported.caseIds);
   assert.equal(restored.results.length,2);
   assert.ok(restored.history.length>retained.history.length);
 });
 
-test('狭い画面でExcelの列を対応づけ、Draftをプレビューできる',async t=>{
+test('[CI-09-1] 狭い画面でExcelの列を対応づけ、Draftをプレビューできる',async t=>{
   const {base,page,store,capture}=await setup(t,390);
   await startImport(page,base);
   const workbook=createWorkbook([{values:['観点','分類']},{values:['予約通知','予約']}]);
   await page.getByLabel('Excelファイル（.xlsx）').setInputFiles({name:'観点.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(await new Blob(workbook).arrayBuffer())});
+  const sheet=page.getByLabel('ワークシート');
+  await sheet.waitFor();
+  assert.equal(await sheet.locator('option').count(),1);
   await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).click();
   try { assert.equal(await page.getByLabel('観点',{exact:true}).inputValue(),'title'); }
   catch (cause) { throw new Error(await page.locator('body').innerText(),{cause}); }
   assert.equal(await page.getByLabel('分類',{exact:true}).inputValue(),'category');
   await page.getByRole('button',{name:'プレビュー',exact:true}).click();
   await page.getByText('予約通知 · Draft',{exact:true}).waitFor();
+  assert.deepEqual(await page.locator('.import-entry summary').allTextContents(),['予約通知 · Draft']);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
   await capture('after-05-excel-narrow.jpg');
   await page.getByRole('button',{name:'1件を登録',exact:true}).click();
@@ -175,7 +180,7 @@ test('狭い画面でExcelの列を対応づけ、Draftをプレビューでき�
   assert.equal(store.load().cases.at(-1).category,'予約');
 });
 
-test('Excel貼り付けの列対応と、差し替え失敗後のシート選択を確認する',async t=>{
+test('[CI-09-3][CI-09-4] Excel貼り付けの列対応と、差し替え失敗後のシート選択を確認する',async t=>{
   const {base,page,store,capture}=await setup(t,800);
   await startImport(page,base);
   await page.getByLabel('貼り付け元').selectOption('Excel');
@@ -207,10 +212,13 @@ test('Excel貼り付けの列対応と、差し替え失敗後のシート選択
   await page.getByLabel('別のExcelファイルを選ぶ').setInputFiles(excel('破損シート.xlsx',brokenSheet));
   await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).click();
   await page.getByText('Excelのシートを読み取れません。開けるシートを選び直してください。',{exact:true}).waitFor();
+  assert.deepEqual(store.listCaseImports().imports,[]);
+  assert.deepEqual(store.load().cases,[]);
   await page.getByLabel('別のExcelファイルを選ぶ').setInputFiles(excel('破損ファイル.xlsx',Buffer.from('broken')));
   await page.getByLabel('Excelファイル（.xlsx）').waitFor();
   assert.equal(await page.getByLabel('ワークシート').count(),0);
   assert.equal(await page.getByRole('button',{name:'Excelの列を選ぶ',exact:true}).count(),0);
+  assert.deepEqual(store.load().cases,[]);
   assert.deepEqual(store.listCaseImports().imports,[]);
 });
 
@@ -243,8 +251,11 @@ test('取り消しの確認画面と保存結果が、実施済みと別の下�
 });
 
 // The two synthetic Excel files contain matching dates stored with different date systems.
-for (const [dateSystem, firstDate, invalidDate] of [[1900,'1900-01-01','60.5'],[1904,'1904-01-01','-1']]) {
-  test('Excelの'+dateSystem+'年方式で日付・時刻をプレビューから登録して再読込できる',async t=>{
+for (const [ids,dateSystem,firstDate,invalidDate] of [
+  ['[CI-07-7][CI-08-4]',1900,'1900-01-01','60.5'],
+  ['[CI-07-8]',1904,'1904-01-01','-1']
+]) {
+  test(ids+' Excelの'+dateSystem+'年方式で日付・時刻をプレビューから登録して再読込できる',async t=>{
     const {base,page,store,capture}=await setup(t,800);
     const expected=[
       ['日付と時刻','2026-12-16','12:34:56'],
@@ -283,3 +294,151 @@ for (const [dateSystem, firstDate, invalidDate] of [[1900,'1900-01-01','60.5'],[
     await capture('excel-dates-'+dateSystem+'-reloaded.jpg');
   });
 }
+
+
+const importButton=(page,name)=>page.getByRole('button',{name,exact:true});
+const importText=(page,value)=>page.getByText(value,{exact:true});
+
+test('[CI-09-2] 2番目のワークシートからだけ1行ずつ登録候補を作る',async t=>{
+  const {base,page,store}=await setup(t,800);
+  await startImport(page,base);
+  const fixture=new URL('./fixtures/case-import-two-sheets.xlsx',import.meta.url);
+  await page.getByLabel('Excelファイル（.xlsx）').setInputFiles(fileURLToPath(fixture));
+  const sheets=page.getByLabel('ワークシート');
+  await sheets.waitFor();
+  assert.deepEqual(await sheets.locator('option').allTextContents(),['午前','午後']);
+  await sheets.selectOption({index:1});
+  await importButton(page,'Excelの列を選ぶ').click();
+  await importButton(page,'プレビュー').click();
+  await importText(page,'予約の変更 · Draft').waitFor();
+  assert.deepEqual(await page.locator('.import-entry summary').allTextContents(),['予約の変更 · Draft','予約の取消 · Draft']);
+  await importButton(page,'2件を登録').click();
+  await importText(page,'2件を登録しました').waitFor();
+  assert.deepEqual(store.load().cases.map(item=>item.title),['予約の変更','予約の取消']);
+});
+
+for (const [id,count,activeCount,cancel] of [
+  ['CI-10-1',2,1,true],
+  ['CI-10-2',11,1,false],
+  ['CI-10-3',2,0,false],
+  ['CI-10-4',11,0,false]
+]) {
+  test('['+id+'] '+count+'件のプレビューで状態、追加先、未保存を確認する',async t=>{
+    const {base,page,store}=await setup(t,800);
+    const plan=save(store,proposal(store,[]));
+    const input=Array.from({length:count},(_,index)=>{
+      const active=index<activeCount;
+      return ['予約 '+(index+1),active?'予約一覧を開く':'',active?'一覧が表示される':'',
+        active?'Active':'Draft','確認内容 '+(index+1)].join('\t');
+    });
+    await startImport(page,base);
+    await page.getByLabel('貼り付け元').selectOption('Excel');
+    await page.getByLabel('PICTやExcelの表').fill(['タイトル\t手順\t期待結果\t状態\t備考',...input].join('\n'));
+    await importButton(page,'列を選ぶ').click();
+    await importButton(page,'プレビュー').click();
+    const counts=activeCount?'1件 Active · '+(count-1)+'件 Draft':count+'件 Draft';
+    await importText(page,counts).waitFor();
+    const summaries=page.locator('.import-entry summary');
+    assert.equal(await summaries.count(),Math.min(count,10));
+    if (count===11) {
+      await importButton(page,'全11件を表示').click();
+      assert.equal(await summaries.count(),11);
+      await summaries.nth(10).click();
+      await importText(page,'確認内容 11').waitFor();
+    }
+    assert.deepEqual(await summaries.allTextContents(),input.map((_,index)=>
+      '予約 '+(index+1)+' · '+(index<activeCount?'Active':'Draft')));
+    const target=page.getByLabel('Activeの追加先');
+    if (activeCount) {
+      await target.selectOption(plan.id);
+      assert.equal(await target.inputValue(),plan.id);
+    } else assert.equal(await target.count(),0);
+    if (cancel) {
+      await importButton(page,'キャンセル').click();
+      await page.waitForURL(base+'/testing/');
+    }
+    assert.deepEqual(store.load().cases,[]);
+    assert.deepEqual(store.listCaseImports().imports,[]);
+    assert.deepEqual(store.loadPlans().plans,[plan]);
+  });
+}
+
+test('[CI-19-1][CI-19-2][CI-19-3][CI-20-1] 取込履歴から取消の件数を確認し、キャンセル・Escape・確定を区別する',async t=>{
+  const {base,page,store}=await setup(t,800);
+  const plan=save(store,proposal(store,[]));
+  store.actOnCaseImport({
+    action:'import',source:'PICT',planId:plan.id,requestId:'undo-dialog',
+    cases:[{title:'予約を確認',steps:'一覧を開く',expected:'一覧が表示される',status:'Active'}]
+  });
+  const history=store.listCaseImports().imports;
+  assert.equal(history.length,1);
+  const cases=store.load().cases;
+  const plans=store.loadPlans().plans;
+  await startImport(page,base);
+  await importButton(page,'取込履歴').click();
+  const heading=page.locator('#import-heading-'+history[0].id);
+  await heading.waitFor();
+  const undo=importButton(heading.locator('..'),'この取込を取り消す');
+  const dialog=page.getByRole('dialog',{name:'この取込を取り消す'});
+  for (const close of [
+    ()=>importButton(dialog,'キャンセル').click(),
+    ()=>page.keyboard.press('Escape')
+  ]) {
+    await undo.click();
+    await importText(dialog,'一覧から隠す 1件 · 計画から外す 1件 · 残す 0件').waitFor();
+    await close();
+    await dialog.waitFor({state:'hidden'});
+    assert.deepEqual(store.listCaseImports().imports,history);
+    assert.deepEqual(store.load().cases,cases);
+    assert.deepEqual(store.loadPlans().plans,plans);
+  }
+  await undo.click();
+  await importText(dialog,'一覧から隠す 1件 · 計画から外す 1件 · 残す 0件').waitFor();
+  await importButton(dialog,'取り消す').click();
+  await importText(page,'1件を取り消しました').waitFor();
+  const [cancelled]=store.listCaseImports().imports;
+  assert.equal(cancelled.id,history[0].id);
+  assert.equal(cancelled.hidden,1);
+});
+
+test('[CI-19-5] 元の計画が完了した取込を復元し、別の下書き計画を選んで追加する',async t=>{
+  const {base,page,store}=await setup(t,800);
+  const keeper=seedCase(store,'元の計画で実施する予約確認');
+  const original=save(store,{...proposal(store,[keeper]),name:'元の計画'});
+  const destination=save(store,{...proposal(store,[]),name:'追加する計画'});
+  store.actOnCaseImport({
+    action:'import',source:'Excel',planId:original.id,requestId:'restore-other',
+    cases:[{title:'復元する予約確認',steps:'一覧を開く',expected:'一覧が表示される',status:'Active'}]
+  });
+  const imported=store.load().cases.find(item=>item.title==='復元する予約確認');
+  const currentPlan=id=>store.loadPlans().plans.find(item=>item.id===id);
+  assert.ok(currentPlan(original.id).caseIds.includes(imported.id));
+  await startImport(page,base);
+  await importButton(page,'取込履歴').click();
+  await importButton(page,'この取込を取り消す').click();
+  await importButton(page,'取り消す').click();
+  await importText(page,'1件を取り消しました').waitFor();
+  assert.equal(store.load().cases.some(item=>item.id===imported.id),false);
+  const started=save(store,{...currentPlan(original.id),state:'In Progress'});
+  const recorded=recordFixture(store,started);
+  const completed=save(store,{...recorded,state:'Completed'},{acknowledgeWarnings:true});
+  assert.equal(completed.state,'Completed');
+
+  await startImport(page,base);
+  await importButton(page,'取込履歴').click();
+  await importButton(page,'取り消したケースを戻す').click();
+  await importButton(page,'ケースを戻す').click();
+  await importText(page,'1件を一覧に戻しました').waitFor();
+  await importButton(page,'計画へ追加').click();
+  const addDialog=page.getByRole('dialog',{name:'Activeのケースを計画へ追加'});
+  const target=addDialog.getByRole('combobox');
+  await target.waitFor();
+  assert.deepEqual(await target.locator('option').evaluateAll(options=>options.map(option=>option.value)),['',destination.id]);
+  await target.selectOption(destination.id);
+  await importButton(page,'1件を追加').click();
+  await importText(page,'計画に1件追加しました').waitFor();
+  assert.equal(store.listCaseImports().imports[0].hidden,0);
+  assert.ok(store.load().cases.some(item=>item.id===imported.id));
+  assert.deepEqual(currentPlan(destination.id).caseIds,[imported.id]);
+  assert.deepEqual(currentPlan(original.id),completed);
+});
