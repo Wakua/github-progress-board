@@ -9,30 +9,62 @@ const manualColumns = ['ID', '判定(A/D/E/Z)', '担当者', '実施日', 'コ�
 const dateInJapan = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', dateStyle: 'short' });
 
 function cells(line) {
-  return line.trim().slice(1, -1).split(/(?<!\\)\|/u).map(value => value.replaceAll('\\|', '|').trim());
+  const parts = line.trim().split(/(?<!\\)\|/u);
+  if (parts.length === 1) return null;
+  if (parts[0] === '') parts.shift();
+  if (parts.at(-1) === '') parts.pop();
+  return parts.map(value => value.replaceAll('\\|', '|').trim());
 }
 
-function ruleRows(lines) {
-  return lines.filter(line => /^\s*\|.*\|\s*$/u.test(line)).map(cells)
-    .filter(row => !row.every(cell => /^:?-+:?$/.test(cell)));
+function readMarkdownTable(lines, { heading, label, looksLikeRow }) {
+  const splitRows = lines.map(cells);
+  const start = splitRows.findIndex(row => row && heading(row));
+  if (start === -1) return { header: null, rows: [], notes: lines };
+  const header = splitRows[start];
+  const separator = splitRows[start + 1];
+  if (separator?.length !== header.length || !separator.every(cell => /^:?-+:?$/.test(cell))) {
+    throw new Error(label + ' の表に見出しと同じ列数の区切り行が必要です。');
+  }
+
+  const rows = [];
+  const notes = lines.slice(0, start);
+  let inTable = true;
+  for (let index = start + 2; index < lines.length; index++) {
+    const line = lines[index].trim();
+    if (!line) inTable = false;
+    if (line && (inTable || looksLikeRow(line))) {
+      const row = splitRows[index];
+      if (row?.length !== header.length) {
+        throw new Error(label + ' の表の列数がそろっていません。' + (index + 1) + '行目: ' + line);
+      }
+      rows.push(row);
+    } else {
+      notes.push(lines[index]);
+    }
+  }
+  return { header, rows, notes };
 }
 
 function parseTable(id, title, source, filename) {
   if (!tableIdPattern.test(id) || id.length > 31) throw new Error(filename + ' の表IDが不正です: ' + id);
-  const [header, ...rows] = ruleRows(source);
-  if (!header || header.slice(0, 3).some((value, index) => value !== columns[index]) || header.length <= 3) {
+  const { header, rows, notes: sourceNotes } = readMarkdownTable(source, {
+    heading: row => columns.every((value, index) => row[index] === value),
+    label: id,
+    looksLikeRow: line => /^(?:\||必須条件|オプション条件|期待される結果|ケース情報)/u.test(line),
+  });
+  if (!header || header.length <= 3) {
     throw new Error(id + ' の見出しは「区分 | 項目 | 値 | ケース番号」です。');
   }
   const numbers = header.slice(3);
   if (new Set(numbers).size !== numbers.length || numbers.some(value => !/^[1-9]\d*$/.test(value))) {
     throw new Error(id + ' のケース番号が不正または重複しています。');
   }
-  if (!rows.length || rows.some(row => row.length !== header.length)) throw new Error(id + ' の表の列数がそろっていません。');
+  if (!rows.length) throw new Error(id + ' の表に条件や期待結果の行がありません。');
 
   const fields = new Map();
   const metadata = {};
   const notes = [];
-  for (const line of source.filter(value => value.trim() && !value.trimStart().startsWith('|'))) {
+  for (const line of sourceNotes.filter(value => value.trim())) {
     const label = line.match(/^-\s*(出典|前提データ|操作|種別)：(.*)$/);
     if (label) metadata[label[1]] = label[2].trim();
     else notes.push(line.replace(/^\s*-\s*/, '').trim());
@@ -63,8 +95,13 @@ export function parseDecisionTables(text, filename) {
 }
 
 export function parseManualResults(text) {
-  const [header, ...rows] = ruleRows(text.split(/\r?\n/));
-  if (header?.length !== 5 || header.some((value, index) => value.replace(/[（）]/g, mark => mark === '（' ? '(' : ')') !== manualColumns[index])) {
+  const { header, rows } = readMarkdownTable(text.split(/\r?\n/), {
+    heading: row => row.length === manualColumns.length &&
+      row.every((value, index) => value.replace(/[（）]/g, mark => mark === '（' ? '(' : ')') === manualColumns[index]),
+    label: '結果.md',
+    looksLikeRow: line => /^(?:\||[A-Z][A-Z0-9-]*-\d+(?=\s|\||$))/u.test(line),
+  });
+  if (!header) {
     throw new Error('結果.md の見出しは「' + manualColumns.join(' | ') + '」です。');
   }
   const results = new Map();

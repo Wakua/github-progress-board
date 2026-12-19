@@ -82,3 +82,41 @@ test('誤ったID、種別、日付、JSONと重複する表・列を拒否す�
   assert.throws(() => combineResults([...tables(), ...tables()], [], new Map()), /表IDが重複/u);
   assert.throws(() => parseDecisionTables(actualLike.replace('1 | 2 |', '1 | 1 |'), 'duplicate.md'), /ケース番号/u);
 });
+
+test('Markdownの外側の区切りがない行でも手動の不合格と原本の期待結果を保持する', () => {
+  const manual = parseManualResults([
+    'ID | 判定(A/D/E/Z) | 担当者 | 実施日 | コメント',
+    '--- | --- | --- | --- | ---',
+    '| EX-02-1 | D | 田中 | 2026-12-19 | 改行が消えた',
+    'EX-02-2 | A | 佐藤 | 2026-12-19 | 値\\|A',
+  ].join('\n'));
+  const original = [
+    '## DT-EX-02 台帳',
+    '- 種別：手のケース',
+    '',
+    '区分 | 項目 | 値 | 1 | 2',
+    '--- | --- | --- | --- | ---',
+    '| 必須条件 | 準備 | 貸出済み | ○ | ○',
+    '期待される結果 | 台帳 | 延長日を表示 | ○ | ○',
+    '',
+    '値の説明に | を含めてよい。',
+  ].join('\n');
+  const tables = parseDecisionTables(original, '台帳.md');
+  assert.deepEqual(tables[0].fields.map(({ item }) => item), ['準備', '台帳']);
+  assert.deepEqual(tables[0].fields[1].values, [{ value: '延長日を表示', marks: ['○', '○'] }]);
+  assert.deepEqual(tables[0].notes, ['値の説明に | を含めてよい。']);
+  const cases = combineResults(tables, [], manual)[0].cases;
+  assert.deepEqual(cases.map(({ result }) => [result.decision, result.performer, result.date, result.comment]), [
+    ['D', '田中', '2026-12-19', '改行が消えた'],
+    ['A', '佐藤', '2026-12-19', '値|A'],
+  ]);
+});
+
+test('判定行や期待結果の列が不足すると、行の内容と場所を示して停止する', () => {
+  assert.throws(() => parseManualResults(headers + '\nEX-02-1 D 田中 2026-12-19'),
+    /結果\.md.*列数.*4行目.*EX-02-1/u);
+  assert.throws(() => parseDecisionTables(human + '期待される結果 | 台帳 | 返却日 | ○\n', '欠落.md'),
+    /DT-EX-02.*列数.*期待される結果/u);
+  assert.throws(() => parseManualResults(headers.replace('| --- | --- | --- | --- | --- |', '| --- | --- |')),
+    /結果\.md.*区切り行/u);
+});

@@ -18,8 +18,19 @@ function range(sheet, row, col, height = 1, width = 1) {
 }
 
 function line(sheet, row, values) {
-  range(sheet, row, 2, 1, values.length).values = [values.map(value =>
-    typeof value === 'string' && value.startsWith('=') ? "'" + value : value)];
+  range(sheet, row, 2, 1, values.length).values = [values.map(value => needsLiteralText(value) ? null : value)];
+  values.forEach((value, index) => {
+    // Range.values interprets = as a formula and removes the apostrophe from '=.
+    if (needsLiteralText(value)) sheet.writeTransferredCell(row - 1, index + 1, { dt: 3, v: value, p: [] });
+  });
+}
+
+function needsLiteralText(value) {
+  return typeof value === 'string' && (value.startsWith('=') || value.startsWith("'="));
+}
+
+function isOptionalGroup(group) {
+  return group === 'オプション条件' || group === 'オプション条件（操作）';
 }
 
 function band(sheet, row, values, color = colors.dark) {
@@ -140,7 +151,7 @@ function comparisonRows(table) {
     } else if (field.group === 'ケース情報') {
       if (field.item !== '備考') groups[3].rows.push({ item: field.item, values });
     } else {
-      const item = field.item + (field.group === 'オプション条件' ? '（任意）' : '');
+      const item = field.item + (isOptionalGroup(field.group) ? '（任意）' : '');
       groups[0].rows.push({ item, values });
     }
   }
@@ -230,7 +241,7 @@ function fillMatrix(sheet, matrix, table, widths, width) {
       if (row - itemStart > 1) column.merge();
       emphasize(column, expected ? colors.pale : colors.blueFill, colors.ink);
     }
-    const groupFill = expected ? colors.teal : group === 'オプション条件' ? '#405B8B' : colors.blueText;
+    const groupFill = expected ? colors.teal : isOptionalGroup(group) ? '#405B8B' : colors.blueText;
     groupLabel(sheet, groupStart, row, group, groupFill, '#FFFFFF');
   }
   const hasOutsideScope = table.fields.some(field => field.values.some(({ marks }) => marks.some(mark => mark.startsWith('ー'))));

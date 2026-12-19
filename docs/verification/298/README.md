@@ -12,12 +12,48 @@ Node.jsからパッケージを解決できる環境を使う。
 Codexの依存ランタイムを使う場合は、そのランタイムが示すNode.jsを起動し、`ARTIFACT_TOOL_MODULE` に同梱の `@oai/artifact-tool/dist/artifact_tool.mjs` の絶対パスを指定できる。
 生成コマンドと変換処理は、このリポジトリの `scripts/` にある。
 
+[#297の実行手順](../297/README.md#実行)に従い、PlaywrightとChromeを指定する。
+自動結果JSONが手元にある場合は、自動試験を再実行せず、そのファイルを指定できる。
+
+手動結果を初めて記録するときは、次のPowerShell 7の例で [ひな形](結果.md)をコピーする。
+既に `結果.md` があれば、そのファイルを使う。
+
 ```powershell
-npm run --silent test:case-import:results > ./実施結果.json
-node scripts/build-decision-table.mjs --directory docs/verification/296 --auto ./実施結果.json --manual ./結果.md --output-dir ./dt-output --environment "Chrome、隔離した試験用DB"
+if (-not (Test-Path -LiteralPath './結果.md')) {
+  [IO.File]::Copy((Resolve-Path './docs/verification/298/結果.md').Path, (Join-Path $PWD '結果.md'), $false)
+}
 ```
 
-先に [手動結果のひな形](結果.md)をコピーし、該当する手のケースの判定、担当者、実施日、コメントを書く。
+`結果.md` にケースID、判定、担当者、実施日、コメントを書く。
+判定は A（合格）、D（不合格）、E（実施不可）、Z（ケース不備）から選ぶ。
+実施日は `YYYY-MM-DD` で書く。
+
+| ID | 判定(A/D/E/Z) | 担当者 | 実施日 | コメント |
+| --- | --- | --- | --- | --- |
+| CI-21-1 | A | 記入例の担当者 | 2026-01-15 | コピー元とプレビューの行数・内容が一致 |
+
+同じケースIDを再実施した場合は、前回の `結果.md` の控えを別ファイルに残し、同じIDの行を新しい記録で更新する。
+自動試験も、再実行のたびに別名のJSONへ保存する。
+この実行例は同名のファイルがある場合に停止する。
+
+```powershell
+$dtAutoResults = './実施結果-01.json'
+if (Test-Path -LiteralPath $dtAutoResults) {
+  throw '別の結果ファイル名を指定してください。'
+}
+npm run --silent test:case-import:results |
+  Out-File -LiteralPath $dtAutoResults -Encoding utf8 -NoClobber -ErrorAction Stop
+```
+
+自動結果JSONを用意できたら、ファイル名を指定してExcelを生成する。
+手元のJSONを使う場合は、自動試験の実行を飛ばす。
+先に `$dtAutoResults = './手元の実施結果.json'` と設定し、次の生成コマンドを実行する。
+以前のExcelを残す場合は、`--output-dir` に別のフォルダーを指定する。
+
+```powershell
+node scripts/build-decision-table.mjs --directory docs/verification/296 --auto $dtAutoResults --manual ./結果.md --output-dir ./dt-output --environment "Chrome、隔離した試験用DB"
+```
+
 `--manual` を省略した場合は `--directory` の直下の `結果.md` を探す。
 そのファイルがない場合や、ケースの結果が空欄の場合は未実施で表示する。
 `--auto` を省略した場合も、対応する自動結果は未実施とする。
@@ -44,7 +80,7 @@ node scripts/build-decision-table.mjs --directory docs/verification/296 --auto .
 | 実施済みの手のケース | 入力したA/D/E/Z | 担当者、実施日、コメントを保持 |
 | 未実施の手のケース | 空欄 | 目次の未実施と、網羅の確認の「未実施の手のケース」 |
 
-自動結果は [#297 の出力](../297/README.md) をそのまま渡す。
+自動結果は [#297の出力](../297/README.md) をそのまま渡す。
 ケースIDごとに1回の実行に含まれる試験を集約する。
 入力に存在する最新の終了時刻を日本時間の実施日として表示する。
 集約の対象を1回に保つため、再実行分は別のJSONで保存する。
@@ -55,8 +91,10 @@ Excelの目次で「未実施」に数えるのは、表で判定が空欄のケ
 
 ```powershell
 node --test tests/decision-table-build.test.mjs
+node --test tests/decision-table-workbook-qa.mjs
 ```
 
 データ変換の試験は、手動4判定と自動結果の合否・スキップ、順序変更、入力の異常を確認する。
-Excelの確認では、再度開いて目次の件数、各表への移動先、実施記録を原本と照合する。
+Excelの試験は生成と同じ依存ランタイムで実行する。
+保存したExcelを開き直し、結果の文字列が式にならず保存されること、任意条件の表示、不正な行を拒否した後も既存の出力が残ることを確認する。
 実測と架空データの生成先を分ける。
