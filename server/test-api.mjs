@@ -19,10 +19,19 @@ function readJson(req, limit = 262144, sizeError = 'invalid_request') {
   });
 }
 
-export async function handleTestApi(req, res, pathname, getStore) {
+export async function handleTestApi(req, res, pathname, getStore, loadDecisionTables) {
   const send = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
   try {
     if (req.headers['x-test-client'] !== '1' || req.method !== 'GET' && req.headers.origin !== `http://${req.headers.host}`) throw new TestStoreError(403, 'forbidden');
+    if (pathname === '/api/testing/decision-tables') {
+      if (req.method !== 'GET') throw new TestStoreError(405, 'invalid_request');
+      try {
+        send(200, await loadDecisionTables());
+      } catch (error) {
+        send(422, { error: 'decision_table_input', message: error.code ? 'デシジョンテーブルの原本を読み込めません。' : error.message });
+      }
+      return;
+    }
     if (pathname === '/api/testing/cases' && req.method === 'GET') { send(200, getStore().load()); return; }
     if (pathname === '/api/testing/coverage') {
       res.setHeader('Cache-Control', 'no-store');
