@@ -16,11 +16,7 @@ body{margin:0;line-height:1.6}
 main{max-width:1100px;margin:auto;padding:clamp(12px,4vw,28px)}
 h1{margin:0;font-size:1.35rem;overflow-wrap:anywhere}
 .export-meta{margin:4px 0 12px;color:#bbc7d8;font-size:.85rem}
-.export-filters{display:flex;gap:8px 12px;flex-wrap:wrap;align-items:end}
-.export-filters[hidden]{display:none}
-.export-filters label{display:grid;gap:3px;max-width:100%;font-size:.9rem}
-.export-filters input,.export-filters select{box-sizing:border-box;max-width:100%;min-height:38px;border:1px solid #829abb;border-radius:5px;padding:4px 8px;color:#eef2f8;background:#1d2533;font:inherit}
-.export-filters :focus-visible{outline:3px solid #8dccff;outline-offset:2px}
+
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 </style>
 </head>
@@ -28,10 +24,7 @@ h1{margin:0;font-size:1.35rem;overflow-wrap:anywhere}
 <main>
 <h1>${title}</h1>
 <p class="export-meta" id="export-date"></p>
-<div class="export-filters">
-<label>作業名<input id="task-search" type="search"></label>
 
-</div>
 <section class="gantt" aria-label="ガントチャート"><div class="gantt-filters"></div><div class="gantt-chart-view" id="export-chart"></div></section>
 </main>
 <script id="gantt-data" type="application/json">${json}</script>

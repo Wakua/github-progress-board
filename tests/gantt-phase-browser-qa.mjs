@@ -60,7 +60,7 @@ async function verify(page) {
   const parentCount = await page.locator('[data-parent$="/500"] + .goal-metrics').innerText();
 
   await page.getByRole('checkbox',{name:'実装',exact:true}).uncheck();
-  await letters(page,'ADEFGH');
+  await letters(page,'ABCDEFGH');
   await page.getByRole('checkbox',{name:'実装',exact:true}).check();
   await expand(page);
   await selectOwner(page,'Codex');
@@ -69,9 +69,9 @@ async function verify(page) {
   await letters(page,'EH');
   await selectOwner(page,'すべて');
   await phases(page,['実装','検証']);
-  await letters(page,'BCDH');
+  await letters(page,'ABCDH');
   await selectOwner(page,'Codex');
-  await letters(page,'BD');
+  await letters(page,'ABCD');
   assert.equal(await page.locator('[data-bar$="/502"]').getAttribute('aria-label'),period);
   assert.equal(await page.locator('[data-parent$="/500"] + .goal-metrics').innerText(),parentCount);
   await task.click();
@@ -86,7 +86,7 @@ async function verify(page) {
   await letters(page,'');
   await page.getByText('該当する作業はありません',{exact:true}).waitFor();
   await selectOwner(page,'すべて');
-  await letters(page,'BC');
+  await letters(page,'ABC');
 }
 
 try {
@@ -102,10 +102,10 @@ try {
   }
   await verify(page);
   await selectOwner(page,'Codex');
-  await letters(page,'B');
+  await letters(page,'AB');
   await page.getByRole('tab',{name:'要対応',exact:true}).click();
   await page.getByRole('tab',{name:'リリース',exact:true}).click();
-  await letters(page,'B');
+  await letters(page,'AB');
   assert.equal(await page.getByRole('combobox',{name:'担当'}).locator('option:checked').innerText(),'Codex');
   const old = await page.locator('.gantt[data-milestone]').elementHandle();
   await page.route('**/api/github/refresh', route => route.fulfill({
@@ -113,7 +113,7 @@ try {
   }));
   await page.getByRole('button',{name:'GitHubを再取得',exact:true}).click();
   await page.waitForFunction(card => !card.isConnected, old);
-  await letters(page,'B');
+  await letters(page,'AB');
   assert.equal(await page.getByRole('combobox',{name:'担当'}).locator('option:checked').innerText(),'Codex');
 
   await page.getByRole('button',{name:'計画全体',exact:true}).click();
@@ -140,7 +140,7 @@ try {
   await letters(offline,'ABCDEFGH');
   await phases(offline,['実装','検証']);
   await selectOwner(offline,'Codex');
-  await letters(offline,'BD');
+  await letters(offline,'ABCD');
   assert.deepEqual(requests,[]);
 
   if (screens) {

@@ -126,6 +126,9 @@
 .gantt .gantt-phases label::before { content:''; flex:0 0 9px; height:9px; border-radius:2px; background:var(--phase-color, #829abb); }
 .gantt .gantt-owner { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; font-size:13px; }
 .gantt .gantt-owner select { min-height:32px; }
+.gantt .gantt-search { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; font-size:13px; }
+.gantt .gantt-search input { box-sizing:border-box; inline-size:12em; max-inline-size:100%; min-height:32px; border:1px solid #829abb; border-radius:5px; padding:4px 8px; background:#1d2533; color:#eef2f8; font:inherit; }
+.gantt .gantt-prerequisite { display:inline-block; margin-inline-start:5px; padding:0 4px; border-radius:3px; background:#364961; color:#e2ebf5; font-size:11px; }
 .gantt .gantt-filters[hidden], .gantt .gantt-no-results > :not(dialog) { display:none; }
 .gantt .gantt-filters :focus-visible { outline:3px solid #8dccff; outline-offset:2px; }
 .gantt [data-phase="設計"] { --phase-color:#4581bc; }

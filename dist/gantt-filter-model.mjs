@@ -16,19 +16,53 @@ export function taskOwnerLabel(owner) {
   return owner === UNKNOWN_OWNER ? '担当不明' : owner ?? '担当未定';
 }
 
-export function filterGanttGroups(groups, issuesByKey, query, owner, phases) {
+export function filterGanttGroups(groups, issuesByKey, query, owner, phases, dependencies) {
   const term = query.trim().toLocaleLowerCase('ja');
-  function matches(entries) {
-    return entries.flatMap(entry => {
+  const rows = new Set(), matched = new Set();
+  function match(entries) {
+    for (const entry of entries) {
       if (!entry.task) {
-        const children = matches(entry.children);
-        return children.length ? [{ ...entry, children }] : [];
+        match(entry.children);
+        continue;
       }
+      rows.add(entry.key);
       const issue = issuesByKey.get(entry.key);
       const title = (issue?.title ?? entry.key).toLocaleLowerCase('ja');
-      return (owner === undefined || taskOwner(issue) === owner) &&
-        (!phases || phases.has(taskPhase(issue))) && title.includes(term) ? [entry] : [];
+      if ((owner === undefined || taskOwner(issue) === owner) &&
+          (!phases || phases.has(taskPhase(issue))) && title.includes(term)) {
+        matched.add(entry.key);
+      }
+    }
+  }
+  match(groups);
+
+  const included = new Set(matched);
+  if (dependencies && matched.size) {
+    // Set iteration also visits newly found predecessors, and visits cycles only once.
+    for (const key of included) {
+      for (const predecessor of dependencies.incoming.get(key) ?? []) included.add(predecessor);
+      if (!rows.has(key)) {
+        for (const child of issuesByKey.get(key)?.children.keys ?? []) included.add(child);
+      }
+    }
+  }
+  function restrict(entries) {
+    return entries.flatMap(entry => {
+      if (!entry.task) {
+        const children = restrict(entry.children);
+        return children.length ? [{ ...entry, children }] : [];
+      }
+      if (!included.has(entry.key)) return [];
+      return matched.has(entry.key) ? [entry] : [{ ...entry, prerequisite: true }];
     });
   }
-  return matches(groups);
+  const visible = restrict(groups);
+  for (const key of included) {
+    if (rows.has(key)) continue;
+    const issue = issuesByKey.get(key);
+    if (!issue || issue.children.keys.length) continue;
+    const task = dependencies.tasks.get(key) ?? { key, completion: issue.completion };
+    visible.push({ key, task, prerequisite: true });
+  }
+  return visible;
 }
