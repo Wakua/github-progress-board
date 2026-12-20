@@ -79,6 +79,7 @@ async function setup(t, sequence, layout) {
     if (sequence.runPass) plan = save(store, {...plan, state:'In Progress'});
     if (sequence.seedDraft) seedCase(store, '予約の下書き', '予約', 'Draft');
     if (sequence.seedActive) seedCase(store, '予約を取り消す', '予約');
+    if (sequence.seedPayment) seedCase(store, '支払いを確認する', '決済');
     if (sequence.reloadRecovery === 'select') {
       anotherPlan = save(store, { ...proposal(store, cases), name: '通知の確認' });
     }
@@ -506,6 +507,166 @@ test('別タブで有効化したケースを候補に反映する', async t => 
   assert.equal(await page.locator('#case-search').inputValue(), '予約');
   assert.equal(await page.locator('#pick-TC-1').isChecked(), true);
   assert.deepEqual(errors, [], '画面のJavaScriptエラー');
+});
+
+async function returnToDraft(other) {
+  await other.goto(new URL('/testing/', other.url()).href);
+  await other.getByRole('button', { name: /予約を取り消す/ }).click();
+  await other.locator('select[name="status"]').selectOption('Draft');
+  const saved = other.waitForResponse(r => r.url().endsWith('/api/testing/cases') &&
+    r.request().method() === 'PUT' && r.ok());
+  await other.getByRole('button', { name: '保存', exact: true }).click();
+  await saved;
+}
+
+for (const layout of layouts) {
+  test('追加画面から候補を再取得し、通信失敗後も絞り込みと有効な選択を維持する (' + layout.id + ')', async t => {
+    const { editor: page, other, plan, testDataDir, errors } = await setup(t, {
+      id: 'manual-refresh', seedActive: true, seedPayment: true,
+    }, layout);
+    await selectPlan(page, plan.id);
+    await page.locator('#add-cases').click();
+    await page.locator('#pick-TC-2').check();
+    await page.locator('#pick-TC-3').check();
+    await page.locator('#category').selectOption('予約');
+    await page.locator('#case-search').fill('予約');
+    const refresh = page.getByRole('button', {name:'候補を再取得', exact:true});
+    const add = page.locator('#add-selected');
+    const check = async n => {
+      assert.equal(await page.locator('#category').inputValue(), '予約');
+      assert.equal(await page.locator('#case-search').inputValue(), '予約');
+      assert.equal(await page.locator('#pick-TC-3').count(), 0);
+      assert.equal(await page.locator('#modal .selection .muted').innerText(), '· 選択 ' + n + '件');
+      assert.equal(await page.locator('#modal .summary').innerText(), '未実施 ＋' + n + '件');
+      assert.equal(await add.innerText(), n + 'ケースを追加');
+    };
+    await page.route('**/api/testing/plans', route => route.fulfill({
+      status:503, json:{error:'store_unavailable'},
+    }), {times:1});
+    await add.click();
+    const retry = page.locator('#modal #retry');
+    await page.locator('#modal #retry:focus').waitFor();
+    await refresh.press('Enter');
+    await page.getByText('候補を再取得しました',{exact:true}).waitFor();
+    await check(2);
+    assert.equal(await retry.isEnabled(), true);
+
+    await returnToDraft(other);
+    // 保存エラーの再試行は、選択が変わるまでは残す。
+    await retry.click();
+    await page.getByText(/追加するケースの状態が変わっています/).waitFor();
+    await page.locator('#modal #retry:focus').waitFor();
+    const url = '**/api/testing/cases';
+    const pending = Promise.withResolvers();
+    await page.route(url, async route => {
+      await pending.promise;
+      await route.fulfill({status:503,json:{error:'store_unavailable'}});
+    }, {times:1});
+    const requested = page.waitForRequest(url);
+    await refresh.click();
+    await requested;
+    assert.equal(await add.isDisabled(), true);
+    assert.equal(await refresh.isDisabled(), true);
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#modal').isVisible(), true);
+    pending.resolve();
+    const failure = page.getByText(/候補を取得できませんでした/);
+    await failure.waitFor();
+    await check(2);
+    assert.equal(await page.locator('#pick-TC-2').isChecked(), true);
+    assert.equal(await retry.isEnabled(), true);
+    await page.locator('#refresh-cases:focus').waitFor();
+    await page.keyboard.press('Enter');
+    await page.locator('#pick-TC-2').waitFor({state:'detached'});
+    await page.locator('#refresh-cases:focus').waitFor();
+    assert.equal(await failure.count(), 0);
+    assert.equal(await retry.count(), 0);
+    await check(1);
+    assert.deepEqual(withStore(testDataDir, s=>s.loadPlans().plans[0]), plan);
+
+    await page.locator('#case-search').fill('');
+    await page.locator('#category').selectOption('');
+    assert.equal(await page.locator('#pick-TC-3').isChecked(), true);
+    await add.click();
+    await page.locator('#modal').waitFor({state:'hidden'});
+    assert.deepEqual(withStore(testDataDir, s=>s.loadPlans().plans[0].caseIds), ['TC-1','TC-3']);
+    assert.deepEqual(errors, []);
+  });
+}
+
+for (const layout of layouts) {
+  test('候補の再取得で無効な選択だけを外す (' + layout.id + ')', async t => {
+    const keepPayment = layout.id === 'wide';
+    const { editor: page, other, plan, errors } = await setup(t, {
+      id: 'refresh-selection', seedActive: true, seedPayment: keepPayment,
+    }, layout);
+    await selectPlan(page, plan.id);
+    await page.locator('#add-cases').click();
+    await page.locator('#pick-TC-2').check();
+    if (keepPayment) {
+      await page.locator('#pick-TC-3').check();
+      await page.locator('#case-search').fill('予約');
+      await page.locator('#pick-TC-3').waitFor({ state: 'detached' });
+    }
+
+    await returnToDraft(other);
+
+    const add = page.locator('#add-selected');
+    if (!keepPayment) {
+      // 再取得前の選択で保存が失敗した場合、無効なケースを再送できないことも確かめる。
+      await add.click();
+      await page.locator('#modal #retry:focus').waitFor();
+    }
+    await page.locator('#plan-activate-case').press('Enter');
+    const dialog = page.locator('#plan-case-modal');
+    await dialog.getByRole('button', { name: /予約を取り消す/ }).waitFor();
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click();
+    // ブラウザーはcloseイベントで候補を描き直す前に、元のボタンへフォーカスを戻すことがある。
+    await page.locator('#pick-TC-2').waitFor({ state: 'detached' });
+    await page.locator('#plan-activate-case:focus').waitFor();
+    const n = keepPayment ? 1 : 0;
+    assert.equal(await page.locator('#modal #retry').count(), 0);
+    assert.equal(await page.locator('#case-picker [data-case]').count(), 0);
+    assert.equal(await page.locator('#modal .selection .muted').innerText(), '· 選択 ' + n + '件');
+    assert.equal(await page.locator('#modal .summary').innerText(), '未実施 ＋' + n + '件');
+    assert.equal(await add.innerText(), n + 'ケースを追加');
+    assert.equal(await add.isDisabled(), !keepPayment);
+    if (keepPayment) {
+      await page.locator('#case-search').fill('');
+      assert.equal(await page.locator('#pick-TC-3').isChecked(), true);
+      assert.equal(await page.locator('#pick-TC-2').count(), 0);
+      await add.click();
+      await page.locator('#modal').waitFor({ state: 'hidden' });
+    }
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('下書きを開き直しても版の解除前の値を読め、同時に保存した別の履歴と区別できる', async t => {
+  const { editor: page, plan, testDataDir, errors } = await setup(t, { id: 'clear-version' }, layouts[0]);
+  await selectPlan(page, plan.id);
+  await setPlanVersion(page, '');
+  await setPlanVersion(page, '1.5.0');
+  await setPlanVersion(page, '2.0.0');
+  await page.locator('#edit-plan').click();
+  await page.locator('#version').fill('');
+  await page.locator('#name').fill('予約アプリの確認（改訂）');
+  await page.locator('#edit-basic').getByRole('button', { name: '保存', exact: true }).click();
+  await page.locator('#edit-basic').waitFor({ state: 'hidden' });
+  const history = () => withStore(testDataDir, store => store.loadPlans().plans[0].history);
+  const original = history();
+  await page.reload();
+  await selectPlan(page, plan.id);
+  await page.locator('details.optional:has(ul.history) > summary').click();
+  const rows = page.locator('.history li');
+  for (const text of ['計画の項目を変更', '対象バージョンを設定：1.5.0', '対象バージョンを変更：1.5.0 → 2.0.0']) {
+    assert.equal(await rows.filter({ hasText: text }).count(), 1);
+  }
+  const cleared = rows.filter({ hasText: '対象バージョンを解除：2.0.0' });
+  await cleared.locator('summary').click();
+  assert.match(await cleared.locator('pre').innerText(), /対象バージョン：2\.0\.0 → —/);
+  assert.deepEqual(history(), original);
+  assert.deepEqual(errors, []);
 });
 
 test('追加の応答切断後にケースを登録しても元の保存を一度だけ再試行する', async t => {
