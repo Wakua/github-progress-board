@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { createProgressServer } from '../server.mjs';
+import { BugStore } from '../server/bug-store.mjs';
 import { TestStore } from '../server/test-store.mjs';
 import { proposal, recordFixture, save, seedCase } from './support/test-plan-fixture.mjs';
 
@@ -86,7 +87,16 @@ async function setup(t, sequence, layout) {
   } finally {
     store.close();
   }
-  server = createProgressServer({ repositories: [], testDataDir, dataDir: path.join(dir, 'bugs') });
+  const dataDir=path.join(dir,'bugs');
+  const options={repositories:[],testDataDir,dataDir,githubRepository:null};
+  if (sequence.report) {
+    new BugStore(dataDir,{initialize:true}).close();
+    const repository='qa-fixture/reservations';
+    options.githubClient={repository,async findIssues(){return [];},
+      async createIssue(title,body){return {number:1,title,body,labels:[],html_url:'https://github.com/'+repository+'/issues/1'};}};
+    options.testBugRepository=repository;
+  }
+  server = createProgressServer(options);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const url = 'http://127.0.0.1:' + server.address().port + '/testing/plans.html';
@@ -273,6 +283,57 @@ for (const unavailable of [false,true]) {
  assert.deepEqual(errors,[]);
 });
 }
+
+test('報告の応答だけが途切れても再取得で対応が分かり、再テスト後も元の記録に戻れる', async t => {
+ const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'report-retest',runPass:true,report:true},layouts[0]);
+ const el=s=>page.locator(s);
+ await el('#plan-'+plan.id).click();
+ await el('#run-TC-1-windows').click();
+ await el('#run-performer').fill('佐藤');
+ await el('.build-option summary').click();
+ await el('#run-build').fill('B-6');
+ await el('#toggle-failure').click();
+ await el('#run-actual').fill('予約が見えない');
+ await el('#record-pass .primary').click();
+ await el('#report-bug').click();
+ assert.equal(await el('#report-failure [name=build]').inputValue(),'B-6');
+ await el('#report-failure [name=title]').fill('予約が一覧に表示されない');
+ const fits=async()=>assert.ok(await el('#modal').evaluate(m=>m.scrollWidth<=m.clientWidth+1));
+ await fits();
+ let sends=0;
+ await page.route('**/plan-results/bug',async route=>{
+  sends++;
+  await route.fetch();
+  await route.abort();
+ });
+ await el('#report-failure [type=submit]').click();
+ await el('#reload-record').waitFor();
+ assert.ok(await el('#report-failure [type=submit]').isHidden());
+ await el('#reload-record').press('Enter');
+ await el('.bug-link').waitFor();
+ assert.equal(await el('#reload-record').count(),0);
+ await el('.bug-link').click();
+ await el('#detail h2').filter({hasText:'予約が一覧に表示されない'}).waitFor();
+ editFirstCase(testDataDir,{title:'変更後の名前',steps:'変更後の手順',expected:'変更後の結果'});
+ await page.getByRole('link',{name:'元のテスト結果'}).click();
+ await el('.record-body-comparison').filter({hasText:'旧本文での結果'}).waitFor();
+ await el('#require-retest').press('Enter');
+ await el('#record-retest').click();
+ const instructions=await el('#modal .run-instructions').innerText();
+ assert.match(instructions,/一覧を開く[\s\S]*登録した内容が見える/);
+ assert.doesNotMatch(instructions,/変更後/);
+ await el('#run-performer').fill('田中');
+ await el('#record-pass .primary').click();
+ await el('.previous-run').waitFor();
+ await page.reload();
+ await el('.previous-run .bug-link').waitFor();
+ assert.match(await el('#modal').innerText(),/Windows 11.*合格[\s\S]*田中[\s\S]*再テスト済み · 不合格[\s\S]*佐藤[\s\S]*予約が見えない/);
+ await fits();
+ await page.keyboard.press('Escape');
+ await el('#result-TC-1-windows:focus').waitFor();
+ assert.equal(sends,1);
+ assert.deepEqual(errors,[]);
+});
 
 test('初回不合格のタイトルと他条件の手順はケース編集後も変わらない', async t => {
  const {editor:page,plan,testDataDir,errors} = await setup(t,{id:'frozen-failure',runPass:true},layouts[0]);
@@ -1367,6 +1428,6 @@ test('記録を見る：保存本文のない旧結果を現行の内容で埋�
  const modal=page.locator('#modal');
  assert.match(await modal.innerText(),/記録時の本文不明/);
  assert.doesNotMatch(await modal.innerText(),/予約を確認|一覧を開く|登録した内容が見える/);
- assert.equal(await modal.locator('#correct-result').count(),0);
+ assert.equal(await modal.locator('#correct-result,#require-retest,#record-retest,#report-bug').count(),0);
  assert.deepEqual(errors,[]);
 });

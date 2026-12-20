@@ -133,7 +133,7 @@ function freezeCase(db, plan, caseId, caseRevision) {
     .run(number(plan.id), number(caseId), JSON.stringify({title,purpose,preconditions,steps,expected,cleanup}));
 }
 
-export function recordTestResult(db, input, status, correcting = false) {
+export function recordTestResult(db, input, status, correcting = false, retesting = false) {
   if (!object(input) || !RESULT_STATES.includes(status) || status === 'Not Run') fail();
   const failed = status === 'Failed';
   if (failed && (!text(input.actual, 20000) || !input.actual.trim())) fail();
@@ -151,8 +151,9 @@ export function recordTestResult(db, input, status, correcting = false) {
   const { planId, caseId, envId, requestId, revision } = input;
   const author = actor.trim();
   const id = number(planId);
-  const operation = correcting ? 'correct:' + status : failed ? 'fail' : status === 'Passed' ? 'pass' : status;
-  const fingerprint = createHash('sha256').update(JSON.stringify([operation, planId, caseId, envId, revision, author, ...Object.values(details)])).digest('hex');
+  if (input.build !== undefined && !text(input.build)) fail();
+  const operation = retesting ? 'retest:' + status : correcting ? 'correct:' + status : failed ? 'fail' : status === 'Passed' ? 'pass' : status;
+  const fingerprint = createHash('sha256').update(JSON.stringify([operation, planId, caseId, envId, revision, author, ...Object.values(details), ...(input.build !== undefined ? [{build:input.build}] : [])])).digest('hex');
   db.exec('BEGIN IMMEDIATE');
   try {
     const plan = loadPlan(db, id);
@@ -166,7 +167,8 @@ export function recordTestResult(db, input, status, correcting = false) {
     if (plan.revision !== revision) fail('plan_conflict', 409, plan);
     if (plan.state !== 'In Progress') fail('plan_closed', 409, plan);
     const before = plan.results.find(unit => unit.caseId === caseId && unit.envId === envId);
-    if (!before || (correcting ? before.status === 'Not Run' : before.status !== 'Not Run')) fail('plan_conflict', 409, plan);
+    if (retesting && !before?.retest) fail('plan_conflict',409,plan);
+    if (!before || (correcting || retesting ? before.status === 'Not Run' : before.status !== 'Not Run')) fail('plan_conflict', 409, plan);
     freezeCase(db, plan, caseId, input.caseRevision);
     if (correcting && before.status === status && before.actual === details.actual && before.comment === details.comment) {
       fail('unchanged_result');
@@ -176,9 +178,13 @@ export function recordTestResult(db, input, status, correcting = false) {
     // 訂正者と訂正時刻は履歴に分け、実施者と実施日時は維持する。
     const performer = correcting ? before.performer : author;
     const date = correcting ? before.date : now;
-    db.prepare(`UPDATE plan_units SET status=?, performed_by=?, performed_at=?, recorded_at=?
-      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(status, performer, date, now, ...keys);
-    if (correcting) {
+    const retest = retesting ? false : before.retest;
+    const source = plan.history.find(h => h.after?.caseId === caseId && h.after.envId === envId && !h.after.retestChanged);
+    if (retesting && !source) fail('case_snapshot_missing',409,plan);
+    const build = correcting ? source?.after.build : input.build?.trim();
+    db.prepare(`UPDATE plan_units SET status=?, retest_required=?, performed_by=?, performed_at=?, recorded_at=?
+      WHERE plan_id=? AND case_id=? AND condition_id=?`).run(status, Number(retest), performer, date, now, ...keys);
+    if (correcting || retesting) {
       db.prepare('DELETE FROM plan_failure_details WHERE plan_id=? AND case_id=? AND condition_id=?').run(...keys);
       db.prepare('DELETE FROM plan_result_notes WHERE plan_id=? AND case_id=? AND condition_id=?').run(...keys);
     }
@@ -186,10 +192,11 @@ export function recordTestResult(db, input, status, correcting = false) {
       .run(...keys, details.actual, details.comment);
     else if (details.comment) db.prepare('INSERT INTO plan_result_notes VALUES(?,?,?,?)').run(...keys, details.comment);
     db.prepare('UPDATE test_plans SET revision=revision+1, updated_at=? WHERE id=?').run(now, id);
-    const after = {caseId, envId, status, retest:before.retest, performer, date, recordedAt:now, ...details};
-    const event = caseId + (correcting ? ' の結果を訂正' : ' の' + statusNames[status] + 'を記録');
+    const after = {caseId, envId, status, retest, performer, date, recordedAt:now, ...details,
+      ...(build ? {build} : {}), ...(retesting ? {retestOf:source.id,retestState:'Not Required'} : {})};
+    const event = caseId + (retesting ? ' の再テストを記録' : correcting ? ' の結果を訂正' : ' の' + statusNames[status] + 'を記録');
     const entry = db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
-      .run(id, now, event, JSON.stringify(before), JSON.stringify(after));
+      .run(id, now, event, JSON.stringify(retesting ? {...before,retest:false,retestState:'Completed'} : before), JSON.stringify(after));
     if (correcting) db.prepare('INSERT INTO plan_corrections VALUES(?,?)').run(entry.lastInsertRowid, author);
     const saved = loadPlan(db, id);
     db.prepare("INSERT INTO plan_receipts VALUES(?,?,?)").run(requestId, fingerprint, JSON.stringify(after));
@@ -199,6 +206,43 @@ export function recordTestResult(db, input, status, correcting = false) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+// 同じ組の最新の結果だけを手動で切り替える。Bugの対応状況は参照しない。
+export function setRetest(db, input) {
+  if (!object(input) || !token(input.requestId) || !token(input.envId) ||
+      !token(input.planId) || !/^TP-[1-9]\d{0,9}$/.test(input.planId) ||
+      !token(input.caseId) || !/^TC-[1-9]\d{0,9}$/.test(input.caseId) ||
+      typeof input.required !== 'boolean' || !Number.isSafeInteger(input.revision)) fail();
+  const {planId, caseId, envId, revision, required, requestId} = input;
+  const id = number(planId);
+  const hash = createHash('sha256').update(JSON.stringify(['require',planId,caseId,envId,revision,required])).digest('hex');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const plan = loadPlan(db,id);
+    if (!plan) fail('plan_deleted',409);
+    const receipt = db.prepare('SELECT fingerprint FROM plan_receipts WHERE request_id=?').get(requestId);
+    if (receipt && receipt.fingerprint !== hash) fail('request_reused',409);
+    if (!receipt) {
+      const row = plan.results.find(r=>r.caseId===caseId && r.envId===envId);
+      if (plan.revision!==revision || !row?.recordedAt || row.retest===required) fail('plan_conflict',409,plan);
+      if (plan.state!=='In Progress') fail('plan_closed',409,plan);
+      if (!plan.caseSnapshots[caseId] || !plan.history.some(h=>h.after?.caseId===caseId && h.after.envId===envId && !h.after.retestChanged)) {
+        fail('case_snapshot_missing',409,plan);
+      }
+      const now = new Date().toISOString();
+      const after = {...row,retest:required,retestChanged:true,retestState:required?'Required':'Not Required'};
+      db.prepare('UPDATE plan_units SET retest_required=? WHERE plan_id=? AND case_id=? AND condition_id=?')
+        .run(Number(required),id,number(caseId),envId);
+      db.prepare('UPDATE test_plans SET revision=revision+1, updated_at=? WHERE id=?').run(now,id);
+      db.prepare('INSERT INTO plan_history(plan_id,at,event,before_json,after_json) VALUES(?,?,?,?,?)')
+        .run(id,now,caseId+(required?' を再テスト対象に追加':' を再テスト対象から除外'),JSON.stringify(row),JSON.stringify(after));
+      db.prepare('INSERT INTO plan_receipts VALUES(?,?,?)').run(requestId,hash,JSON.stringify(after));
+    }
+    const updated = receipt ? plan : loadPlan(db,id);
+    db.exec('COMMIT');
+    return updated;
+  } catch(error) { db.exec('ROLLBACK'); throw error; }
 }
 
 // Imports already have a write transaction. Apply the same revision, result and history checks.

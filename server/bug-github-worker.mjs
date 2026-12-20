@@ -63,6 +63,7 @@ export class GitHubWorker {
     const excerpt=Array.from(report.body).slice(0,14000).join('');
     const body=[this.marker(id),'','# バグ報告','',
       '報告者: '+actor.name,'発生したバージョン: '+(report.version||'未記入'),'受付: '+report.created_at,'',
+      ...(/^test-result-[0-9a-f]{64}$/.test(report.request_id) ? ['[元のテスト結果]('+this.origin+'/testing/plans.html?report='+id+')',''] : []),
       excerpt,excerpt!==report.body?'\n（報告文の抜粋。全文は本ツールの報告詳細で確認する。）':'','',
       '[報告詳細と再現データ]('+this.origin+'/bugs/?report='+id+')',
       '再現データはこのPCの本ツールで取得する。'].join('\n');

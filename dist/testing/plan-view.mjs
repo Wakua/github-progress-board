@@ -5,6 +5,7 @@ import {canExportPlan,exportPlan,planExportUnavailable} from './plan-export.mjs'
 import {mountCaseEditor} from './case-view.mjs';
 import {createCaseRepository} from './repository.mjs';
 import {relatedRequirements,resultBodyState} from './result-context.mjs';
+import {resultEntries,bugForm,reportLink,earlierRecords} from './result-bug.mjs';
 const planRepository=createPlanRepository();
 const session=createPlanSession(planRepository);
 let cases=[],busy=false,loadError=null,saveError=null,retryAction=null;
@@ -228,19 +229,20 @@ function resumeAction(plan,tc) {
  return `<div><small>下書き${missing.length ? ' · '+missing.join('・')+'が未入力' : ''}</small>
    <button type="button" id="resume-${tc.id}" data-resume-case="${tc.id}" aria-label="${esc(tc.title)}の下書きを${label}">${label}</button></div>`;
 }
-function resultButton(r) {
+function resultButton(r,reported) {
  if (!r.recordedAt) return badge(r.status);
  const attr = r.status === 'Failed' ? 'data-failure-case' : 'data-record-case';
- return `<button class="quiet badge ${r.status.replaceAll(' ','')}" ${attr}="${r.caseId}" data-record-env="${esc(r.envId)}">${statusNames[r.status]} · 記録を見る</button>`;
+ return `<button class="quiet badge ${r.status.replaceAll(' ','')}" ${attr}="${r.caseId}" data-record-env="${esc(r.envId)}">${statusNames[r.status]}${reported ? " · バグ報告あり" : ""}${r.retest ? " · 再テスト対象" : ""} · 記録を見る</button>`;
 }
 function detailView(p){
+ const reports = new Set(p.history.filter(h=>h.reportId).map(h=>h.after.caseId+'|'+h.after.envId));
  const summary = planResultSummary(p);
  const c=counts(p),done=['Completed','Archived'].includes(p.state);
  const startError=p.state==='Draft'?(validate({...p,state:'In Progress'}) || (planHasIncompleteCases(p,cases)?planCaseIncomplete:'')):'';
  return `<div class="panel-head"><div><small>${p.id} · ${planVersion(p)}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="edit-plan">編集</button></div></div>
  ${summary?`<div class="summary"><span>${summary.breakdown} <strong>全${summary.total}件</strong></span><span>${done?'計画を完了':'未実施'} <strong>${done?`合格 ${c.Passed}件`:`${summary.remaining}件`}</strong></span></div>${summaryTotals(p)}`:''}
  <div class="section-head"><h3>ケース</h3><button id="add-cases" ${done?'disabled':''}>＋ ケースを追加</button></div>
- ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=executionCase(p,id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${resumeAction(p,tc)}${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? tc.unavailable ? `<span>未実施${tc.status==='Draft'?'':' · '+esc(tc.unavailable)}</span>` : `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : resultButton(r)}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
+ ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=executionCase(p,id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${resumeAction(p,tc)}${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? tc.unavailable ? `<span>未実施${tc.status==='Draft'?'':' · '+esc(tc.unavailable)}</span>` : `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : resultButton(r,reports.has(id+"|"+r.envId))}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
  <div class="section"><div class="section-head"><h3>実施条件 <span class="muted">${p.conditions.length}</span></h3><button id="manage-env" ${done?'disabled':''}>${p.conditions.length?'条件を編集':'＋ 条件を追加'}</button></div>${p.conditions.length?`<p class="muted">${p.conditions.map(envName).map(esc).join(' ／ ')}</p>`:''}</div>
  <details class="optional"><summary>履歴 ${p.history.length}件・実施記録</summary><ul class="history">${p.history.map(h=>`<li><time>${esc(new Date(h.at).toLocaleString('ja-JP'))}</time>${esc(historyTitle(h))}<details><summary>変更内容</summary><pre>${esc(historyDetails(h))}</pre></details></li>`).join('')}</ul><h3>実施者・実施日時</h3>${p.results.map(r=>`<p class="hint">${r.caseId} · ${esc(envName(p.conditions.find(e=>e.id===r.envId)))}：${r.recordedAt===null?'未実施（実施者・日時なし）':`${esc(r.performer)} · ${esc(localTime(r.date))}`}</p>`).join('')}</details>
  <div class="admin">${canDelete(p)?'<button id="delete-plan" class="danger">下書きを削除</button>':`<span class="lock">${p.results.some(r=>r.recordedAt!==null)?'結果を記録した計画は削除できません':'削除できるのは結果のない下書きです'}</span>`}<div class="right">${done?`${p.state==='Completed'?'<button id="archive">保管する</button> <button id="reopen" class="primary">再開する</button>':''}`:`${p.state==='Draft'?`<button id="start-plan" ${startError?'disabled':c['Not Run']?'class="primary"':''}>実施を開始</button>`:''}
@@ -342,6 +344,8 @@ function historyDetails(h){
  if (h.after?.caseId && h.after?.envId) {
   const result = h.after;
   const condition = current()?.conditions.find(env => env.id === result.envId);
+  if (result.retestChanged) return [result.caseId,condition && envName(condition),result.retest?'再テスト対象':'再テスト不要'].join(' · ');
+  if (result.retestOf) return [result.caseId,condition && envName(condition),'再テスト済み　'+verdict(h.before),'今回　'+verdict(result),result.performer].join('\n');
   if (h.corrector) {
    return [result.caseId + ' · ' + (condition ? envName(condition) : result.envId),
      '訂正者　' + h.corrector + ' · ' + localTime(h.at),
@@ -408,7 +412,7 @@ async function syncResultCases(previous, updated) {
  try { cases = await planRepository.loadCases(); return true; }
  catch { return false; } // 本文を取得できないケースは executionCase が入力を止める。
 }
-function openPassDialog(plan, caseId, envId) {
+function openPassDialog(plan, caseId, envId, retesting=false) {
  clearNotice();
  const condition = envName(plan.conditions.find(env => env.id === envId));
  let performer = '';
@@ -422,15 +426,16 @@ function openPassDialog(plan, caseId, envId) {
  }
  function draw(active, id, complete = false) {
   const tc = executionCase(active,id);
-  const nextId = nextCase(active, id);
+  const nextId = !retesting && nextCase(active, id);
   const destination = nextId
     ? `合格後 → ${esc(nextId)}　${esc(executionCase(active,nextId).title)}`
     : '合格後はこのケースに留まります';
   const instructions = instructionFields(tc);
-  modal.innerHTML = `<h2 id="dialog-title" tabindex="-1">${esc(tc.title)}</h2>
+  modal.innerHTML = `<h2 id="dialog-title" tabindex="-1">${retesting?"再テスト · ":""}${esc(tc.title)}</h2>
    <p>${esc(id)} · ${esc(condition)}</p><dl class="run-instructions">${instructions}</dl>
    ${complete ? '<p role="status">合格を保存しました。</p><button data-close>閉じる</button>' :
    `<form id="record-pass"><label>実施者<input id="run-performer" required maxlength="200" value="${esc(performer)}"></label>
+    <details class="build-option"><summary>実施したビルド（任意）</summary><label>対象ビルド<input id="run-build" maxlength="500"></label></details>
     <div class="verdict-options" role="group" aria-label="合格以外の結果">
      <button type="button" id="toggle-failure" data-verdict="Failed" aria-pressed="false">不合格を記録</button>
      ${otherOutcomes.map(s=>`<button type="button" data-verdict="${s}" aria-pressed="false">${statusNames[s]}</button>`).join('')}
@@ -486,7 +491,7 @@ function openPassDialog(plan, caseId, envId) {
    const comment = status !== 'Passed' ? el('run-comment').value.trim() : undefined;
    if (failed && !actual) { actualField.setCustomValidity('実際に起きたことを入力してください。'); actualField.reportValidity(); return; }
    if (!pending || pending.performer !== performer || pending.actual !== actual || pending.comment !== comment) {
-    pending = {status, planId:active.id, caseId:id, envId, performer, actual, comment, caseRevision:tc.revision, revision:active.revision, requestId:crypto.randomUUID()};
+    pending = {status, build:el("run-build").value.trim() || undefined, planId:active.id, caseId:id, envId, performer, actual, comment, caseRevision:tc.revision, revision:active.revision, requestId:crypto.randomUUID()};
    }
    const form = event.currentTarget;
    const request = pending;
@@ -495,13 +500,13 @@ function openPassDialog(plan, caseId, envId) {
    };
    busy = true; clearError(); setBusy();
    try {
-    const updated = await (failed ? planRepository.recordFailure(pending) : status === 'Passed' ? planRepository.recordPass(pending) : planRepository.recordOther(pending));
+    const updated = await (retesting ? planRepository.recordRetest(pending) : failed ? planRepository.recordFailure(pending) : status === 'Passed' ? planRepository.recordPass(pending) : planRepository.recordOther(pending));
     const refreshed = await syncResultCases(active,updated);
     plans = plans.map(item => item.id === updated.id ? updated : item);
     pending = null; retryAction = null;
     render();
     const latest = updated.results.find(r => r.caseId === id && r.envId === envId);
-    if (status !== 'Passed' || latest.status !== status) {
+    if (retesting || status !== 'Passed' || latest.status !== status) {
      dialogTriggerId = recordId(latest);
      showRecord(updated,id,envId);
      return;
@@ -521,7 +526,8 @@ function openPassDialog(plan, caseId, envId) {
    } finally { busy = false; setBusy(); }
   });
  }
- showDialog('結果を入力', '', () => draw(plan, caseId));
+ if (retesting) draw(plan,caseId);
+ else showDialog('結果を入力', '', () => draw(plan, caseId));
 }
 
 function instructionFields(tc) {
@@ -571,11 +577,89 @@ async function loadRelatedRequirements(id,saved) {
  }
 }
 
+function changeRetest(plan,r) {
+ const request = {planId:plan.id,caseId:r.caseId,envId:r.envId,revision:plan.revision,required:!r.retest,requestId:crypto.randomUUID()};
+ const trigger=el('require-retest');
+ const submit = async () => {
+  if (busy || !modal.open || !trigger.isConnected) return;
+  busy=true; clearError(); setBusy();
+  try {
+   const updated=await planRepository.setRetest(request);
+   await syncResultCases(plan,updated);
+   plans=plans.map(item=>item.id===updated.id?updated:item);
+   retryAction=null;
+   render();
+   showRecord(updated,r.caseId,r.envId);
+  } catch(cause) {
+   saveError=resultError(cause,request); retryAction=submit; showError();
+  } finally { busy=false; setBusy(); }
+ };
+ return submit();
+}
+
+function reportFailure(plan,entry) {
+ const {caseId,envId} = entry.after;
+ modal.innerHTML=bugForm(plan,entry,esc);
+ const form=el('report-failure');
+ const message=form.querySelector('[role=alert]');
+ const reload=el('reload-record');
+ const back=el('back-record');
+ back.onclick=()=>showRecord(plan,caseId,envId);
+ reload.onclick=async()=>{
+  if (busy) return;
+  busy=true; setBusy();
+  try {
+   const data=await session.load();
+   const latest=data.plans.find(p=>p.id===plan.id);
+   if (!latest) throw new Error('計画が見つかりません。');
+   if (!latest.history.find(h=>h.id===entry.id)?.reportId) {
+    if (latest.revision!==plan.revision || latest.bugRepository!==plan.bugRepository) {
+     message.textContent='計画または登録先が変更されました。入力を控え、計画を再取得してください。';
+     return;
+    }
+    message.textContent='受付記録がありません。登録先と内容を確認してください。';
+    form.querySelector('[type=submit]').hidden=false;
+    return;
+   }
+   plans=data.plans; cases=data.cases;
+   render(); showRecord(latest,caseId,envId);
+  } catch { message.textContent='受付記録を取得できませんでした。もう一度確認してください。'; }
+  finally { busy=false; setBusy(); }
+ };
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if (busy || form.querySelector('[type=submit]').hidden) return;
+  const fields=Object.fromEntries(new FormData(form));
+  if (!fields.title.trim() || !fields.actual.trim()) {
+   message.hidden=false;message.textContent='タイトルと実際の結果を入力してください。';return;
+  }
+  busy=true; setBusy();
+  try {
+   const updated=await planRepository.reportBug({planId:plan.id,caseId,envId,revision:plan.revision,
+    entryId:entry.id,repository:plan.bugRepository,fields});
+   plans=plans.map(item=>item.id===updated.id?updated:item);
+   render(); showRecord(updated,caseId,envId);
+   notify('バグ報告を受け付けました。登録状況は報告で確認できます。');
+  } catch(cause) {
+   message.hidden=false;
+   message.textContent=cause.code==='invalid_plan'?cause.message:'送信結果を確認してください。'+(cause.code?cause.message:'');
+   if (cause.code!=='invalid_plan') {
+    form.querySelector('[type=submit]').hidden=true;
+    reload.hidden=false; focus('reload-record');
+   }
+  } finally { busy=false; setBusy(); }
+ };
+ form.elements.namedItem('title').focus();
+}
+
 function showRecord(plan,id,envId) {
  clearNotice();
  const r = plan.results.find(row => row.caseId === id && row.envId === envId);
  const condition = envName(plan.conditions.find(env => env.id === envId));
  const title = esc(executionCase(plan,id).title);
+ const entries=resultEntries(plan,r);
+ const latest=entries[0];
+ const currentRun=entries.slice(0,entries.findIndex(h=>!h.corrector)+1);
  const changes = plan.history.filter(h=>h.corrector && h.after.caseId === id && h.after.envId === envId);
  const editable = plan.state === 'In Progress' && plan.caseSnapshots?.[id];
  const content = `<p>${esc(id)} · ${esc(condition)} · ${statusNames[r.status]}</p>
@@ -584,7 +668,16 @@ function showRecord(plan,id,envId) {
    ${r.comment ? `<dt>コメント</dt><dd>${esc(r.comment)}</dd>` : ''}
    <dt>実施者</dt><dd>${esc(r.performer)} · ${esc(localTime(r.date))}</dd>
   </dl>
+  ${latest?.after.build?'<p>対象ビルド　'+esc(latest.after.build)+'</p>':''}
   ${recordContext(plan.caseSnapshots?.[id])}
+  <section class="result-followup">
+   ${reportLink(latest)}
+   ${r.status==='Failed' && latest && !currentRun.some(h=>h.reportId) && plan.caseSnapshots?.[id]
+     ? plan.bugRepository ? '<button id="report-bug">バグを報告</button>' : '<small>バグ報告の登録先が未設定です</small>' : ''}
+   ${editable && latest ? (r.retest?'<button class="primary" id="record-retest">再テストを記録</button>':'')+
+    '<button id="require-retest">'+(r.retest?'再テスト対象から外す':'再テスト対象にする')+'</button>':''}
+  </section>
+  ${earlierRecords(entries,esc,localTime)}
   ${changes.length ? `<section id="result-history"><h3>訂正履歴</h3>
    ${changes.map(h=>`<article><small>${esc(localTime(h.at))} · 訂正者 ${esc(h.corrector)}</small>
    <p>訂正前　${esc(verdict(h.before))}</p><p>訂正後　${esc(verdict(h.after))}</p></article>`).join('')}</section>` : ''}
@@ -598,6 +691,10 @@ function showRecord(plan,id,envId) {
   modal.querySelector('[data-close]').onclick = () => modal.close();
  }
  loadRelatedRequirements(id,plan.caseSnapshots?.[id]);
+ on('report-bug','click',()=>reportFailure(plan,latest));
+ on('require-retest','click',()=>changeRetest(plan,r));
+ on('record-retest','click',()=>openPassDialog(plan,id,envId,true));
+ for (const link of modal.querySelectorAll('.bug-link')) link.onclick=e=>{if(!e.ctrlKey&&!e.metaKey&&!e.shiftKey)modal.close();};
  on('correct-result','click',()=>editResult(plan,r,condition));
  focus('dialog-title');
 }
@@ -806,4 +903,15 @@ if (requirementId) {
  point.textContent = '点検していた要求に戻る';
  document.querySelector('.plan-navigation').prepend(point);
 }
-load(params.get('plan'));
+load(params.get('plan')).then(()=>{
+ const reportId=params.get('report');
+ if (!reportId) return;
+ const plan=plans.find(item=>item.history.some(h=>h.reportId===reportId));
+ if (!plan) { notify('このバグ報告の元の結果が見つかりません。'); return; }
+ const source=plan.history.find(h=>h.reportId===reportId).after;
+ openPlan(plan.id);
+ showRecord(plan,source.caseId,source.envId);
+ // 報告から直接開いたときも、閉じたら現在の判定のボタンに戻す。
+ dialogTriggerId=recordId(plan.results.find(r=>r.caseId===source.caseId && r.envId===source.envId));
+ focus('report-'+reportId);
+});

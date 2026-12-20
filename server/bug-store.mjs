@@ -251,7 +251,7 @@ export class BugStore {
       id:event.id,kind:event.kind,fromStatus:event.from_status,toStatus:event.to_status,targetVersion:event.target_version,
       version:event.version,result:event.result,matchesTarget:event.matches_target===null?null:Boolean(event.matches_target),note:event.note,at:event.created_at,actorName:event.actor_name
     }));
-    return { ...this.summary(row,actor), body: row.body, attachments: attachments.map(item => ({ ...item, addedAt: item.created_at })),history,confirmations:history.filter(event=>event.kind==='confirmation') };
+    return { ...this.summary(row,actor), ...(/^test-result-[0-9a-f]{64}$/.test(row.request_id)?{fromTest:true}:{}), body: row.body, attachments: attachments.map(item => ({ ...item, addedAt: item.created_at })),history,confirmations:history.filter(event=>event.kind==='confirmation') };
   }
   createReport(actor, input) {
     if (actor.role !== 'tester'&&!actor.shared) throw new BugError(403, '報告を作成できる利用者として操作してください。');

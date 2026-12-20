@@ -117,6 +117,7 @@ export async function handleBugApi(request,response,store,pathname,worker) {
       else if (request.method === 'POST') {
         const input = await readJson(request);
         store.assertActive(actor);
+        if (typeof input.requestId==='string' && input.requestId.startsWith('test-result-')) throw new BugError(400,'受付キーを確認してください。');
         const report=store.createReport(actor,input);worker?.wake();sendJson(response,201,{report});
       } else throw new BugError(405,'この操作は利用できません。');
       return true;
