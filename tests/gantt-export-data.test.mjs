@@ -18,10 +18,11 @@ test('リリースと計算に必要な前提を渡し、無関係な作業を�
   const groups = releaseGoalGroups(milestone, result.tasks, input.issues);
   const selected = githubPlan(snapshot).releases.find(release => release.number === 3);
   const tasksByKey = new Map(selected.tasks.map(task => [task.item.url.toLowerCase(), task]));
+  const fold = { collapsed: true, parents: new Set([key(300), key(41)]) };
 
-  const exported = exportData(input, result, milestone, {
-    groups, tasksByKey, fold: { parents: new Set() },
-  });
+  const exported = exportData(input, result, milestone, { groups, tasksByKey, fold });
+  assert.deepEqual(exported.options.fold, { collapsed: true, parents: [key(300)] });
+  assert.deepEqual([...fold.parents], [key(300), key(41)]);
   assert.equal(exported.milestone.title, '音源納品');
   const issues = new Map(exported.input.issues.map(issue => [issue.key, issue]));
   for (const number of [11, 21, 23, 31, 32, 35]) assert.ok(issues.has(key(number)));
@@ -80,6 +81,59 @@ test('選んだ作業の先にある別リリースの後続を、2段先まで�
   assert.ok(edges.some(([from, to]) => from === key(31) && to === key(35)));
   assert.equal(issues.has(key(32)), false);
 });
+
+for (const diagnosticNeedsOtherRelease of [false, true]) {
+  const relation = diagnosticNeedsOtherRelease ? '前提' : '後続';
+  test('診断から開けない別リリースの' + relation + 'と収録範囲外の親を保存しない', () => {
+    const snapshot = ganttSnapshot('collapse');
+    const key = number => snapshot.repositoryUrl + '/issues/' + number;
+    const schedule = snapshot.planning.schedule.issues;
+    const diagnosticKeys = [201, 202, 210, 301].map(key);
+    for (const issue of schedule) {
+      if (diagnosticKeys.includes(issue.key)) {
+        issue.children = { keys: [], totalCount: 0, complete: false, problem: 'failed' };
+      }
+    }
+    if (diagnosticNeedsOtherRelease) {
+      const work = snapshot.items.find(issue => issue.number === 401);
+      schedule.find(issue => issue.key === key(201)).blockedBy = {
+        keys: [key(401)], totalCount: 1, complete: true, problem: null,
+      };
+      schedule.find(issue => issue.key === key(401)).blockedBy = {
+        keys: [], totalCount: 0, complete: true, problem: null,
+      };
+      snapshot.planning.issues.find(issue => issue.number === 201).blockedBy = [
+        { number: work.number, url: work.url, title: work.title, state: work.state, spec: false },
+      ];
+      snapshot.planning.issues.find(issue => issue.number === 401).blockedBy = [];
+    }
+    const { input, result } = releaseGanttModel(snapshot, {
+      selectedProjectId: 'sample-project', baseDate: '2026-11-02',
+    });
+    const milestone = result.milestones.find(item => item.key.endsWith('/1'));
+    const groups = releaseGoalGroups(milestone, result.tasks, input.issues);
+    assert.deepEqual(milestone.taskKeys, []);
+    assert.deepEqual(groups, []);
+    const [prerequisite, successor] = diagnosticNeedsOtherRelease ? [401, 201] : [201, 401];
+    assert.ok(input.issues.find(issue => issue.key === key(successor)).blockedBy.keys.includes(key(prerequisite)));
+    assert.equal(input.issues.find(issue => issue.key === key(201)).parent.value, key(200));
+
+    const fold = { collapsed: false, parents: new Set([key(200), key(300)]) };
+    const exported = exportData(input, result, milestone, { groups, tasksByKey: new Map(), fold });
+    assert.deepEqual(exported.options.fold, { collapsed: false, parents: [] });
+    assert.deepEqual([...fold.parents], [key(200), key(300)]);
+    assert.deepEqual(exported.input.issues.map(issue => issue.key).sort(), diagnosticKeys);
+    assert.deepEqual(exported.result.diagnostics.map(item => item.key).sort(), diagnosticKeys);
+    assert.deepEqual(exported.result.tasks, []);
+    assert.deepEqual(exported.input.milestones.map(release => release.title), ['リリースA']);
+    const payload = JSON.stringify(exported);
+    assert.equal(payload.includes(key(401)), false, '別リリースの前提・後続のURLを含めない');
+    assert.equal(payload.includes('稼働確認'), false);
+    for (const parentNumber of [200, 300]) {
+      assert.equal(payload.includes(key(parentNumber)), false, '収録範囲外の親のURLを含めない');
+    }
+  });
+}
 
 const leaf = key => ({ key, task: { key } });
 const alpha = leaf('alpha');

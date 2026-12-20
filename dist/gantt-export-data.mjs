@@ -36,12 +36,34 @@ export function exportData(input, result, milestone, options) {
   }) : [];
   for (const key of keys) for (const neighbor of related.get(key) ?? []) keys.add(neighbor);
 
+  // A diagnosis can open the affected issue without exposing its dependency graph.
+  const diagnosisOnly = new Set();
+  if (!groups.length) {
+    const diagnostics = new Set(milestone.diagnosticIds);
+    for (const item of result.diagnostics) {
+      if (diagnostics.has(item.id) && !keys.has(item.key)) diagnosisOnly.add(item.key);
+    }
+    for (const key of diagnosisOnly) keys.add(key);
+  }
+
   const { baseDate, fetchedAt } = input;
-  const issues = input.issues.filter(issue => keys.has(issue.key)).map(issue => ({
-    ...issue,
-    projects: [],
-    children: { ...issue.children, keys: issue.children.keys.filter(key => keys.has(key)) },
-  }));
+  const issues = input.issues.filter(issue => keys.has(issue.key)).map(issue => {
+    const saved = {
+      ...issue,
+      projects: [],
+      children: { ...issue.children, keys: issue.children.keys.filter(key => keys.has(key)) },
+    };
+    if (diagnosisOnly.has(issue.key)) {
+      const { parent, blockedBy } = issue;
+      if (parent.value && !keys.has(parent.value)) saved.parent = { value: null, problem: 'not-fetched' };
+      const prerequisites = blockedBy.keys.filter(key => keys.has(key));
+      saved.blockedBy = {
+        ...blockedBy, keys: prerequisites,
+        complete: blockedBy.complete && prerequisites.length === blockedBy.keys.length,
+      };
+    }
+    return saved;
+  });
   const milestones = input.milestones.map(({ key, title, tasks }) => ({
     key, title, tasks: { keys: tasks.keys.filter(key => keys.has(key)) },
   })).filter(release => release.key === milestone.key || release.tasks.keys.length);
@@ -69,7 +91,7 @@ export function exportData(input, result, milestone, options) {
       arrowId: 'export-gantt-arrow',
       groups, scale, allAcceptancePending,
       releaseSummary: summary,
-      fold: { collapsed: fold.collapsed, parents: [...fold.parents] },
+      fold: { collapsed: fold.collapsed, parents: [...fold.parents].filter(key => rows.has(key)) },
       taskCounts: [...tasksByKey].filter(([key]) => rows.has(key)).map(([key, task]) => {
         const { state, notPlanned, acceptancePending } = task.item;
         return [key, { item: { state, notPlanned, acceptancePending }, projects: task.projects.map(({ status }) => ({ status })) }];

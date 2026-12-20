@@ -130,7 +130,8 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const crossRelease = name === 'audio-plan-cross-release' || closedDelivery;
   const ruler = name === 'audio-plan-ruler';
   const isAudioPlan = ruler || name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
-  const input = ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[name].input);
+  const sampleName = { diagnostics: 'basic', 'owner-gaps': 'overlap' }[name] ?? name;
+  const input = ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[sampleName].input);
   if (closedDelivery) input.milestones[2].state = 'closed';
   if (ruler) input.milestones.find(m => m.title === '音源納品').dueDate = null;
   const updatedAt = '2026-10-30T00:00:00Z';
@@ -162,6 +163,17 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
         blockedBy:i.blockedBy.keys.map(k=>({...ref(k),title:input.issues.find(x=>x.key===k)?.title||k,state:input.issues.find(x=>x.key===k)?.state.value||'open',spec:false})),pullRequests:[],spec:false})),
       milestones:input.milestones.map(m=>({number:Number(m.key.split('/').at(-1)),url:m.key,title:m.title,description:null,state:m.state,dueOn:m.dueDate?m.dueDate+'T00:00:00Z':null,updatedAt,closedAt:m.state==='closed'?updatedAt:null})),
       schedule:{schemaVersion:1,sourceUrl:'https://api.github.com/graphql',issues:rows} }};
+  if (name === 'diagnostics') {
+    for (const issue of snapshot.planning.schedule.issues.filter(row => row.children.totalCount === 0)) {
+      issue.children = { keys: [], totalCount: 0, complete: false, problem: 'failed' };
+    }
+  }
+  if (name === 'owner-gaps') {
+    snapshot.planning.issues.find(issue => issue.number === 202).projects[0].owner = null;
+    snapshot.planning.schedule.issues.find(issue => issue.key.endsWith('/202')).projects[0].owner.value = null;
+    snapshot.planning.issues.find(issue => issue.number === 210).projects = [];
+    snapshot.planning.schedule.issues.find(issue => issue.key.endsWith('/210')).projects = [];
+  }
   if (name === 'phase-review') {
     snapshot.planning.issues.find(issue => issue.number === 509).projects = [];
     snapshot.planning.schedule.issues.find(issue => issue.key.endsWith('/509')).projects = [];
