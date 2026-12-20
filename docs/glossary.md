@@ -9,7 +9,7 @@
 | 確認待ち | 手動の作業で成果を確認する | 作業の状態「確認待ち」 | [`statusLabel`](../dist/engine.mjs) の `review` | [自分の作業と要対応](specification.md#自分の作業と要対応) |
 | 承認待ちのPR | 承認待ちの件数を上限と比べる | 「承認待ちのPR」 | [`approvalQueue`](../dist/github-snapshot.mjs)（`state` が `open` で `draft` が `false`） | [承認待ちのPR](specification.md#承認待ちのpr) |
 | 確認待ち（GitHubの作業区分） | 作業に紐づくReadyのPRを探す | 「自分の作業」の「確認待ち」、理由「承認待ちのPR #12」 | [`githubWorkCategory`](../dist/github-work.mjs) の `group` が `review` | [GitHubから表示する計画](specification.md#githubから表示する計画) |
-| 受入待ち | 利用者が公開版で要求を確かめる | 要求のIssue本文に独立した1行 `受入: 確認待ち`、画面では「受入待ち」 | [`issueAcceptancePending`](../dist/release-lifecycle.mjs)、`acceptancePending` | [公開版と進捗画面の記録](development.md#公開版と進捗画面の記録) |
+| 受入待ち | 利用者が公開版で要求を確かめる | 要求のIssue本文に独立した1行 `受入: 確認待ち`、画面では「受入待ち」 | [`issueAcceptanceRecord`](../dist/release-lifecycle.mjs)、`acceptancePending`、`acceptanceReleaseUrl` | [公開版と進捗画面の記録](development.md#公開版と進捗画面の記録) |
 
 手動の作業では状態を、GitHubの作業では理由のPR番号を手掛かりにする。
 それでも成果の確認とPRの承認を取り違える場合は、表示名の変更を検討する。
@@ -17,7 +17,7 @@
 「確認待ち」の作業件数と承認待ちのPR件数は一致するとは限らない。
 たとえば、作業が「要対応」なら、承認待ちのPRがあっても「確認待ち」には並ばない。
 
-要求のIssueとリリース一覧で受入待ちが異なる場合は、[記録先と集計範囲](development.md#公開版と進捗画面の記録)を確認する。
+リリース一覧は公開版ごとに受入待ちの要求を数える。詳しくは[記録先と集計範囲](development.md#公開版と進捗画面の記録)を確認する。
 Milestoneの説明の `受入: 確認中` は、リリース全体の「受入確認中」を示す（[`releaseLifecycle`](../dist/release-lifecycle.mjs)）。
 
 ## Issueの役割と親子関係

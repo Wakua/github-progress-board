@@ -5,29 +5,32 @@ import { mountFilteredGantt } from './gantt-filter-view.mjs';
 import { addGanttExport } from './gantt-export.mjs';
 import { githubPlan, milestoneSources } from './github-planning.mjs';
 import { releaseLifecycle } from './release-lifecycle.mjs';
+import { releaseAcceptance } from './release-acceptance.mjs';
 import { releaseTaskCounts } from './release-task-counts.mjs';
 import { itemButton } from './github-planning-view.mjs';
 import { releaseSummaries } from './release.mjs';
 import { todayInTokyo } from './engine.mjs';
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 
-function taskCountsMarkup(release, expanded) {
+function taskCountsMarkup(release, acceptance, expanded) {
   const counts = releaseTaskCounts(release.tasks);
-  const labels = [['done','完了'],['cancelled','取り下げ'],['ended','終了'],['open','未完了']];
-  const parts = labels.filter(([key]) => counts[key].length)
-    .map(([key,label]) => '<span>'+label+' '+counts[key].length+'件</span>');
-  if (counts.pending.length) {
-    const rows = counts.pending.map(task => '<li>'+itemButton(task)+'</li>').join('');
-    parts.push('<details data-pending-release="'+esc(release.url)+'"'+(expanded.has(release.url) ? ' open' : '')+'><summary>受入待ち '+counts.pending.length+'件</summary><ul>'+rows+'</ul></details>');
+  const labels = [[counts.done.length,'完了'],[counts.cancelled.length,'取り下げ'],
+    [counts.ended.length,'終了'],[counts.open.length + counts.pending.length,'未完了']];
+  const parts = labels.filter(([count]) => count).map(([count,label]) => '<span>'+label+' '+count+'件</span>');
+  if (acceptance.requirements.length) {
+    const rows = acceptance.requirements.map(({item}) =>
+      '<li><a href="'+esc(item.url)+'">#'+item.number+' '+esc(item.title)+'</a></li>').join('');
+    parts.push('<details data-pending-release="'+esc(release.url)+'"'+(expanded.has(release.url) ? ' open' : '')+
+      '><summary>受入待ち '+acceptance.requirements.length+'件</summary><ul>'+rows+'</ul></details>');
   }
-  if (!release.tasks.length) parts.push('<span>作業0件</span>');
-  if (counts.pendingUnfetched) parts.push('<span class="muted">受入待ち未取得</span>');
+  if (!release.tasks.length) parts.unshift('<span>作業0件</span>');
+  if (acceptance.unfetched) parts.push('<span class="muted">受入待ち未取得</span>');
   return '<div class="release-task-counts" aria-label="作業の内訳">'+parts.join('')+'</div>';
 }
 
-function releaseList(milestones, selectedUrl, expanded) {
+function releaseList(plan, repositoryUrl, selectedUrl, expanded) {
   const groups = [[], []];
-  for (const m of milestones) {
+  for (const m of plan.releases) {
     const { accepted, label, published } = releaseLifecycle(m);
     const due = m.dueOn ? `期日 <time datetime="${esc(m.dueOn.slice(0,10))}">${esc(m.dueOn.slice(0,10).replaceAll('-', '/'))}</time>` : '期日未設定';
     const version = published ? `<a href="${esc(published.url)}">${esc(published.tag)} 公開済み</a>` : '';
@@ -35,7 +38,7 @@ function releaseList(milestones, selectedUrl, expanded) {
       <button type="button" class="release-choose" data-release="${esc(m.url)}" aria-pressed="${m.url === selectedUrl}" aria-label="${esc(m.title)}の詳細">${esc(m.title)}</button>
       <span class="badge ${accepted ? 'done' : 'review'}">${esc(label)}</span>
       <span class="release-facts">${due}${version ? ' · ' + version : ''}</span>
-      ${taskCountsMarkup(m, expanded)}
+      ${taskCountsMarkup(m, releaseAcceptance(plan.issues, published, repositoryUrl), expanded)}
     </li>`);
   }
   return `<div class="release-list">${groups.map((rows, index) => {
@@ -119,7 +122,7 @@ export function createReleaseGantt(root) {
         return;
       }
     } else {
-      root.insertAdjacentHTML('beforeend', releaseList(milestones, selection.release, selection.expandedPending));
+      root.insertAdjacentHTML('beforeend', releaseList(plan, snapshot.repositoryUrl, selection.release, selection.expandedPending));
       const list = root.querySelector('.release-list');
       for (const details of list.querySelectorAll('details[data-pending-release]')) details.ontoggle = () => {
         if (!details.isConnected) return;
