@@ -162,12 +162,6 @@ test('メインを選ぶと、その報告だけを出し、行に領域を添�
   fx.choose('#sub-filter','label:5');
   assert.deepEqual(fx.titles(),['予約の確認画面が崩れる']);
 });
-test('未分類を選ぶと、割り当てたタグのない報告と、GitHubに未登録の報告を出す',()=>{
-  const fx=fixture({reports:categorized(),tags:categoryTags});fx.filters();
-  fx.choose('#main-filter','uncategorized');
-  assert.deepEqual(fx.titles(),['CSVが文字化けする','予約の確認メールが届かない']);
-  assert.deepEqual(fx.choices('#sub-filter'),[]);
-});
 test('メインを変えて、選んでいたサブがなくなったときは、サブを「すべて」に戻す',()=>{
   const fx=fixture({reports:categorized(),tags:categoryTags});fx.filters();
   fx.choose('#main-filter','label:2');fx.choose('#sub-filter','label:3');

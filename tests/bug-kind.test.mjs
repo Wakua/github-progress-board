@@ -90,6 +90,12 @@ test('a stale revision, an invalid body and an unknown report are rejected witho
     rejects400(()=>fx.store.setKind(fx.actor,report.id,input),JSON.stringify(input));
   assert.throws(()=>fx.store.setKind(fx.actor,'00000000-0000-0000-0000-000000000000',{kind:'request',revision:1}),error=>error.status===404);
   assert.equal(fx.store.getReport(fx.actor,report.id).kind,'bug');assert.equal(fx.store.getReport(fx.actor,report.id).revision,report.revision);
+
+  const updated=fx.store.setKind(fx.actor,report.id,{kind:'question',revision:report.revision});
+  assert.throws(()=>fx.store.setKind(fx.actor,report.id,{kind:'bug',revision:report.revision}),error=>error.status===409);
+  const saved=fx.store.getReport(fx.actor,report.id);
+  assert.equal(saved.kind,'question');
+  assert.equal(saved.revision,updated.revision);
 });
 test('changing the kind leaves the body, status, history, categories and registration as they were',t=>{
   const fx=fixture(t);const report=fx.create();
@@ -145,12 +151,9 @@ test('the API accepts the kind when a report is created and when it is changed, 
     const changed=await post('reports/'+report.id+'/kind',{kind:'question',revision:report.revision});
     assert.equal(changed.status,200);const updated=(await changed.json()).report;assert.equal(updated.kind,'question');
     assert.equal((await (await fetch(base+'reports/'+report.id)).json()).report.kind,'question');
-    assert.equal((await post('reports/'+report.id+'/kind',{kind:'bug',revision:report.revision})).status,409);
-    assert.equal((await post('reports/'+report.id+'/kind',{kind:'issue',revision:updated.revision})).status,400);
     assert.equal((await post('reports/'+report.id+'/kind','x',{'Content-Type':'text/plain'})).status,415);
     assert.equal((await post('reports/'+report.id+'/kind','{',{'Content-Type':'application/json'})).status,400);
     assert.equal((await fetch(base+'reports/'+report.id+'/kind')).status,404);
-    assert.equal((await post('reports/00000000-0000-0000-0000-000000000000/kind',{kind:'bug',revision:1})).status,404);
     assert.equal((await fetch(base+'reports/'+report.id+'/kind',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://evil.example'},body:'{}'})).status,403);
   } finally {await server.bugWorker?.stop();await new Promise(resolve=>server.close(resolve));await server.bugClosed;}
 });
