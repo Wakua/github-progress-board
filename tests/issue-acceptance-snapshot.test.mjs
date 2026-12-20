@@ -96,7 +96,18 @@ test('旧snapshotの未取得を保ち、不正な受入値・終了理由とPR�
     const bad=structuredClone(copy);bad.items[0].notPlanned=value;
     assert.throws(()=>validateSnapshot(bad),/終了理由/);
   }
-  for(const field of ['acceptancePending','notPlanned']){
+  const releaseUrl=repositoryUrl+'/releases/tag/v0.10.0';
+  const pending=buildSnapshot(incoming({body:'受入: 確認待ち\n公開版: '+releaseUrl}));
+  const required=pending.items.find(item=>item.kind==='issue');
+  assert.equal(required.acceptanceReleaseUrl,releaseUrl);
+  for(const value of [true, {}, 'https://github.com/example/other/releases/tag/v0.10.0']){
+    const invalid=structuredClone(pending);
+    invalid.items.find(item=>item.kind==='issue').acceptanceReleaseUrl=value;
+    assert.throws(()=>validateSnapshot(invalid),/受入対象の公開版/);
+  }
+  required.acceptancePending=false;
+  assert.throws(()=>validateSnapshot(pending),/受入対象の公開版/);
+  for(const field of ['acceptancePending','acceptanceReleaseUrl','notPlanned']){
     const bad=structuredClone(copy);bad.items[1][field]=true;
     assert.throws(()=>validateSnapshot(bad),/項目・形式/);
   }

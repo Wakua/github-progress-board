@@ -55,15 +55,23 @@ function records(description) {
   return fields;
 }
 
+const isPending = acceptance => acceptance.length === 1 && acceptance[0] === '確認待ち';
+
 export function issueAcceptancePending(body) {
-  if (!body?.includes('受入:')) return false;
-  const acceptance = records(body).受入;
-  return acceptance.length === 1 && acceptance[0] === '確認待ち';
+  return Boolean(body?.includes('受入:') && isPending(records(body).受入));
 }
 
-function sameRepositoryRelease(value, milestoneUrl) {
-  if (!value) return null;
-  const repository = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/milestone\/[1-9]\d*$/i.exec(milestoneUrl)?.[1];
+export function issueAcceptanceRecord(body, repositoryUrl) {
+  if (!body?.includes('受入:')) return { acceptancePending:false, acceptanceReleaseUrl:null };
+  const { 受入: acceptance, 公開版: releases } = records(body);
+  const acceptancePending = isPending(acceptance);
+  const published = acceptancePending && releases.length === 1 ? repositoryRelease(releases[0], repositoryUrl) : null;
+  return { acceptancePending, acceptanceReleaseUrl:published?.url ?? null };
+}
+
+export function repositoryRelease(value, repositoryUrl) {
+  if (typeof value !== 'string') return null;
+  const repository = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)$/i.exec(repositoryUrl)?.[1];
   const release = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/tag\/([^\s?#\\<>"\x60]+)$/.exec(value);
   if (!repository || !release || release[1].toLowerCase() !== repository.toLowerCase()) return null;
   let tag;
@@ -79,5 +87,5 @@ export function releaseLifecycle(milestone) {
   const record = acceptance.length === 1 ? acceptance[0] : null;
   const accepted = record === '済';
   return { accepted, label: accepted ? '受入済み' : record === '確認中' ? '受入確認中' : '受入未記録',
-    published: releases.length === 1 ? sameRepositoryRelease(releases[0], milestone.url) : null };
+    published: releases.length === 1 ? repositoryRelease(releases[0], milestone.url.replace(/\/milestone\/[1-9]\d*$/i, '')) : null };
 }
