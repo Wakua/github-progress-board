@@ -492,6 +492,7 @@ for (const layout of layouts) {
   await modal.getByRole('button',{name:'閉じる'}).waitFor();
   await editor.reload();
   await editor.locator('#plan-'+plan.id).click();
+  await editor.locator('#plan-title:focus').waitFor({state:'attached'});
   await editor.locator('#failure-'+first+'-windows').press('Enter');
   assert.ok(await modal.getByText('保存後も予約が表示されない',{exact:true}).isVisible());
   assert.ok(await modal.getByText('予約番号は発行済み',{exact:true}).isVisible());
