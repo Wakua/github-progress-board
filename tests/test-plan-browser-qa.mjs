@@ -75,6 +75,7 @@ async function setup(t, sequence, layout) {
     const cases = [seedCase(store)];
     if (sequence.runPass) cases.push(seedCase(store, '予約を取り消す'));
     const setupPlan = proposal(store, cases);
+    if(sequence.version)setupPlan.version=sequence.version;
     if (sequence.runPass) setupPlan.conditions.push({id:'ios',os:'iOS',version:'18',model:'iPhone'});
     if (!sequence.empty) plan = save(store, setupPlan);
     if (sequence.runPass) plan = save(store, {...plan, state:'In Progress'});
@@ -332,6 +333,34 @@ test('報告の応答だけが途切れても再取得で対応が分かり、�
  await page.keyboard.press('Escape');
  await el('#result-TC-1-windows:focus').waitFor();
  assert.equal(sends,1);
+ assert.deepEqual(errors,[]);
+});
+
+test('報告の対象バージョンは201文字を切り捨てず、200文字に直してから送信できる',async t=>{
+ const version='a'.repeat(200)+'末';
+ const {editor:page,plan,errors}=await setup(t,{id:'report-version',version,runPass:true,report:true},layouts[0]);
+ const el=s=>page.locator(s);
+ await el('#plan-'+plan.id).click();
+ await el('#run-TC-1-windows').click();
+ await el('#run-performer').fill('佐藤');
+ await el('#toggle-failure').click();
+ await el('#run-actual').fill('予約が見えない');
+ await el('#record-pass .primary').click();
+ await el('#report-bug').click();
+ const field=el('#report-failure [name=version]');
+ const sent=[];
+ page.on('request',r=>{if(r.url().endsWith('/plan-results/bug'))sent.push(r.postDataJSON().fields.version);});
+ assert.equal(await field.inputValue(),version);
+ const submit=el('#report-failure [type=submit]');
+ await submit.click();
+ assert.match(await el('#report-failure').innerText(),/対象バージョン.*200文字/);
+ assert.equal(await field.inputValue(),version);
+ assert.equal(await field.evaluate(e=>e===document.activeElement),true);
+ assert.deepEqual(sent,[]);
+ await field.fill(version.slice(0,200));
+ await submit.click();
+ await el('.bug-link').waitFor();
+ assert.deepEqual(sent,[version.slice(0,200)]);
  assert.deepEqual(errors,[]);
 });
 
@@ -1280,7 +1309,11 @@ for (const layout of layouts) {
   await other.locator('#corrector').fill('鈴木');
   await other.locator('#correction-form .primary').click();
   await other.locator('#result-history').waitFor();
+  await other.locator('#require-retest').click();
+  await other.locator('#record-retest').waitFor();
   const first=read();
+  assert.equal(first.history[0].after.retestChanged,true);
+  const correctedAt=await editor.evaluate(at=>new Date(at).toLocaleString('ja-JP'),first.history[1].at);
   await editor.locator('#correction-form .primary').click();
   const comparison=editor.locator('#modal .global-error pre');
   await comparison.waitFor();
@@ -1288,6 +1321,7 @@ for (const layout of layouts) {
   assert.match(content,/TC-1.*Windows 11/);
   assert.match(content,blocked?/保留/:/不合格[\s\S]*実際の結果.*他の担当の観察/);
   assert.match(content,/相手のメモ <b>確認中<\/b>[\s\S]*訂正者.*鈴木/);
+  assert.ok(content.includes('訂正者　鈴木 · '+correctedAt));
   assert.doesNotMatch(content,/元の結果|別ケース|別条件|iOS|TC-2/);
   assert.equal(await comparison.locator('b').count(),0);
   assert.equal(await editor.locator('#correction-status').inputValue(),'Failed');

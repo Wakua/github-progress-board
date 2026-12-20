@@ -360,7 +360,10 @@ Failed の結果から、Bug Issueを作成できる。
 
 バグ管理の登録処理と登録先を使う。
 テスト結果からの送信には、起動時の `TEST_BUG_REPOSITORY` と[バグ報告の登録先](bug-reporting.md#初期設定)が同じであることが必要になる。
+どちらにも `owner/repository` または `https://github.com/owner/repository` を指定できる。
 登録先は利用者が許可した範囲だけを指定する。
+報告の対象バージョンが[報告の上限](bug-reporting-api.md#報告のjson)を超えるときは、元の値を表示し、送信前に報告用の表記を短くするよう促す。
+計画の対象バージョンは変わらない。
 登録先を指定しなくてもテスト結果の保存と再テストはできる。
 検証には[架空環境](verification/173-bug-retest.md)を使う。
 

@@ -276,7 +276,7 @@ function savedContent(latest, target) {
  const env = latest.id === planId && latest.conditions.find(item => item.id === envId);
  if (!result || !env) return '<p>このケースと実施条件の記録は見つかりません。</p>';
  // 履歴は新しい順。別条件の記録や訂正前の値は混ぜない。
- const entry = latest.history?.find(h=>sameUnit(h.after));
+ const entry = latest.history?.find(h=>sameUnit(h.after) && !h.after.retestChanged);
  const lines = [
   caseId + ' · ' + envName(env) + ' · ' + statusNames[result.status],
   result.actual && '実際の結果　' + result.actual,
@@ -601,7 +601,17 @@ function reportFailure(plan,entry) {
  const {caseId,envId} = entry.after;
  modal.innerHTML=bugForm(plan,entry,esc);
  const form=el('report-failure');
- const message=form.querySelector('[role=alert]');
+ const message=form.querySelector('p[role=alert]');
+ const version=form.elements.namedItem('version');
+ const limit=el('report-version-limit');
+ function checkVersion() {
+  const tooLong=version.value.length>version.maxLength;
+  limit.hidden=!tooLong;
+  version.setAttribute('aria-invalid',String(tooLong));
+  return !tooLong;
+ }
+ version.oninput=checkVersion;
+ checkVersion();
  const reload=el('reload-record');
  const back=el('back-record');
  back.onclick=()=>showRecord(plan,caseId,envId);
@@ -629,6 +639,7 @@ function reportFailure(plan,entry) {
  form.onsubmit=async event=>{
   event.preventDefault();
   if (busy || form.querySelector('[type=submit]').hidden) return;
+  if (!checkVersion()) {version.focus();return;}
   const fields=Object.fromEntries(new FormData(form));
   if (!fields.title.trim() || !fields.actual.trim()) {
    message.hidden=false;message.textContent='タイトルと実際の結果を入力してください。';return;

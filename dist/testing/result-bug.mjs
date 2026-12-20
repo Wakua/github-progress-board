@@ -25,8 +25,9 @@ export function bugForm(plan,entry,esc) {
   const multiline = max>1100;
   const attrs = 'name="'+name+'" maxlength="'+max+'"'+(['title','actual'].includes(name)?' required':'');
   const control = multiline ? '<textarea '+attrs+' rows="3">'+esc(value)+'</textarea>'
-   : '<input '+attrs+' value="'+esc(value)+'">';
-  return '<label class="'+(multiline||name==='title'?'wide':'')+'">'+label+control+'</label>';
+   : '<input '+attrs+(name==='version'?' aria-describedby="report-version-limit"':'')+' value="'+esc(value)+'">';
+  const warning=name==='version'?'<small id="report-version-limit" role="alert" hidden>対象バージョンを'+max+'文字以内にしてください。</small>':'';
+  return '<label class="'+(multiline||name==='title'?'wide':'')+'">'+label+control+warning+'</label>';
  });
  return `<h2 id="dialog-title">バグを報告</h2><p>${plan.id} · ${entry.after.caseId} → ${esc(plan.bugRepository)}</p>
   <form id="report-failure"><div class="form-grid">${fields.join('')}</div>

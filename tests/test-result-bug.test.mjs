@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
 import {createProgressServer} from '../server.mjs';
+import {GitHubWorker} from '../server/bug-github-worker.mjs';
+import {resultBugs} from '../server/test-result-bugs.mjs';
 import {BugStore} from '../server/bug-store.mjs';
 import {TestStore} from '../server/test-store.mjs';
 import {proposal,save,seedCase} from './support/test-plan-fixture.mjs';
@@ -74,6 +76,52 @@ test('再テストの追加と訂正は別操作。保留後に再度実施し�
  assert.throws(()=>store.setRetest(packet(again,{required:false})),{code:'plan_conflict'});
  const next=store.setRetest(packet(passed,{required:true}));
  assert.equal(counts(store.setRetest(packet(next,{required:false}))).retest,0);
+});
+
+test('許可したリポジトリだけをURLと短縮形の両方で照合する',t=>{
+ const {dataDir}=setup(t);
+ const bugs=new BugStore(dataDir,{initialize:true});
+ const repo='qa-fixture/review',url='https://github.com/'+repo;
+ try {
+  for(const allowed of [repo,url,'other/review','https://example.com/'+repo,undefined,null,'']){
+   const plan={};
+   const bridge=resultBugs(bugs,{client:{repository:repo}},allowed);
+   bridge.annotate([plan]);
+   if(allowed===repo||allowed===url)assert.equal(plan.bugRepository,repo);
+   else {
+    assert.equal(plan.bugRepository,undefined);
+    assert.throws(()=>bridge.create(null,{repository:repo}),{code:'bug_destination'});
+   }
+  }
+ }finally{bugs.close();}
+});
+
+test('通常報告で使える受付キーは従来どおり新規登録・再送でき、テストへのリンクは付かない',async t=>{
+ const {dataDir,testDataDir}=setup(t);
+ const old={body:'通常の報告',reportedVersion:'1',uploadIds:[],requestId:'test-result-123'};
+ const bugs=new BugStore(dataDir,{initialize:true});
+ const prior=bugs.createReport(bugs.sharedActor(),old);
+ bugs.close();
+ const server=createProgressServer({repositories:[],testDataDir,dataDir,githubRepository:null});
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ try {
+  const origin='http://127.0.0.1:'+server.address().port;
+  const worker=new GitHubWorker(server.bugStore,{repository:'qa-fixture/review'});
+  const send=requestId=>fetch(origin+'/api/bugs/reports',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({...old,requestId,fromTest:true})});
+  for(const key of [old.requestId,'test-result-456','test-result-'+'a'.repeat(64)]){
+   const first=await send(key);
+   assert.equal(first.status,201);
+   const {report}=await first.json();
+   if(key===old.requestId)assert.equal(report.id,prior.id);
+   assert.equal(report.fromTest,undefined);
+   assert.doesNotMatch(worker.payload(report.id).body,/元のテスト結果/);
+   const repeat=await send(key);
+   assert.equal(repeat.status,201);
+   assert.deepEqual((await repeat.json()).report,report);
+  }
+  assert.equal((await send('test-result:'+'a'.repeat(64))).status,400);
+  assert.equal(server.bugStore.listReports(server.bugStore.sharedActor()).length,3);
+ }finally{server.close();await server.bugClosed;}
 });
 
 test('送信先を指定した不合格のみ受け付ける。模擬GitHubの応答不明後に同じ結果を送っても報告を増やさない',async t=>{

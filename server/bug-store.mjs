@@ -19,6 +19,8 @@ export class BugError extends Error {
 }
 export const digest = value => createHash('sha256').update(value).digest('hex');
 const now = () => new Date().toISOString();
+// 公開APIの受付キーには使えない区切りで、テスト結果の内部キーを分離する。
+export const isTestResultKey = value => typeof value==='string' && /^test-result:[0-9a-f]{64}$/.test(value);
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
 export function validatePolicy(policy) {
   if (!Number.isSafeInteger(policy?.maxBytes) || policy.maxBytes < 1
@@ -251,12 +253,12 @@ export class BugStore {
       id:event.id,kind:event.kind,fromStatus:event.from_status,toStatus:event.to_status,targetVersion:event.target_version,
       version:event.version,result:event.result,matchesTarget:event.matches_target===null?null:Boolean(event.matches_target),note:event.note,at:event.created_at,actorName:event.actor_name
     }));
-    return { ...this.summary(row,actor), ...(/^test-result-[0-9a-f]{64}$/.test(row.request_id)?{fromTest:true}:{}), body: row.body, attachments: attachments.map(item => ({ ...item, addedAt: item.created_at })),history,confirmations:history.filter(event=>event.kind==='confirmation') };
+    return { ...this.summary(row,actor), ...(isTestResultKey(row.request_id)?{fromTest:true}:{}), body: row.body, attachments: attachments.map(item => ({ ...item, addedAt: item.created_at })),history,confirmations:history.filter(event=>event.kind==='confirmation') };
   }
-  createReport(actor, input) {
+  createReport(actor, input, {fromTest=false}={}) {
     if (actor.role !== 'tester'&&!actor.shared) throw new BugError(403, '報告を作成できる利用者として操作してください。');
     if (typeof input.body !== 'string' || !input.body.trim() || input.body.length > 256000
-        || typeof input.reportedVersion !== 'string' || input.reportedVersion.length > 200 || !validId(input.requestId)
+        || typeof input.reportedVersion !== 'string' || input.reportedVersion.length > 200 || !(fromTest ? isTestResultKey(input.requestId) : validId(input.requestId))
         || !Array.isArray(input.uploadIds) || input.uploadIds.some(id => typeof id !== 'string')
         || new Set(input.uploadIds).size !== input.uploadIds.length) throw new BugError(400, '報告文と添付を確認してください。');
     const categories = normalizeCategories(input.categories), kind = input.kind === undefined ? 'bug' : input.kind;

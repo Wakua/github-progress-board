@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {parseBugRepository} from './bug-github-client.mjs';
 import {loadPlan} from './test-plan-store.mjs';
 import {TestStoreError} from './test-errors.mjs';
 
@@ -6,16 +7,19 @@ import {TestStoreError} from './test-errors.mjs';
 function key(plan,entry) {
   const {caseId,envId,date} = entry.after;
   const source = [plan.id,caseId,envId,date,entry.id,entry.at];
-  return 'test-result-' + createHash('sha256').update(JSON.stringify(source)).digest('hex');
+  return 'test-result:' + createHash('sha256').update(JSON.stringify(source)).digest('hex');
 }
 
 export function resultBugs(store, worker, allowedRepository) {
-  const repository = worker && worker.client.repository === allowedRepository ? allowedRepository : null;
+  let allowed;
+  try { allowed=parseBugRepository(allowedRepository); }
+  catch { allowed=null; } // 不正な許可先でも結果の保存は妨げない。
+  const repository = allowed && worker?.client.repository === allowed ? allowed : null;
   function annotate(plans) {
     if (!store || !plans.length) return;
     // 計画を開いただけでバグ管理に利用者を作らない。
     const reports = store.db.prepare(`SELECT id,request_id FROM reports
-      WHERE reporter_id='local-shared' AND request_id GLOB 'test-result-*'`).all();
+      WHERE reporter_id='local-shared' AND request_id GLOB 'test-result:*'`).all();
     const ids = new Map(reports.map(row=>[row.request_id,row.id]));
     for (const plan of plans) {
       if (repository) plan.bugRepository = repository;
@@ -56,7 +60,7 @@ export function resultBugs(store, worker, allowedRepository) {
     const requestId = key(plan,entry);
     // 受付・再送の照合・登録待ちの保存はバグ管理で一度だけ行う。
     try {
-      const report = store.createReport(actor,{body,reportedVersion:fields.version,requestId,uploadIds:[]});
+      const report = store.createReport(actor,{body,reportedVersion:fields.version,requestId,uploadIds:[]},{fromTest:true});
       worker.wake();
       entry.reportId = report.id;
       plan.bugRepository = repository;
