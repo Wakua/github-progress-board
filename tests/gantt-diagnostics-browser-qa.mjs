@@ -52,10 +52,9 @@ async function checkDiagnostics(page, suffix) {
   }
   assert.equal(await page.locator('.gantt-filters').count(), 1);
   assert.equal(await page.locator('.gantt-filters').isVisible(), false);
-  if (suffix === 'html') {
-    assert.equal(await page.locator('#task-search').count(), 1);
-    assert.equal(await page.locator('#task-search').isVisible(), false);
-  }
+  const search = page.locator('[data-gantt-filter="search"]');
+  assert.equal(await search.count(), 1);
+  assert.equal(await search.isVisible(), false);
   await reason.click();
   assert.match(await dialog.innerText(), /子Issue.*取得失敗/);
   assert.equal(await dialog.locator('[data-follow]').count(), 3);
