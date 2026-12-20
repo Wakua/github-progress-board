@@ -170,6 +170,38 @@ test('再探索の待機中に停止しても、再起動後の元の予定で�
   assert.equal(fx.store.registration(report.id).retryAt,0);
   assert.equal(fx.client.posts.length,1);
 });
+for(const manual of [false,true])test((manual?'手動再試行':'起動時の再探索')+'の予定を過ぎてから復元しても、元の保存先で作成したIssueの反映を待つ',async t=>{
+  const fx=fixture(t),report=fx.report();
+  fx.client.lag=8100;
+  await fx.worker.stop();
+  let time=100000;
+  fx.client.now=()=>time;
+  const start=()=>new GitHubWorker(fx.store,fx.client,{clock:()=>time});
+  if(manual){
+    // 応答が途絶えた後、照合して該当なしを確認し、手動で再試行した状態から始める。
+    fx.store.db.prepare("UPDATE registration_queue SET state='unknown',attempted_at=? WHERE report_id=?").run(time-60000,report.id);
+  }
+  const source=start();
+  if(manual){
+    await source.reconcile(fx.actors.admin,report.id);
+    await source.retryUnknown(fx.actors.admin,report.id,{confirmNoIssue:true,revision:fx.store.registration(report.id).revision});
+  }else{
+    time=101000;await source.processOne();
+  }
+  assert.equal(fx.store.registration(report.id).retryAt,160000);
+  // バックアップには予定だけがあり、元の保存先では予定どおり1件作成した。
+  fx.store.db.exec('CREATE TEMP TABLE saved_queue AS SELECT * FROM registration_queue');
+  time=160000;await source.processOne();await source.stop();
+  assert.equal(fx.store.registration(report.id).number,101);
+  fx.store.db.exec('DELETE FROM registration_queue; INSERT INTO registration_queue SELECT * FROM saved_queue');
+  time=162000;const restored=start();
+  time=163000;await restored.processOne();
+  assert.equal(fx.client.posts.length,1);
+  assert.equal(fx.store.registration(report.id).retryAt,222000);
+  time=222000;await restored.processOne();
+  assert.equal(fx.store.registration(report.id).number,101);
+  assert.equal(fx.client.posts.length,1);
+});
 test('再試行の受付後に元の作成が完了しても、再起動を挟んで同じIssueに関連付ける',async t=>{
   const fx=fixture(t),report=fx.report(),create=fx.client.createIssue.bind(fx.client);
   let pending;

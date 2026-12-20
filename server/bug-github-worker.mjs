@@ -19,9 +19,11 @@ export class GitHubWorker {
     this.store=store;this.client=client;this.clock=clock;this.origin=url.origin;this.stopped=false;this.tail=Promise.resolve();this.labelTail=Promise.resolve();this.labelCursor=0;
     store.githubRepository=client.repository;
     // 復元した保存先では、送信前の登録待ちと、送信済みだが記録がない報告を区別できない。
-    // 新しい報告や、再探索の時刻を既に保存した報告は待たせない。
-    this.startupUntil=this.clock()+creationSettleMs;
-    this.startupPending=new Set(store.db.prepare("SELECT report_id FROM registration_queue WHERE repository=? AND state='pending' AND retry_at=0 AND attempted_at IS NULL").all(client.repository).map(row=>row.report_id));
+    // 手動再試行も含め、起動時点で予定が来ていれば元の保存先で作成済みの可能性がある。
+    // 起動後に予定を迎える報告は元の時刻で処理する。
+    const startedAt=this.clock();
+    this.startupUntil=startedAt+creationSettleMs;
+    this.startupPending=new Set(store.db.prepare("SELECT report_id FROM registration_queue WHERE repository=? AND state='pending' AND retry_at<=?").all(client.repository,startedAt).map(row=>row.report_id));
     // 作成中は全接続先を復旧する。送信済みの登録待ちも別の接続先で作り直さない。
     store.db.prepare("UPDATE registration_queue SET state='unknown',retry_at=0,error='前回の作成結果を確認してください。',revision=revision+1 WHERE state='creating' OR (state='pending' AND attempted_at IS NOT NULL AND repository<>?)").run(client.repository);
   }

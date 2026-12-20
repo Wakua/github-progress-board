@@ -175,7 +175,8 @@ confirmationsはhistoryのうち確認結果だけを返す。
 タグの取得失敗は報告内のタグ取得状態に記録し、Issue登録済みの関連は保持する。
 
 結果未確認からの再試行を受け付けると、登録情報は `pending` になり、`checkedAt` と `candidates` は `null` になる。
-`retryAt` に[再探索の予定](bug-reporting.md#github登録)を返す。起動直後の登録待ちで一覧への反映を待つ場合も、この予定を返す。
+`retryAt` に[再探索の予定](bug-reporting.md#github登録)を返す。
+起動直後の登録待ちで一覧への反映を待つ場合も、この予定を返す。
 
 ## 登録情報のJSON
 
