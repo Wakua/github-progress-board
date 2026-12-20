@@ -195,6 +195,11 @@ async function openReport(id,move=true) {
     element('p',(report.reporterName===actor.name?'':report.reporterName+' · ')+time(report.createdAt),'meta'),
     ...(report.reportedVersion?[element('p','発生したバージョン：'+report.reportedVersion,'meta')]:[]),
     element('div',report.body,'report-body'),element('h3','再現データ · '+report.attachmentCount+'件 / '+bytes(report.attachmentBytes)));
+  if (report.fromTest) {
+    const source=element('a','元のテスト結果');
+    source.href='/testing/plans.html?report='+encodeURIComponent(report.id);
+    detail.insertBefore(source,detail.querySelector('.report-body'));
+  }
   detail.insertBefore(renderKind(report),detail.querySelector('.report-body'));
   if(kindOf(report)==='request')detail.insertBefore(renderDecision(report),detail.querySelector('.report-body'));
   detail.insertBefore(renderWorkflow(report),detail.querySelector('.report-body'));
