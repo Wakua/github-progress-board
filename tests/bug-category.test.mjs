@@ -141,6 +141,12 @@ test('a stale revision, an invalid body, and a tag that cannot be chosen are rej
   assert.deepEqual(fx.store.getReport(fx.actor,report.id).categories,[11]);
   assert.equal(fx.store.getReport(fx.actor,report.id).revision,report.revision);
   assert.throws(()=>fx.store.setCategories(fx.actor,'00000000-0000-0000-0000-000000000000',{categories:[],revision:1}),error=>error.status===404);
+
+  const updated=fx.store.setCategories(fx.actor,report.id,{categories:[13],revision:report.revision});
+  assert.throws(()=>fx.store.setCategories(fx.actor,report.id,{categories:[12],revision:report.revision}),error=>error.status===409);
+  const saved=fx.store.getReport(fx.actor,report.id);
+  assert.deepEqual(saved.categories,[13]);
+  assert.equal(saved.revision,updated.revision);
 });
 test('categories cannot be changed once the Issue is being created, may exist, or exists',t=>{
   const fx=withRoles(t);const report=fx.create({categories:[11]});

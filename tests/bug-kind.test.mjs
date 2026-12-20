@@ -90,6 +90,12 @@ test('a stale revision, an invalid body and an unknown report are rejected witho
     rejects400(()=>fx.store.setKind(fx.actor,report.id,input),JSON.stringify(input));
   assert.throws(()=>fx.store.setKind(fx.actor,'00000000-0000-0000-0000-000000000000',{kind:'request',revision:1}),error=>error.status===404);
   assert.equal(fx.store.getReport(fx.actor,report.id).kind,'bug');assert.equal(fx.store.getReport(fx.actor,report.id).revision,report.revision);
+
+  const updated=fx.store.setKind(fx.actor,report.id,{kind:'question',revision:report.revision});
+  assert.throws(()=>fx.store.setKind(fx.actor,report.id,{kind:'bug',revision:report.revision}),error=>error.status===409);
+  const saved=fx.store.getReport(fx.actor,report.id);
+  assert.equal(saved.kind,'question');
+  assert.equal(saved.revision,updated.revision);
 });
 test('changing the kind leaves the body, status, history, categories and registration as they were',t=>{
   const fx=fixture(t);const report=fx.create();
