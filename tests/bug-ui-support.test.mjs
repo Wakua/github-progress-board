@@ -26,10 +26,15 @@ for(const [name,source] of [['現行の1行import',original],['複数行・二�
     assert.equal(fx.node('#reports').children[0].querySelector('.report-title').textContent,item.title);
     assert.deepEqual(fx.calls,[]);
   });
+
+  test(name+'に未対応のimportが混ざると読み込み時に失敗する',()=>{
+    const unsupported=source.replace(/^\s*/,space=>space+"import view from './view.mjs';\n");
+    assert.throws(()=>fixture(unsupported),/App named imports/);
+    assert.throws(()=>fixture("import { item } from './sample.mjs';\n"+unsupported),/App named imports/);
+  });
 }
 
-test('対応していないimportや失われた起動境界は、読み込み時に失敗する',()=>{
-  assert.throws(()=>fixture(original.replace(/^import[^\n]+/,"import view from './view.mjs';")),/App named imports/);
+test('起動境界が欠けているか重複していると読み込み時に失敗する',()=>{
   assert.throws(()=>fixture(original.replace('\ntry { showActor','\ntry { changedBootstrap')),/App bootstrap boundary/);
   assert.throws(()=>fixture(original+'\ntry { showActor'),/App bootstrap boundary/);
 });

@@ -1,0 +1,168 @@
+{
+  "productMain": "53c03b2675b4a1162ea48985dbdf1f7bc4252a36",
+  "browser": "158.0.8127.108",
+  "dateJst": "2026-12-13",
+  "preparation": "通常画面で架空データを作成。保存値は読み取りAPIで照合。",
+  "executed": [
+    {
+      "id": 1,
+      "importId": 1,
+      "caseIds": {
+        "cancelled": "TC-1",
+        "protected": "TC-2"
+      },
+      "initialCounts": [
+        2,
+        1,
+        0
+      ],
+      "updatedCounts": [
+        1,
+        1,
+        1
+      ],
+      "staleHttpStatus": 409,
+      "originPlanId": "TP-1",
+      "originCaseIds": [],
+      "originFieldsAndHistoryPreserved": true,
+      "protectionPlanId": "TP-2",
+      "protectedIds": [
+        "TC-2"
+      ],
+      "verdict": "pass",
+      "rawLocalReceiptSha256": "acccf2fa54f67ffe31ec8bd6f15eed21280ec1285e0a8a21a16bc7fccc09bd37"
+    },
+    {
+      "id": 2,
+      "importId": 1,
+      "counts": [
+        1,
+        0,
+        1
+      ],
+      "restoredCaseId": "TC-1",
+      "observedStatus": "Draft",
+      "restoredSteps": "",
+      "restoredExpected": "",
+      "restoredCaseNotAutoAdded": true,
+      "protectedCaseId": "TC-2",
+      "planIds": [
+        "TP-1",
+        "TP-2"
+      ],
+      "samePriorPlanContents": true,
+      "verdict": "pass",
+      "rawLocalReceiptSha256": "d21ddf071633a17a8355b7861e21e6623df70c7471b1b3e9f2f555f8db22a560"
+    },
+    {
+      "id": 3,
+      "importId": 1,
+      "counts": [
+        1,
+        1,
+        1
+      ],
+      "restoredCaseId": "TC-1",
+      "observedStatus": "Active",
+      "originPlanId": "TP-1",
+      "originFieldsAndHistoryPreserved": true,
+      "protectionPlanId": "TP-2",
+      "destinationPlanId": "TP-3",
+      "destinationPlanCaseIds": [
+        "TC-1"
+      ],
+      "destinationResult": {
+        "caseId": "TC-1",
+        "envId": "762c9dfc-ab08-40b9-936a-de8df063b2dc",
+        "status": "Not Run",
+        "retest": false,
+        "performer": null,
+        "date": null,
+        "recordedAt": null
+      },
+      "verdict": "pass",
+      "rawLocalReceiptSha256": "66648875c25ec1f20cbacbda1f1ac6e13ba36175a2a42d00e9505b8723bd2200"
+    },
+    {
+      "id": 4,
+      "importId": 1,
+      "counts": [
+        1,
+        1,
+        1
+      ],
+      "caseIds": {
+        "cancelled": "TC-1",
+        "protected": "TC-2",
+        "added": "TC-3"
+      },
+      "originPlanId": "TP-1",
+      "originEmptyCaseIds": [],
+      "resumedState": "In Progress",
+      "originFieldsAndHistoryPreserved": true,
+      "protectionPlanId": "TP-2",
+      "protectionPlanCaseIds": [
+        "TC-2"
+      ],
+      "protectionResult": {
+        "caseId": "TC-2",
+        "envId": "8d4d2e63-b150-48cf-963d-8cb60d61fb20",
+        "status": "Not Run",
+        "retest": false,
+        "performer": null,
+        "date": null,
+        "recordedAt": null
+      },
+      "resultAfterResume": {
+        "caseId": "TC-3",
+        "envId": "71254434-b1d3-4e9e-84db-654d4dc7ce82",
+        "status": "Not Run",
+        "retest": false,
+        "performer": null,
+        "date": null,
+        "recordedAt": null
+      },
+      "verdict": "pass",
+      "rawLocalReceiptSha256": "7f54fc4fcb88c790efd3044dfc4b4d6aeb939786142511e2e936de33f60753b0"
+    },
+    {
+      "id": 5,
+      "counts": [
+        1,
+        1,
+        0
+      ],
+      "cancelledImportId": 1,
+      "retainedImportId": 2,
+      "caseIds": {
+        "cancelled": "TC-1",
+        "retained": "TC-2"
+      },
+      "planId": "TP-1",
+      "remainingPlanCaseIds": [
+        "TC-2"
+      ],
+      "originFieldsAndHistoryPreserved": true,
+      "retainedResultBefore": {
+        "caseId": "TC-2",
+        "envId": "dc274446-c8ab-42dd-848a-8ea2a56d6e4a",
+        "status": "Not Run",
+        "retest": false,
+        "performer": null,
+        "date": null,
+        "recordedAt": null
+      },
+      "retainedResultAfter": {
+        "caseId": "TC-2",
+        "envId": "dc274446-c8ab-42dd-848a-8ea2a56d6e4a",
+        "status": "Not Run",
+        "retest": false,
+        "performer": null,
+        "date": null,
+        "recordedAt": null
+      },
+      "verdict": "pass",
+      "rawLocalReceiptSha256": "ff6d81e96e5959ea846e9f32efbedac989f2fa8fb90a9786dcdce1a727dbc272"
+    }
+  ]
+}

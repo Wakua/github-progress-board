@@ -56,7 +56,7 @@ function fixture({reports=sample(),details=new Map(),kindFailure=null,search}={}
     marks:()=>box().children.map(row=>row.children[1].children.map(item=>item.textContent)),
     count:()=>node('#report-count').textContent,
     panel,
-    choices:selector=>panel.texts(selector),
+    choices:selector=>panel.counts(selector),
     choose:(selector,value)=>panel.choose(selector,value),
     render:()=>{vm.runInContext('renderFilters();renderList();',context);},
     open:()=>node('#new-report').onclick(),
@@ -109,15 +109,15 @@ test('種別の絞り込みは、メイン・サブ・対応状況・本文の�
 test('メインとサブの件数は、種別を選んだときだけ、その種別で数える',()=>{
   const fx=fixture();fx.render();
   const sorted=values=>[...values].sort();
-  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted(['予約（3）','通知（1）','未分類（0）']),'種別を選ばないときは、すべての種別を数える');
-  assert.deepEqual(fx.choices('#sub-filter'),['一覧（2）']);
+  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted([['予約',3],['通知',1],['未分類',0]]),'種別を選ばないときは、すべての種別を数える');
+  assert.deepEqual(fx.choices('#sub-filter'),[['一覧',2]]);
   fx.choose('#kind-filter','bug');
-  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted(['予約（2）','通知（0）','未分類（0）']));
-  assert.deepEqual(fx.choices('#sub-filter'),['一覧（1）']);
+  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted([['予約',2],['通知',0],['未分類',0]]));
+  assert.deepEqual(fx.choices('#sub-filter'),[['一覧',1]]);
   fx.choose('#kind-filter','request');
-  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted(['予約（1）','通知（0）','未分類（0）']),'完了した要望は、未対応に数えない');
+  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted([['予約',1],['通知',0],['未分類',0]]),'完了した要望は、未対応に数えない');
   fx.choose('#kind-filter','question');
-  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted(['予約（0）','通知（1）','未分類（0）']));
+  assert.deepEqual(sorted(fx.choices('#main-filter')),sorted([['予約',0],['通知',1],['未分類',0]]));
   assert.deepEqual(fx.choices('#sub-filter'),[],'その種別の報告にないサブは出さない');
 });
 test('種別を変えて、選んでいたサブがなくなったときは、サブを「すべて」に戻す',()=>{

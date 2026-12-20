@@ -4,11 +4,12 @@ import { releaseDependencies, projectDependencies } from './gantt-dependencies.m
 import { validWorkProgress } from './milestone-schedule.mjs';
 import { incompleteForecast } from './gantt-forecast-judgment.mjs';
 import { goalTaskCounts } from './release-task-counts.mjs';
+import { taskOwner, taskOwnerLabel, taskPhase } from './gantt-filter-model.mjs';
 import { planRelationLabels } from './release-plan-relations.mjs';
 
 const boundFactors = { dependencies: '依存関係と開始条件', workload: '担当者の作業量', both: '依存関係と担当者の作業量' };
 const planningGapLabels = {
-  'source-unavailable':'出典Project未確定', 'outside-project':'対象Project外', 'owner-unknown':'担当不明',
+  'source-unavailable':'出典Project未確定', 'outside-project':'対象Project外',
   'schedule-unknown':'日程未算出', 'completion-unknown':'完了状態未確認', 'remaining-work-unknown':'残作業量未算出',
 };
 
@@ -34,11 +35,12 @@ const overlaps = result.overlaps.filter(item => item.taskKeys.some(key => milest
 const unchecked = result.overlapUnchecked.filter(item => milestone.taskKeys.includes(item.key));
 const dialog = $('#details'), chart = $('#chart');
 const dates = $('#dates'), timeline = $('.timeline-scroll');
+const frame = $('.timeline-frame'), ruler = $('.timeline-ruler');
 const fold = options.fold;
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
-const dependencyData = releaseDependencies(input,result,milestone,options.groups);
+const dependencyData = releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
 const targets = new Set(milestone.targetTaskKeys);
 const releaseByTask = new Map(input.milestones.flatMap(m => m.tasks.keys.map(k => [k,m.title])));
 let projected = [];
@@ -46,7 +48,7 @@ const sources = new Map(input.issues.map(issue => [issue.key, issue]));
 const source = key => sources.get(key);
 const title = key => source(key)?.title || key;
 const taskLink = key => `<button class="plain-action" data-follow="${escape(key)}">${escape(title(key))}</button>`;
-const planningGapList = items => `<ul>${items.map(item => `<li>${taskLink(item.key)}<p>${item.reasons.map(reason => planningGapLabels[reason]).join('・')}</p></li>`).join('')}</ul>`;
+const planningGapList = items => `<ul>${items.map(item => `<li>${taskLink(item.key)}<p>${item.reasons.map(reason => reason === 'owner-unknown' ? escape(taskOwnerLabel(taskOwner(source(item.key)))) : planningGapLabels[reason]).join('・')}</p></li>`).join('')}</ul>`;
 function shortName(key) {
   const issue = source(key);
   if (!issue) return key.replace('https://github.com/','').replace('/issues/','#');
@@ -153,8 +155,9 @@ function load() {
   const taskRow = item => {
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const warning = item.iterationOverflow ? '期間外' : '';
+    const phase = taskPhase(source(item.key));
     const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
-    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
+    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
     const ids = plan?.byRow.get(key) ?? [];
@@ -191,8 +194,9 @@ function load() {
       const id = options.arrowId + '-group-' + groupIndex++;
       const expanded = !fold.parents.has(entry.key);
       const goal = depth === 0 && entry.key !== 'other-work';
-      const range = goal || insideGoal ? goalSchedule(entry) : null;
-      const counts = options.tasksByKey ? goalTaskCounts(entry, options.tasksByKey) : null;
+      const fullEntry = options.fullGroups?.get(entry.key) ?? entry;
+      const range = goal || insideGoal ? goalSchedule(fullEntry) : null;
+      const counts = options.tasksByKey ? goalTaskCounts(fullEntry, options.tasksByKey) : null;
       const metrics = range ? completionCount(range, counts) : '';
       const parentLink = goal && source(entry.key) && !source(entry.key).external
         ? '<a class="goal-issue" href="'+escape(entry.key)+'" target="_blank" rel="noopener noreferrer">子Issueの追加はGitHubで ↗</a>' : '';
@@ -276,6 +280,9 @@ function showDetails(key) {
       }
     }
     body += '</dl>';
+    if (options.unfilteredGroups?.length === 0 && milestone.diagnosticIds.length) {
+      body += '<h3>計算できない理由</h3>' + diagnosticsHtml(milestone.diagnosticIds);
+    }
     if (bounds?.gaps.length) {
       body += '<h3>担当別に集計できなかった作業</h3>' + planningGapList(bounds.gaps);
     }
@@ -322,18 +329,23 @@ function showDetails(key) {
   } else {
     const item = task(key), original = source(key);
     heading = title(key);
+    const owner = escape(taskOwnerLabel(taskOwner(original)));
     if (plan?.closedWithoutSchedule.has(key)) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
-      body = '<dl class="facts">'+fact('期間',period)+fact('担当',escape(original.planning.owner.value ?? '不明'))+'</dl>';
+      body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
       body += taskDependencyDetails(key, original);
     } else if (!item) {
       body = `<p>${original ? (original.state.value ?? '状態未取得') : 'Issue未取得'}・${original?.children.keys.length ? '集約Issue' : original?.completion.value === 'done' ? '完了済み' : '日程未算出'}</p><ul>${(original?.children.keys || []).map(k => `<li>${taskLink(k)}</li>`).join('')}</ul>`;
+      if (original?.children.complete && original.children.totalCount === 0) {
+        body += '<dl class="facts">'+fact('担当',owner)+'</dl>';
+        body += taskDependencyDetails(key, original);
+      }
     } else {
       const reverse = milestone.tasks.find(t => t.key === key);
       const progress = progressDisplay(original.planning.workProgressPercent);
       const progressText = escape(progress.label) + (progress.value === 100 && item.completion.value !== 'done' ? '・未完了' : '');
       const meter = progress.value === null ? '' : `<span class="progress-track" role="progressbar" aria-label="${escape(heading)}の作業進捗率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.value}"><span style="width:${progress.value}%"></span></span>`;
-      body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', escape(original.planning.owner.value ?? '不明'))}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
+      body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', owner)}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
       if (item.iterationOverflow) body += `<p class="warn">Iteration終了 ${original.planning.iteration.value.endDate} を${item.iterationOverflow.display}超過</p>`;
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
       body += taskDependencyDetails(key, original);
@@ -386,7 +398,11 @@ function relationsHtml(edges, direction, incomplete = false) {
 $('#back').onclick = () => { history.pop(); const previous = history.pop(); showDetails(previous); $('#details-title').focus(); };
 $('#release-details').onclick = event => openDetails('release', event.currentTarget);
 $('#close').onclick = () => dialog.close();
-dialog.addEventListener('close', () => opener?.focus({ preventScroll: true }));
+function restoreDetailsFocus() {
+  const target = opener?.getClientRects().length ? opener : options.filterFocus;
+  target?.focus({ preventScroll: true });
+}
+dialog.addEventListener('close', restoreDetailsFocus);
 dialog.addEventListener('keydown', event => {
   if (event.key !== 'Tab') return;
   const controls = [...dialog.querySelectorAll('button:not([hidden]), summary, a[href], select')].filter(item => item.getClientRects().length);
@@ -397,7 +413,8 @@ dialog.addEventListener('keydown', event => {
 function renderScale() {
   const fitToDeadline = Boolean(milestone.dueDate || plan) && (!selectedScale || selectedScale === 'month');
   chart.toggleAttribute('data-fit', fitToDeadline);
-  if (fitToDeadline) chart.style.removeProperty('--axis-width');
+  frame.toggleAttribute('data-fit', fitToDeadline);
+  if (fitToDeadline) frame.style.removeProperty('--axis-width');
   const width = fitToDeadline ? dates.clientWidth : null;
   if (width === 0) return;
   fittedWidth = width;
@@ -424,7 +441,7 @@ function renderScale() {
     return `<span class="${weekend ? 'weekend' : ''}" style="width:${(end-start)/span*100}%">${monthLabel ? `<span class="month-label">${label}</span>` : label}</span>`;
   }).join('');
   chart.dataset.scale = scale;
-  if (!fitToDeadline) chart.style.setProperty('--axis-width', `${axis.width}px`);
+  if (!fitToDeadline) frame.style.setProperty('--axis-width', `${axis.width}px`);
   for (const bar of chart.querySelectorAll('[data-bar], [data-goal-bar]')) {
     const key = bar.dataset.goalBar ?? bar.dataset.bar;
     const range = goalSchedules.get(key);
@@ -459,13 +476,13 @@ function drawDependencies() {
   const bars = new Map([...chart.querySelectorAll('[data-bar],[data-goal-bar]')]
     .filter(bar=>!bar.closest('[hidden]')).map(bar=>[bar.dataset.bar ?? bar.dataset.goalBar,bar.getBoundingClientRect()]));
   const leafBars = new Map([...chart.querySelectorAll('[data-bar]')].map(bar=>[bar.dataset.bar,bar]));
-  const axis = $('#dates').getBoundingClientRect();
+  const axisWidth = dates.getBoundingClientRect().width;
+  const axisLeft = origin.width - axisWidth;
   function leafX(key,finish) {
     const style = leafBars.get(key).style;
     const percent = parseFloat(style.getPropertyValue('--start')) + (finish ? parseFloat(style.getPropertyValue('--span')) : 0);
-    return axis.left-origin.left + axis.width*percent/100;
+    return axisLeft + axisWidth * percent / 100;
   }
-  $('#due-marker').style.top = `${$('#dates').getBoundingClientRect().bottom - origin.top}px`;
   const drawn = [];
   const paths = projected.filter(pair => pair.from !== pair.to && bars.has(pair.from) && bars.has(pair.to)).map(pair => {
     const edge = pair.edges.find(e => leafBars.has(e.from) && leafBars.has(e.to));
@@ -477,7 +494,6 @@ function drawDependencies() {
     const y1 = from.top-origin.top+from.height/2, y2 = to.top-origin.top+to.height/2;
     const critical = edge.criticalByMilestone[milestone.key];
     const turn = x1 + Math.max(7, Math.min(14, (x2-x1)/2));
-    const axisLeft = $('#dates').getBoundingClientRect().left-origin.left;
     const d = x2 < axisLeft+12
       ? `M ${x1} ${y1} H ${turn} V ${to.top-origin.top-8} H ${x2+Math.min(14,to.width/2)} V ${to.top-origin.top}`
       : x2-x1 > 16 ? `M ${x1} ${y1} H ${turn} V ${y2} H ${x2}` : `M ${x1} ${y1} H ${turn} V ${y2-22} H ${x2-10} V ${y2} H ${x2}`;
@@ -486,13 +502,32 @@ function drawDependencies() {
   $('#connections').innerHTML = `<defs><marker id="${options.arrowId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z"/></marker></defs>`+paths;
   $('#connections').setAttribute('aria-label', drawn.join('、') || 'この時間軸に描ける依存線なし');
 }
-const observer = new ResizeObserver(redraw); observer.observe(chart);
+let syncedRulerScroll = ruler.scrollLeft;
+function syncRuler() {
+  ruler.scrollLeft = timeline.scrollLeft;
+  syncedRulerScroll = ruler.scrollLeft;
+}
+function syncTimeline() {
+  // Ignore scroll events caused by copying the timeline's position.
+  if (ruler.scrollLeft === syncedRulerScroll) return;
+  timeline.scrollLeft = ruler.scrollLeft;
+  syncRuler();
+}
+timeline.addEventListener('scroll', syncRuler, { passive: true });
+ruler.addEventListener('scroll', syncTimeline, { passive: true });
+const observer = new ResizeObserver(() => {
+  timeline.style.setProperty('--ruler-height', `${ruler.offsetHeight}px`);
+  redraw();
+});
+observer.observe(chart);
+observer.observe(ruler);
 for (const button of root.querySelectorAll('.scale-buttons button')) button.onclick = () => {
   if (scale === button.dataset.scale) return;
   selectedScale = button.dataset.scale;
   options.onScale?.(selectedScale);
   renderScale();
   timeline.scrollLeft = 0;
+  syncRuler();
 };
 load();
 
@@ -507,6 +542,7 @@ return {
   }),
   restore: saved => {
     timeline.scrollLeft = saved.scroll;
+    syncRuler();
     if (saved.focusedRelation) {
       const links = [...root.querySelectorAll('button[data-relation]')];
       (links.find(b=>b.dataset.relation===saved.focusedRelation) ?? links[0])?.focus({preventScroll:true});
@@ -524,6 +560,12 @@ return {
       }
     }
   },
-  destroy: () => { observer.disconnect(); if(dialog.open) dialog.close(); }
+  destroy: () => {
+    timeline.removeEventListener('scroll', syncRuler);
+    ruler.removeEventListener('scroll', syncTimeline);
+    observer.disconnect();
+    dialog.removeEventListener('close', restoreDetailsFocus);
+    if (dialog.open) dialog.close();
+  }
 };
 }

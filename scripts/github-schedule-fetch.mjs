@@ -1,5 +1,7 @@
 import { milestoneSources } from '../dist/github-planning.mjs';
-import { SCHEDULE_FIELDS } from '../dist/github-schedule-data.mjs';
+import { SCHEDULE_FIELDS, PHASE_FIELD } from '../dist/github-schedule-data.mjs';
+
+const fields = { ...SCHEDULE_FIELDS, phase: PHASE_FIELD };
 
 export const MAX_SCHEDULE_REQUESTS = 100;
 export class ScheduleFetchError extends Error {
@@ -36,11 +38,11 @@ function projects(connection) {
   return completeNodes(connection).map(item => {
     if (!item.project) fail();
     const p = { ...item.project, fieldSources: {} };
-    for (const [field, name] of Object.entries(SCHEDULE_FIELDS)) { p[field] = read(null); p.fieldSources[field] = { id: null, name }; }
+    for (const [field, name] of Object.entries(fields)) { p[field] = read(null); p.fieldSources[field] = { id: null, name }; }
     const seen = new Set();
     for (const v of completeNodes(item.fieldValues)) {
-      const field = Object.keys(SCHEDULE_FIELDS).find(f => SCHEDULE_FIELDS[f] === v.field?.name);
-      if (!field) continue;
+      const field = Object.keys(fields).find(f => fields[f] === v.field?.name);
+      if (!field || (field === 'phase' && v.__typename !== 'ProjectV2ItemFieldSingleSelectValue')) continue;
       if (seen.has(field)) fail();
       seen.add(field); p.fieldSources[field].id = v.field.id ?? null;
       if (field === 'iteration') {

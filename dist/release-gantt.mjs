@@ -1,8 +1,8 @@
 import { ganttProjects, releaseGanttModel } from './release-gantt-model.mjs';
 import { releaseGoalGroups } from './gantt-groups.mjs';
 import { releasePlanGantt } from './release-plan-gantt.mjs';
-import { mountGanttChart } from './gantt-chart.mjs';
-import { ganttTemplate } from './gantt-template.mjs';
+import { mountFilteredGantt } from './gantt-filter-view.mjs';
+import { addGanttExport } from './gantt-export.mjs';
 import { githubPlan, milestoneSources } from './github-planning.mjs';
 import { releaseLifecycle } from './release-lifecycle.mjs';
 import { releaseTaskCounts } from './release-task-counts.mjs';
@@ -165,7 +165,8 @@ export function createReleaseGantt(root) {
 
     const card = document.createElement('section'); card.className = 'gantt'; card.dataset.milestone = milestone.key;
     card.setAttribute('aria-label', overview ? milestone.title : selected.title);
-    card.innerHTML = ganttTemplate; root.append(card);
+    card.innerHTML = '<div class="gantt-filters"></div><div class="gantt-chart-view"></div>';
+    root.append(card);
     const summary = summaries.find(s => s.number === selected?.number);
     if (summary?.attention) card.insertAdjacentHTML('beforeend','<button class="text-button" data-view-go="attention">要対応 '+summary.attention+'件'+(summary.overdue?'（期限切れ '+summary.overdue+'件）':'')+' →</button>');
     if (!selection.folds.has(milestone.key)) selection.folds.set(milestone.key, { collapsed:false, parents:new Set(), known:new Set() });
@@ -175,9 +176,14 @@ export function createReleaseGantt(root) {
       if (!fold.known.has(group.key)) { fold.known.add(group.key); fold.parents.add(group.key); }
     }
     const releaseTasks = overview ? plan.tasks : selected.tasks;
-    controller = mountGanttChart(card,model.input,model.result,milestone,{ arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
-      scale:selection.scales[milestone.key], onScale:scale=>{selection.scales[milestone.key]=scale;},
-      onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } });
+    const chartOptions = { arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
+      scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },
+      onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } };
+    if (!selection.filters.has(milestone.key)) selection.filters.set(milestone.key, {});
+    controller = mountFilteredGantt(card.querySelector('.gantt-chart-view'), model.input, model.result, milestone, chartOptions, {
+      host: card.querySelector('.gantt-filters'), selection: selection.filters.get(milestone.key),
+    });
+    addGanttExport(card, model.input, model.result, milestone, chartOptions);
     mountedRelease = view;
     if (previous) controller.restore(previous);
   }
@@ -188,7 +194,7 @@ export function createReleaseGantt(root) {
       const nextKey = JSON.stringify([nextProjectId,date,nextSnapshot]);
       if (projectId !== nextProjectId) { destroy(); lastKey = ''; }
       snapshot = nextSnapshot; projectId = nextProjectId; status = localStatus;
-      if(!selections.has(projectId)) selections.set(projectId,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),baseDate:date});
+      if(!selections.has(projectId)) selections.set(projectId,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date});
       selections.get(projectId).baseDate = date;
       if(nextKey !== lastKey) {
         const releaseFocus = root.contains(document.activeElement) && document.activeElement.dataset.release;

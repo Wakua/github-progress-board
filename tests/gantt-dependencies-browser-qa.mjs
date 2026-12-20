@@ -8,6 +8,7 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
 try {
   const page = await browser.newPage({viewport:{width:800,height:800}});
+  await page.clock.setFixedTime(new Date('2026-11-02T12:00:00+09:00'));
   await page.route('**/api/**', route=>route.fulfill({status:503}));
   await page.goto(process.env.QA_BASE_URL || 'http://127.0.0.1:4340/');
   const card=page.locator('.gantt[data-milestone]'), dialog=card.locator('dialog[open]');

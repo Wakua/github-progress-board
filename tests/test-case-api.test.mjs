@@ -55,6 +55,45 @@ test('initialization failure is reported safely and can recover without stopping
   const response=await f.request('/api/testing/cases');assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:'store_unavailable'});
   assert.equal((await f.request('/')).status,200);rmSync(path.join(f.dir,'testing'));assert.deepEqual(await f.repository.load(),{cases:[],categories:[]});
 });
+test('[CI-13-1] 同じOriginの一括取込を受け付け、取込履歴を1件増やす',async t=>{
+  const f=await fixture(t), repository=f.repository;
+  const request={action:'import',source:'Excel',cases:[{status:'Draft',title:'空欄のある観点'}],planId:null,requestId:'import'};
+  const before = await repository.loadImports();
+  const batch=await repository.saveImport(request);
+  const after = await repository.loadImports();
+  assert.equal(after.imports.length, before.imports.length + 1);
+  const [history]=after.imports;
+  assert.equal(history.id,batch.id);
+  const preview=await repository.previewUndo(batch.id);
+  assert.equal(preview.count,1);
+  assert.equal((await f.request('/testing/import.html')).status,200);
+});
+
+test('[CI-13-3] 一括取込を別Originから送ると拒否され、既存の取込とケースを保持する', async t => {
+  const f = await fixture(t);
+  const request = { action: 'import', source: 'Excel', cases: [{ status: 'Draft', title: '既存' }], planId: null, requestId: 'existing' };
+  await f.repository.saveImport(request);
+  const before = [await f.repository.loadImports(), await f.repository.load()];
+  const response = await f.request('/api/testing/case-imports', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', origin: 'https://other.example' },
+    body: JSON.stringify({ ...request, cases: [{ status: 'Draft', title: '別の送信元' }], requestId: 'foreign' }),
+  });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: 'forbidden' });
+  assert.deepEqual([await f.repository.loadImports(), await f.repository.load()], before);
+});
+test('[CI-13-2] 4MiBを超す一括取込を拒否し、データを変えない',async t=>{
+  const f=await fixture(t), url='/api/testing/case-imports';
+  const response=await f.request(url,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({cases:['確'.repeat(Math.ceil(4*1024*1024/3))]})
+  });
+  assert.equal(response.status,413);
+  assert.deepEqual(await response.json(),{error:'case_import_too_large'});
+  assert.deepEqual(await f.repository.loadImports(),{imports:[]});
+  assert.deepEqual(await f.repository.load(), { cases: [], categories: [] });
+});
+
 test('test DB cannot be created inside the public assets directory',async t=>{
   const dir=mkdtempSync(path.join(tmpdir(),'test-public-'));mkdirSync(path.join(dir,'dist'));const server=createProgressServer({repositories:[],root:path.join(dir,'dist'),dataDir:path.join(dir,'bugs'),testDataDir:path.join(dir,'dist','data')});
   await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(async()=>{await new Promise(r=>server.close(r));await server.bugClosed;rmSync(dir,{recursive:true,force:true});});

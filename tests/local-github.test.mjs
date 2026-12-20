@@ -59,15 +59,23 @@ test('100件のページを最後まで読む。欠落・重複・Issue/PR不一
 test('同repoの同時要求を共有し15秒再利用。別repoはbusy。失敗後は取得を再開できる', async () => {
   let release, calls = 0, clock = Date.now(), fail = false;
   const gate = new Promise(resolve => { release = resolve; });
-  const refresher = createGithubRefresher({ repositories: QA_REPOSITORIES, now: () => clock, run: mockGh({ beforeRead: async () => { calls++; await gate; if (fail) throw new Error('SECRET stderr'); } }) });
+  const pullReads = [];
+  const refresher = createGithubRefresher({
+    repositories: QA_REPOSITORIES, now: () => clock,
+    run: mockGh({ beforeRead: async () => { calls++; await gate; if (fail) throw new Error('SECRET stderr'); } }),
+    onPullRequests: pulls => pullReads.push(pulls.map(pr => pr.number)),
+  });
   const first = refresher.refresh(key), second = refresher.refresh(key);
   assert.equal(first, second);
   await assert.rejects(refresher.refresh(repositoryKey(QA_REPOSITORIES[0])), { code: 'busy' });
   release(); const value = await first;
   assert.equal(await refresher.refresh(key), value); assert.equal(calls, 4);
+  assert.deepEqual(pullReads, [[8]]);
   clock += 15001; fail = true;
   await assert.rejects(refresher.refresh(key), error => error.code === 'gh_failed' && !error.message.includes('SECRET'));
+  assert.deepEqual(pullReads, [[8]]);
   fail = false; assert.ok((await refresher.refresh(key)).fetchedAt > value.fetchedAt);
+  assert.deepEqual(pullReads, [[8], [8]]);
 });
 
 test('GraphQLは残りポイントを求め、入れ子の接続の上限を下げてコストを抑える', () => {

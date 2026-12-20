@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { crc32 } from 'node:zlib';
+import { storedWorkbookParts } from './support/stored-workbook.mjs';
 import { canExportPlan, exportPlan } from '../dist/testing/plan-export.mjs';
 
 const plan = {
@@ -18,6 +18,7 @@ test('only complete sets of unrecorded units in open plans can be exported', () 
   assert.equal(canExportPlan(plan), true);
   assert.equal(canExportPlan({ ...plan, state: 'In Progress' }), true);
   for (const variant of [
+    { ...plan, version: '' }, { ...plan, version: '  ' },
     { ...plan, results: [] }, { ...plan, state: 'Completed' }, { ...plan, state: 'Archived' },
     { ...plan, results: [{ status: 'Not Run', recordedAt: '2026-11-29' }, ...plan.results.slice(1)] },
     { ...plan, results: [{ status: 'Failed', recordedAt: null }, ...plan.results.slice(1)] },
@@ -26,6 +27,16 @@ test('only complete sets of unrecorded units in open plans can be exported', () 
     assert.throws(() => exportPlan(variant, cases, 'md'), /結果を記録していない/);
   }
   assert.throws(() => exportPlan(plan, cases.slice(0, 1), 'xlsx'), /TC-2 が見つかりません/);
+});
+
+test('a saved case with missing instructions cannot be exported in either format', () => {
+  for (const field of ['steps','expected']) {
+    const incomplete = [{ ...cases[0], [field]: ' ' }, cases[1]];
+    assert.equal(canExportPlan(plan, incomplete), false);
+    for (const format of ['md','xlsx']) {
+      assert.throws(() => exportPlan(plan, incomplete, format), /手順と期待結果/);
+    }
+  }
 });
 
 test('Markdown keeps the saved condition and case order, excludes blank optional fields and quotes markup', async () => {
@@ -61,20 +72,7 @@ test('Markdown starts a paragraph when the saved body begins with a blank line',
 });
 
 async function workbookParts(blob) {
-  const zip = Buffer.from(await blob.arrayBuffer());
-  const parts = new Map();
-  let offset = 0;
-  while (zip.readUInt32LE(offset) === 0x04034b50) {
-    const nameSize = zip.readUInt16LE(offset + 26);
-    const dataSize = zip.readUInt32LE(offset + 18);
-    const name = zip.toString('utf8', offset + 30, offset + 30 + nameSize);
-    const start = offset + 30 + nameSize;
-    const bytes = zip.subarray(start, start + dataSize);
-    assert.equal(crc32(bytes), zip.readUInt32LE(offset + 14));
-    parts.set(name, bytes.toString('utf8'));
-    offset = start + dataSize;
-  }
-  assert.equal(zip.readUInt32LE(offset), 0x02014b50);
+  const parts = storedWorkbookParts(await blob.arrayBuffer());
   assert.equal(parts.size, 6);
   return parts;
 }

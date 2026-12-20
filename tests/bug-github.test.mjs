@@ -446,6 +446,175 @@ test('一覧取得中に判明した利用制限に従い、個別取得と後�
   } finally {release.resolve();await refresh.catch(()=>{});}
 });
 
+test('登録前の探索が制限されたら、応答待ちだったタグ一覧は次のページを送らない',async t=>{
+  const fx=fixture(t);
+  const [known]=await registerAll(fx,1);
+  const started=deferred(),first=deferred(),pages=[];
+  const client=new GitHubClient(approvedRepository,{run:async args=>{
+    pages.push(Number(/&page=(\d+)$/.exec(args.at(-1))[1]));
+    if(pages.length===1){started.resolve();return first.promise;}
+    return {status:200,headers:{},data:[]};
+  }});
+  fx.client.listIssues=client.listIssues.bind(client);
+  const refresh=fx.worker.refreshAllLabels(fx.actors.admin);
+  await started.promise;
+  const report=fx.report();
+  fx.client.findIssues=async()=>{throw new GitHubFailure('制限',{status:429,headers:{'retry-after':'120'}});};
+  try {
+    await completesWhileReading(fx.worker.serialize(()=>fx.worker.processOne()));
+    assert.equal(fx.worker.cooldown(),220000);
+    fx.setClock(190000);
+  } finally {
+    first.resolve({status:200,headers:{},data:Array.from({length:100},(_,i)=>({number:101+i,html_url:url(101+i),body:'',labels:[newTag]}))});
+  }
+  const result=await refresh;
+  assert.deepEqual(pages,[1]);
+  assert.deepEqual(result,{total:1,updated:0,failed:1});
+  assert.deepEqual(fx.store.registration(known.id).tags.labels,[label]);
+  assert.equal(fx.store.registration(report.id).retryAt,220000);
+  assert.equal(fx.worker.cooldown(),220000);
+});
+
+test('タグ一覧が制限されたら、進行中の探索後に作成せず、解除後に既存Issueを探し直す',async t=>{
+  const fx=fixture(t);
+  await registerAll(fx,1);
+  const listing=deferred(),limit=deferred(),finding=deferred(),finish=deferred();
+  fx.client.listIssues=async()=>{listing.resolve();await limit.promise;throw new GitHubFailure('制限',{status:429,headers:{'retry-after':'120'}});};
+  const refresh=fx.worker.refreshAllLabels(fx.actors.admin);
+  const report=fx.report(),find=fx.client.findIssues.bind(fx.client);
+  await listing.promise;
+  fx.client.findIssues=async()=>{finding.resolve();await finish.promise;return [];};
+  const registration=fx.worker.serialize(()=>fx.worker.processOne());
+  try {
+    await completesWhileReading(finding.promise);
+    limit.resolve();
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(fx.worker.cooldown(),220000);
+    fx.setClock(190000);
+  } finally {limit.resolve();finish.resolve();}
+  await Promise.all([registration,refresh]);
+  assert.equal(fx.client.posts.length,1);
+  assert.deepEqual(fx.client.reads,[101]);
+  const until=220000;
+  assert.equal(fx.worker.cooldown(),until);
+  const row=fx.worker.row(report.id);
+  assert.equal(row.state,'pending');
+  assert.equal(row.attempted_at,null);
+  assert.equal(row.retry_at,until);
+  fx.client.findIssues=find;
+  fx.client.issues.push({number:202,html_url:url(202),body:fx.worker.marker(report.id)+'\n復元済み'});
+  fx.setClock(until-1);await fx.worker.processOne();
+  assert.equal(fx.store.registration(report.id).state,'pending');
+  fx.setClock(until);await fx.worker.processOne();
+  assert.equal(fx.store.registration(report.id).number,202);
+  assert.equal(fx.client.posts.length,1);
+});
+
+test('一覧の制限と探索の1ページ目が続けて届いても探索を打ち切り、照合結果を確定しない',async t=>{
+  const fx=fixture(t,{enabled:false});
+  const listing=deferred(),finding=deferred(),limit=deferred(),first=deferred(),pages=[];
+  const client=new GitHubClient(approvedRepository,{run:args=>{
+    pages.push(Number(/&page=(\d+)$/.exec(args.at(-1))[1]));
+    if(pages.length===1){listing.resolve();return limit.promise;}
+    if(pages.length===2){finding.resolve();return first.promise;}
+    return {status:200,headers:{},data:[]};
+  }});
+  const worker=new GitHubWorker(fx.store,client,{clock:()=>100000});
+  worker.link(fx.report().id,{number:101,html_url:url(101)});
+  const report=fx.report();
+  fx.store.db.prepare("UPDATE registration_queue SET state='unknown' WHERE report_id=?").run(report.id);
+  const refresh=worker.refreshAllLabels(fx.actors.admin);
+  await listing.promise;
+  const check=worker.reconcile(fx.actors.admin,report.id);
+  try {await completesWhileReading(finding.promise);}
+  finally {
+    limit.resolve({status:403,headers:{},data:{message:'secondary rate limit'}});
+    first.resolve({status:200,headers:{},data:Array.from({length:100},(_,i)=>({number:101+i,html_url:url(101+i),body:''}))});
+  }
+  await Promise.all([refresh,assert.rejects(check,error=>error.status===429)]);
+  assert.deepEqual(pages,[1,1]);
+  assert.equal(worker.cooldown(),160000);
+  assert.equal(worker.row(report.id).checked_at,null);
+  assert.equal(worker.row(report.id).state,'unknown');
+});
+
+test('個別取得の制限後は、確認中だったカテゴリの続きも作成要求も送らない',async t=>{
+  const fx=fixture(t);
+  fx.client.labels=[label,newTag];
+  await registerAll(fx,1);
+  fx.store.setTagRoles(fx.actors.admin,{roles:[{id:7,role:'main'},{id:8,role:'sub'}]});
+  fx.client.notListed.add(101);
+  const individual=deferred(),limit=deferred(),category=deferred(),finish=deferred(),names=[];
+  fx.client.getIssue=async()=>{individual.resolve();await limit.promise;throw new GitHubFailure('制限',{status:429});};
+  const refresh=fx.worker.refreshAllLabels(fx.actors.admin);
+  const report=fx.store.createReport(fx.actors.a,{body:'入力の誤り',reportedVersion:'test',requestId:crypto.randomUUID(),uploadIds:[],categories:[7,8]});
+  await individual.promise;
+  fx.client.getLabel=async name=>{
+    names.push(name);category.resolve();await finish.promise;
+    return fx.client.labels.find(tag=>tag.name===name);
+  };
+  const registration=fx.worker.serialize(()=>fx.worker.processOne());
+  try {
+    await completesWhileReading(category.promise);
+    limit.resolve();
+    await new Promise(resolve=>setImmediate(resolve));
+  } finally {limit.resolve();finish.resolve();}
+  await Promise.all([refresh,registration]);
+  assert.deepEqual(names,[label.name]);
+  assert.equal(fx.client.posts.length,1);
+  assert.equal(fx.worker.row(report.id).attempted_at,null);
+  assert.equal(fx.store.registration(report.id).retryAt,160000);
+});
+
+test('一覧の制限前に送った作成要求は結果を反映し、応答が失われても再送しない',async t=>{
+  for(const lost of [false,true]) {
+    const fx=fixture(t);
+    await registerAll(fx,1);
+    const listing=deferred(),limit=deferred(),sent=deferred(),finish=deferred();
+    fx.client.listIssues=async()=>{listing.resolve();await limit.promise;throw new GitHubFailure('制限',{status:429});};
+    const refresh=fx.worker.refreshAllLabels(fx.actors.admin);
+    const report=fx.report(),create=fx.client.createIssue.bind(fx.client);
+    await listing.promise;
+    fx.client.createIssue=async(...args)=>{
+      const issue=await create(...args);
+      sent.resolve();await finish.promise;
+      if(lost)throw new GitHubFailure('応答欠落',{uncertain:true});
+      return issue;
+    };
+    const registration=fx.worker.serialize(()=>fx.worker.processOne());
+    try {
+      await completesWhileReading(sent.promise);
+      limit.resolve();
+      await new Promise(resolve=>setImmediate(resolve));
+      fx.setClock(150000);
+    } finally {limit.resolve();finish.resolve();}
+    await Promise.all([refresh,registration]);
+    assert.deepEqual(fx.client.reads,[101]);
+    assert.equal(fx.worker.cooldown(),160000);
+    fx.setClock(160000);await fx.worker.processOne();
+    assert.equal(fx.client.posts.length,2);
+    const result=fx.store.registration(report.id);
+    assert.equal(result.state,lost?'unknown':'registered');
+    if(!lost){assert.equal(result.number,102);assert.equal(result.tags.state,'error');}
+  }
+});
+
+test('照合時の権限不足は利用制限として扱わず、次の個別取得を止めない',async t=>{
+  const fx=fixture(t,{enabled:false});
+  const client=new GitHubClient(approvedRepository,{run:async args=>args.at(-1).endsWith('/issues/101')?
+    {status:200,headers:{},data:{number:101,html_url:url(101),labels:[label],body:''}}:
+    {status:403,headers:{},data:{message:'forbidden'}}});
+  const worker=new GitHubWorker(fx.store,client);
+  const report=fx.report();
+  fx.store.db.prepare("UPDATE registration_queue SET state='unknown' WHERE report_id=?").run(report.id);
+  await assert.rejects(worker.reconcile(fx.actors.admin,report.id),error=>error.status===503);
+  assert.equal(worker.cooldown(),0);
+  const known=fx.report();
+  worker.link(known.id,{number:101,html_url:url(101)});
+  await worker.refreshLabels(fx.actors.admin,known.id);
+  assert.deepEqual(fx.store.registration(known.id).tags.labels,[label]);
+});
+
 test('停止は一覧取得と後続の更新を待ち、新しい通信や停止後のDB反映を行わない',async t=>{
   const fx=fixture(t);const [report]=await registerAll(fx,1);const entered=deferred(),release=deferred();
   const list=fx.client.listIssues.bind(fx.client);fx.client.labels=[newTag];
