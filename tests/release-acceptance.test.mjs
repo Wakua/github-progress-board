@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { githubPlan } from '../dist/github-planning.mjs';
+import { parseSnapshotImport } from '../dist/github-snapshot.mjs';
 import { issueAcceptanceRecord, releaseLifecycle } from '../dist/release-lifecycle.mjs';
 import { releaseAcceptance } from '../dist/release-acceptance.mjs';
 import { releaseTaskCounts } from '../dist/release-task-counts.mjs';
@@ -69,4 +70,13 @@ test('旧snapshotは所属やClosedから対象版を補わず、新旧混在で
   const legacy=snapshot.items.find(issue=>issue.number===173);
   delete legacy.acceptanceReleaseUrl;
   assert.deepEqual(acceptance(snapshot,'v0.10.0'),{numbers:[58,240],unfetched:true});
+});
+
+test('取込snapshotに公開版のnullだけがあるときも、本文の受入待ちは未取得になる', () => {
+  const snapshot = releaseAcceptanceSnapshot();
+  const issue = snapshot.items.find(item=>item.number===600);
+  delete issue.acceptancePending;
+  issue.acceptanceReleaseUrl = null;
+  const [imported] = parseSnapshotImport(JSON.stringify(snapshot));
+  assert.deepEqual(acceptance(imported,'v0.12.0'),{numbers:[],unfetched:true});
 });

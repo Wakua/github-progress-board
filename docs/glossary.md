@@ -17,14 +17,15 @@
 「確認待ち」の作業件数と承認待ちのPR件数は一致するとは限らない。
 たとえば、作業が「要対応」なら、承認待ちのPRがあっても「確認待ち」には並ばない。
 
-リリース一覧は公開版ごとに受入待ちの要求を数える。詳しくは[記録先と集計範囲](development.md#公開版と進捗画面の記録)を確認する。
+リリース一覧は公開版ごとに受入待ちの要求を数える。
+詳しくは[記録先と集計範囲](development.md#公開版と進捗画面の記録)を確認する。
 Milestoneの説明の `受入: 確認中` は、リリース全体の「受入確認中」を示す（[`releaseLifecycle`](../dist/release-lifecycle.mjs)）。
 
 ## Issueの役割と親子関係
 
 | 用語 | 使い分け | 画面の表示 | コードの識別子 | 定義先 |
 | --- | --- | --- | --- | --- |
-| 要求のIssue | 受入条件と結果の記録先を探す | 専用の表示はない。親Issueや作業Issueが兼ねる場合もある | 専用の種別はない。`acceptancePending` は受入待ちの有無 | [要求ごとの受入](development.md#要求ごとの受入) |
+| 要求のIssue | 受入条件と結果の記録先を探す | リリース一覧の「受入待ち」の件数から開く | 専用の種別は設けず、`acceptancePending` に受入待ちの有無を保持する | [要求ごとの受入](development.md#要求ごとの受入) |
 | `[Hub]` 親Issue | 配下の作業をまとめる。親子関係はIssue名の接頭辞で判定しない | 最上位の親は「目標」。例：`[Hub] 予約` →「予約」 | [`githubPlan`](../dist/github-planning.mjs) の `goals`、`issues[].parent`、`issues[].childCount`。表示名は `issueTitle` | [GitHubから表示する計画](specification.md#githubから表示する計画) |
 | 作業Issue | 見積や担当を割り当てる | 「作業」。子のない単独Issueも含む | [`githubPlan`](../dist/github-planning.mjs) の `tasks`（`childCount === 0`） | [親子Issue](specification.md#親子issue) |
 

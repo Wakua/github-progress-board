@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { startReleaseAcceptanceReview } from './release-acceptance-review-server.mjs';
-import { issueUrl, releaseUrl } from './release-acceptance-fixture.mjs';
+import { issueUrl, releaseAcceptanceSnapshot, releaseUrl } from './release-acceptance-fixture.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const { server, base } = process.env.QA_ACCEPTANCE_BASE_URL ? {base:process.env.QA_ACCEPTANCE_BASE_URL} : await startReleaseAcceptanceReview();
@@ -80,10 +80,28 @@ try {
   assert.equal(await list.locator('details').count(),0);
   assert.match(await published.innerText(),/完了 4件/);
   await page.setViewportSize({width:320,height:620});
+  const longTitle = 'CreateTestCaseFromCurrentReservationPlanAndConfirmChangesWereApplied';
+  await page.route('**/api/github/refresh', route => {
+    const snapshot = releaseAcceptanceSnapshot();
+    snapshot.items.find(issue=>issue.number===200).title = longTitle;
+    return route.fulfill({json:snapshot});
+  });
   await page.goto(base + '/qa-review');
   await openPending(changed,2);
+  const longLink = changed.getByRole('link',{name:'#200 '+longTitle,exact:true});
+  await longLink.waitFor();
   await verifyLinks(changed,[200,210]);
-  assert.ok(await changed.evaluate(element => element.scrollWidth <= element.clientWidth + 1));
+  await changed.scrollIntoViewIfNeeded();
+  await save(page,'after-05-long-requirement.jpg');
+  const layout = await longLink.evaluate(link => ({
+    viewport:document.documentElement.clientWidth,
+    pageWidth:document.documentElement.scrollWidth,
+    linkRight:link.getBoundingClientRect().right,
+    linkLines:link.getClientRects().length
+  }));
+  assert.ok(layout.pageWidth <= layout.viewport && layout.linkRight <= layout.viewport && layout.linkLines > 1,
+    JSON.stringify(layout));
+  console.log('長い要求リンク: '+JSON.stringify(layout));
   const summary = changed.locator('summary');
   await summary.press('Enter');
   assert.equal(await changed.locator('details').getAttribute('open'),null);

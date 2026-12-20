@@ -15,6 +15,7 @@ export function releaseAcceptance(issues, published, repositoryUrl) {
     return true;
   }).sort((a, b) => a.number - b.number);
   // Without a target from the snapshot, a possible pending requirement cannot be assigned to a version.
-  const unfetched = issues.some(({item}) => item.acceptancePending !== false && !Object.hasOwn(item, 'acceptanceReleaseUrl'));
+  const unfetched = issues.some(({item}) => item.acceptancePending === undefined ||
+    (item.acceptancePending && !Object.hasOwn(item, 'acceptanceReleaseUrl')));
   return { requirements, unfetched };
 }
