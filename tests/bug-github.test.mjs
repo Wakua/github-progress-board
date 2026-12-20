@@ -132,12 +132,87 @@ test('registering after a restore to an older backup links the existing issue in
   restore(null);await fx.worker.register(fx.actors.admin,report.id);await fx.worker.serialize(()=>fx.worker.processOne());
   assert.equal(fx.client.posts.length,1);assert.equal(fx.store.registration(report.id).number,registered.number);
 });
+test('復元直後に一覧に載っていない報告は再探索で関連付け、新しい報告は先に登録する',async t=>{
+  const fx=fixture(t),report=fx.report();
+  fx.client.lag=8100; // #16で観測した一覧への反映の遅れ。
+  await fx.worker.processOne();
+  const saved=fx.store.registration(report.id);
+  await fx.worker.stop();
+  // 送信前のバックアップには作成要求の時刻もIssue番号もない。
+  fx.store.db.prepare("UPDATE registration_queue SET state='pending',attempted_at=NULL,attempts=0,issue_number=NULL,issue_url=NULL WHERE report_id=?").run(report.id);
+  let time=101300;
+  fx.client.now=()=>time;
+  const worker=new GitHubWorker(fx.store,fx.client,{clock:()=>time});
+  await worker.processOne();
+  assert.equal(fx.store.registration(report.id).retryAt,161300);
+  // 先に組まれた再探索のタイマーで、新着の送信まで60秒待つことを防ぐ。
+  t.mock.timers.enable({apis:['setTimeout']});
+  worker.wakeIfPending();
+  const fresh=fx.report();worker.wake();
+  time+=500;t.mock.timers.tick(500);worker.wake();
+  time+=500;t.mock.timers.tick(500);await worker.serialize(()=>{});
+  assert.equal(fx.store.registration(fresh.id).number,102);
+  time=161300;t.mock.timers.tick(59000);await worker.serialize(()=>{});
+  assert.equal(fx.store.registration(report.id).number,saved.number);
+  assert.equal(fx.client.posts.length,2);
+});
+test('再探索の待機中に停止しても、再起動後の元の予定で未作成の報告を1件だけ登録する',async t=>{
+  const fx=fixture(t),report=fx.report();
+  await fx.worker.stop();
+  let time=100000;
+  const start=()=>new GitHubWorker(fx.store,fx.client,{clock:()=>time});
+  const first=start();await first.processOne();first.wakeIfPending();await first.stop();
+  time=159999;
+  const second=start();await second.processOne();
+  assert.equal(fx.client.posts.length,0);
+  time=160000;await second.processOne();
+  assert.equal(fx.store.registration(report.id).number,101);
+  assert.equal(fx.store.registration(report.id).retryAt,0);
+  assert.equal(fx.client.posts.length,1);
+});
+test('再試行の受付後に元の作成が完了しても、再起動を挟んで同じIssueに関連付ける',async t=>{
+  const fx=fixture(t),report=fx.report(),create=fx.client.createIssue.bind(fx.client);
+  let pending;
+  fx.client.createIssue=async(...args)=>{pending=args;throw new GitHubFailure('応答途絶',{uncertain:true});};
+  await fx.worker.processOne();fx.client.createIssue=create;
+  fx.setClock(160000);await fx.worker.reconcile(fx.actors.admin,report.id);
+  const checked=fx.store.registration(report.id);
+  await fx.worker.retryUnknown(fx.actors.admin,report.id,{confirmNoIssue:true,revision:checked.revision});
+  fx.setClock(161000);await fx.worker.register(fx.actors.admin,report.id);
+  await fx.worker.processOne();assert.equal(fx.client.posts.length,0);
+  fx.setClock(165000);await create(...pending);
+  await fx.worker.stop();let time=219999;
+  const worker=new GitHubWorker(fx.store,fx.client,{clock:()=>time});
+  await worker.processOne();assert.equal(fx.store.registration(report.id).state,'pending');
+  time=220000;await worker.processOne();
+  assert.equal(fx.store.registration(report.id).number,101);
+  assert.equal(fx.client.posts.length,1);
+});
+test('再試行予定の探索で通信が途切れたら作成せず、登録をやり直すと既存のIssueを見つける',async t=>{
+  const fx=fixture(t),report=fx.report(),find=fx.client.findIssues.bind(fx.client);
+  await fx.worker.stop();
+  let time=100000;
+  const worker=new GitHubWorker(fx.store,fx.client,{clock:()=>time});
+  await worker.processOne();
+  fx.client.findIssues=async()=>{throw new GitHubFailure('一覧の取得失敗',{status:503});};
+  time=160000;await worker.processOne();
+  assert.equal(fx.store.registration(report.id).state,'failed');
+  assert.equal(fx.client.posts.length,0);
+  fx.client.findIssues=find;
+  fx.client.issues.push({number:201,html_url:url(201),body:worker.marker(report.id)+'\n',labels:[]});
+  await worker.register(fx.actors.admin,report.id);await worker.processOne();
+  assert.equal(fx.store.registration(report.id).number,201);
+  assert.equal(fx.client.posts.length,0);
+});
 test('several issues with the same identifier stop registration for a manual check',async t=>{
   const fx=fixture(t);const report=fx.report();
+  // 再探索で候補が複数見つかったら、自動で再試行する予定を残さない。
+  fx.store.db.prepare('UPDATE registration_queue SET retry_at=100000 WHERE report_id=?').run(report.id);
   fx.client.issues=[201,202].map(number=>({number,html_url:url(number),body:fx.worker.marker(report.id)+'\n',labels:[]}));
   await fx.worker.processOne();
   const row=fx.store.registration(report.id);
   assert.equal(row.state,'unknown');assert.deepEqual(row.candidates.map(item=>item.number),[201,202]);assert.equal(fx.client.posts.length,0);
+  assert.equal(row.retryAt,0);
   await assert.rejects(fx.worker.retryUnknown(fx.actors.admin,report.id,{confirmNoIssue:true,revision:row.revision}),error=>error.status===409);
 });
 test('a failed lookup never reaches creation and does not mark the result unknown',async t=>{
@@ -805,6 +880,7 @@ test('a sent pending creation is recovered before a repository change can duplic
   const before=fx.store.registration(report.id),{client,worker}=await switchRepository(fx,'qa-fixture/another');
   const recovered=fx.store.registration(report.id);
   assert.equal(recovered.state,'unknown');assert.equal(recovered.repository,approvedRepository);assert.equal(recovered.holdUntil,160000);assert.equal(recovered.revision,before.revision+1);
+  assert.equal(recovered.retryAt,0);
   await assert.rejects(worker.register(fx.actors.admin,report.id),error=>error.status===409);await worker.processOne();assert.equal(client.posts.length,0);
   await worker.stop();fx.setClock(300000);const original=new GitHubWorker(fx.store,fx.client,{clock:()=>300000});
   await original.reconcile(fx.actors.admin,report.id);assert.equal(fx.store.registration(report.id).state,'registered');assert.equal(fx.client.posts.length,1);
