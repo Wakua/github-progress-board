@@ -192,13 +192,13 @@ function openCaseEditor(mode, triggerId, onClose, draftId) {
     if (phase === 'ready') cases = refreshed;
     unsubscribe?.();
     editor.dispose();
-    onClose(savedRecord);
+    onClose(savedRecord, phase === 'ready');
     focus(triggerId);
   }, { once: true });
   caseModal.showModal();
 }
 function visibleCases(excluded=[]){return cases.filter(c=>c.status==='Active'&&!excluded.includes(c.id)&&(!filter||c.category===filter)&&`${c.title} ${c.id}`.toLowerCase().includes(query.toLowerCase()));}
-function picker(ids,excluded=[]){const visible=visibleCases(excluded);return `<div class="filter"><input type="search" id="case-search" aria-label="ケースを検索" placeholder="ケース名・ID" value="${esc(query)}"><select id="category" aria-label="カテゴリ"><option value="">すべてのカテゴリ</option>${[...new Set(cases.map(c=>c.category))].filter(Boolean).sort().map(c=>`<option ${filter===c?'selected':''}>${esc(c)}</option>`).join('')}</select><small>Activeのみ</small></div><div class="selection"><span>${visible.length}件 <span class="muted">· 選択 ${ids.length}件</span></span><button type="button" id="select-visible" ${visible.length?'':'disabled'}>${visible.every(c=>ids.includes(c.id))&&visible.length?'表示中の選択を外す':'表示中をすべて選ぶ'}</button></div><div id="case-picker">${visible.map(c=>`<label class="case-pick"><input type="checkbox" id="pick-${c.id}" data-case="${c.id}" ${ids.includes(c.id)?'checked':''}><span class="title"><small>${esc(c.id)} · ${esc(c.category)}</small>${esc(c.title)}</span></label>`).join('')||'<p class="empty">該当するActiveケースがありません</p>'}</div>`;}
+function picker(ids,excluded=[]){const visible=visibleCases(excluded);return `<div class="filter"><input type="search" id="case-search" aria-label="ケースを検索" placeholder="ケース名・ID" value="${esc(query)}"><select id="category" aria-label="カテゴリ"><option value="">すべてのカテゴリ</option>${[...new Set([filter,...cases.map(c=>c.category)])].filter(Boolean).sort().map(c=>`<option ${filter===c?'selected':''}>${esc(c)}</option>`).join('')}</select><small>Activeのみ</small></div><div class="selection"><span>${visible.length}件 <span class="muted">· 選択 ${ids.length}件</span></span><button type="button" id="select-visible" ${visible.length?'':'disabled'}>${visible.every(c=>ids.includes(c.id))&&visible.length?'表示中の選択を外す':'表示中をすべて選ぶ'}</button></div><div id="case-picker">${visible.map(c=>`<label class="case-pick"><input type="checkbox" id="pick-${c.id}" data-case="${c.id}" ${ids.includes(c.id)?'checked':''}><span class="title"><small>${esc(c.id)} · ${esc(c.category)}</small>${esc(c.title)}</span></label>`).join('')||'<p class="empty">該当するActiveケースがありません</p>'}</div>`;}
 function bindPicker(ids,update,excluded,redraw){
  on('case-search','input',e=>{query=e.target.value;const pos=e.target.selectionStart;redraw();focus('case-search');requestAnimationFrame(()=>el('case-search')?.setSelectionRange(pos,pos));});
  on('category','change',e=>{filter=e.target.value;redraw();focus('category');});
@@ -242,7 +242,7 @@ function detailView(p){
  <div class="section-head"><h3>ケース</h3><button id="add-cases" ${done?'disabled':''}>＋ ケースを追加</button></div>
  ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=executionCase(p,id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${resumeAction(p,tc)}${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? tc.unavailable ? `<span>未実施${tc.status==='Draft'?'':' · '+esc(tc.unavailable)}</span>` : `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : resultButton(r)}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
  <div class="section"><div class="section-head"><h3>実施条件 <span class="muted">${p.conditions.length}</span></h3><button id="manage-env" ${done?'disabled':''}>${p.conditions.length?'条件を編集':'＋ 条件を追加'}</button></div>${p.conditions.length?`<p class="muted">${p.conditions.map(envName).map(esc).join(' ／ ')}</p>`:''}</div>
- <details class="optional"><summary>履歴 ${p.history.length}件・実施記録</summary><ul class="history">${p.history.map(h=>`<li><time>${esc(new Date(h.at).toLocaleString('ja-JP'))}</time>${esc(h.text)}<details><summary>変更内容</summary><pre>${esc(historyDetails(h))}</pre></details></li>`).join('')}</ul><h3>実施者・実施日時</h3>${p.results.map(r=>`<p class="hint">${r.caseId} · ${esc(envName(p.conditions.find(e=>e.id===r.envId)))}：${r.recordedAt===null?'未実施（実施者・日時なし）':`${esc(r.performer)} · ${esc(localTime(r.date))}`}</p>`).join('')}</details>
+ <details class="optional"><summary>履歴 ${p.history.length}件・実施記録</summary><ul class="history">${p.history.map(h=>`<li><time>${esc(new Date(h.at).toLocaleString('ja-JP'))}</time>${esc(historyTitle(h))}<details><summary>変更内容</summary><pre>${esc(historyDetails(h))}</pre></details></li>`).join('')}</ul><h3>実施者・実施日時</h3>${p.results.map(r=>`<p class="hint">${r.caseId} · ${esc(envName(p.conditions.find(e=>e.id===r.envId)))}：${r.recordedAt===null?'未実施（実施者・日時なし）':`${esc(r.performer)} · ${esc(localTime(r.date))}`}</p>`).join('')}</details>
  <div class="admin">${canDelete(p)?'<button id="delete-plan" class="danger">下書きを削除</button>':`<span class="lock">${p.results.some(r=>r.recordedAt!==null)?'結果を記録した計画は削除できません':'削除できるのは結果のない下書きです'}</span>`}<div class="right">${done?`${p.state==='Completed'?'<button id="archive">保管する</button> <button id="reopen" class="primary">再開する</button>':''}`:`${p.state==='Draft'?`<button id="start-plan" ${startError?'disabled':c['Not Run']?'class="primary"':''}>実施を開始</button>`:''}
  ${startError?`<p class="hint">${esc(startError)}</p>`:`<button id="complete" class="primary" ${completion(p).blocked?'disabled':''}>計画を完了</button>${c['Not Run']?`<p class="hint">未実施 ${c['Not Run']}件が残っています</p>`:''}`}`}</div></div>`;}
 
@@ -329,6 +329,14 @@ async function load(reopenPlanId){
   retryAction=()=>load(reopenPlanId);
   showError();
  } finally{busy=false;setBusy();}
+}
+function historyTitle(h) {
+ // 一度の保存で複数の履歴が同じ変更前後の値を持つため、版の変更行だけを読み替える。
+ const previous = h.before?.version;
+ if (previous && h.after?.version === '' && h.text === `対象バージョンを変更：${previous} → `) {
+  return `対象バージョンを解除：${previous}`;
+ }
+ return h.text;
 }
 function historyDetails(h){
  if (h.after?.caseId && h.after?.envId) {
@@ -701,27 +709,66 @@ function editPlan(p){
  }));
 }
 function addCases(p){
- let ids=[],caseNotice='';filter='';query='';
+ let ids=[],caseNotice='',refreshFailed=false;filter='';query='';
  const draw=()=>{
+  const previousCases = cases;
   const failure=modal.querySelector('.global-error');
   modal.innerHTML=`<h2 id="dialog-title">ケースを追加</h2>
-   <div class="plan-case-actions"><button type="button" id="plan-create-case">＋ ケースを登録</button><button type="button" id="plan-activate-case">Draftを有効化</button></div>
+   <div class="plan-case-actions">
+    <button type="button" id="refresh-cases">候補を再取得</button>
+    <button type="button" id="plan-create-case">＋ ケースを登録</button>
+    <button type="button" id="plan-activate-case">Draftを有効化</button>
+   </div>
+   ${refreshFailed?'<p role="alert" class="error">候補を取得できませんでした。もう一度「候補を再取得」を押してください。</p>':''}
    ${caseNotice?`<p role="status">${esc(caseNotice)}</p>`:''}
    ${picker(ids,p.caseIds)}
    ${p.conditions.length?`<div class="summary"><strong>未実施 ＋${ids.length*p.conditions.length}件</strong></div>`:''}
    <div class="actions"><button data-close>キャンセル</button><button id="add-selected" class="primary" ${ids.length?'':'disabled'}>${ids.length}ケースを追加</button></div>`;
   if(failure)modal.prepend(failure);
   modal.querySelector('[data-close]').onclick=()=>modal.close();
-  bindPicker(ids,next=>{
+  const updateSelection = next => {
    if(saveError){clearError();retryAction=null;}
    ids=next;draw();
-  },p.caseIds,draw);
-  const after=action=>record=>{
-   if(record){
-    caseNotice=`${record.id}を${action}しました`;
-    if (p.caseIds.includes(record.id)) render();
+  };
+  bindPicker(ids,updateSelection,p.caseIds,draw);
+  const reconcile = (manual = false) => {
+   refreshFailed=false;
+   // 取得した一覧には計画内のケースも含まれる。追加を取り消しても古い結果入力を残さない。
+   const previous = new Map(previousCases.map(c=>[c.id,c.revision]));
+   const latest = new Map(cases.map(c=>[c.id,c.revision]));
+   if (p.caseIds.some(id=>previous.get(id)!==latest.get(id))) {
+    // 保存エラーと再試行はダイアログ内に保ち、計画の詳細だけを更新する。
+    app.querySelector('.workspace > .panel').innerHTML=detailView(p);
+    bindDetail(p);
    }
-   draw();
+   // 検索やカテゴリで隠れたActiveも選択の対象に残す。
+   const active = new Set(cases.filter(c=>c.status==='Active').map(c=>c.id));
+   const remaining = ids.filter(id=>active.has(id));
+   const removed = ids.length - remaining.length;
+   if (manual) caseNotice = removed ? `追加できない${removed}件を選択から外しました` : '候補を再取得しました';
+   if (removed) updateSelection(remaining);
+   else draw();
+  };
+  on('refresh-cases','click',async()=>{
+   if (busy) return;
+   busy=true;setBusy();
+   try {
+    cases=await planRepository.loadCases();
+   } catch {
+    refreshFailed=true;
+    caseNotice='';
+    draw();
+    return;
+   } finally {
+    busy=false;setBusy();
+    focus('refresh-cases');
+   }
+   reconcile(true);
+  });
+  const after=action=>(record,refreshed)=>{
+   if (!refreshed) return;
+   caseNotice=record ? `${record.id}を${action}しました` : '';
+   reconcile();
   };
   on('plan-create-case','click',()=>openCaseEditor('create','plan-create-case',after('保存')));
   on('plan-activate-case','click',()=>openCaseEditor('activate','plan-activate-case',after('有効化')));
