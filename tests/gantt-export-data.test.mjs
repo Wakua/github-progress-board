@@ -18,10 +18,11 @@ test('リリースと計算に必要な前提を渡し、無関係な作業を�
   const groups = releaseGoalGroups(milestone, result.tasks, input.issues);
   const selected = githubPlan(snapshot).releases.find(release => release.number === 3);
   const tasksByKey = new Map(selected.tasks.map(task => [task.item.url.toLowerCase(), task]));
+  const fold = { collapsed: true, parents: new Set([key(300), key(41)]) };
 
-  const exported = exportData(input, result, milestone, {
-    groups, tasksByKey, fold: { parents: new Set() },
-  });
+  const exported = exportData(input, result, milestone, { groups, tasksByKey, fold });
+  assert.deepEqual(exported.options.fold, { collapsed: true, parents: [key(300)] });
+  assert.deepEqual([...fold.parents], [key(300), key(41)]);
   assert.equal(exported.milestone.title, '音源納品');
   const issues = new Map(exported.input.issues.map(issue => [issue.key, issue]));
   for (const number of [11, 21, 23, 31, 32, 35]) assert.ok(issues.has(key(number)));
@@ -117,9 +118,10 @@ for (const diagnosticNeedsOtherRelease of [false, true]) {
     assert.ok(input.issues.find(issue => issue.key === key(successor)).blockedBy.keys.includes(key(prerequisite)));
     assert.equal(input.issues.find(issue => issue.key === key(201)).parent.value, key(200));
 
-    const exported = exportData(input, result, milestone, {
-      groups, tasksByKey: new Map(), fold: { parents: new Set() },
-    });
+    const fold = { collapsed: false, parents: new Set([key(200), key(300)]) };
+    const exported = exportData(input, result, milestone, { groups, tasksByKey: new Map(), fold });
+    assert.deepEqual(exported.options.fold, { collapsed: false, parents: [] });
+    assert.deepEqual([...fold.parents], [key(200), key(300)]);
     assert.deepEqual(exported.input.issues.map(issue => issue.key).sort(), diagnosticKeys);
     assert.deepEqual(exported.result.diagnostics.map(item => item.key).sort(), diagnosticKeys);
     assert.deepEqual(exported.result.tasks, []);
@@ -127,7 +129,9 @@ for (const diagnosticNeedsOtherRelease of [false, true]) {
     const payload = JSON.stringify(exported);
     assert.equal(payload.includes(key(401)), false, '別リリースの前提・後続のURLを含めない');
     assert.equal(payload.includes('稼働確認'), false);
-    assert.equal(payload.includes(key(200)), false, '収録範囲外の親のURLを含めない');
+    for (const parentNumber of [200, 300]) {
+      assert.equal(payload.includes(key(parentNumber)), false, '収録範囲外の親のURLを含めない');
+    }
   });
 }
 
