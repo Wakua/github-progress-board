@@ -50,6 +50,12 @@ async function checkDiagnostics(page, suffix) {
     await capture(chart.locator('..'), 'before-01-diagnostics-' + suffix);
     return;
   }
+  assert.equal(await page.locator('.gantt-filters').count(), 1);
+  assert.equal(await page.locator('.gantt-filters').isVisible(), false);
+  if (suffix === 'html') {
+    assert.equal(await page.locator('#task-search').count(), 1);
+    assert.equal(await page.locator('#task-search').isVisible(), false);
+  }
   await reason.click();
   assert.match(await dialog.innerText(), /子Issue.*取得失敗/);
   assert.equal(await dialog.locator('[data-follow]').count(), 3);
@@ -119,6 +125,18 @@ async function checkOwners(page, suffix) {
   if (await parent.getAttribute('aria-expanded') === 'false') await parent.click();
   assert.equal(await chart.locator('.task-button:visible').count(), 3);
   assert.equal(await dialog.isVisible(), false);
+
+  await findOwner.selectOption({ label: '担当未定' });
+  const release = chart.locator('[data-gantt="release-toggle"]');
+  await release.click();
+  assert.equal(await release.getAttribute('aria-expanded'), 'false');
+  await phase.uncheck();
+  await noMatches.waitFor();
+  await phase.check();
+  await noMatches.waitFor({ state: 'hidden' });
+  assert.equal(await release.getAttribute('aria-expanded'), 'false');
+  await release.click();
+  assert.match(await chart.locator('.task-button:visible').innerText(), /実装B/);
 }
 
 try {

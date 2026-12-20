@@ -5,10 +5,6 @@ export function exportData(input, result, milestone, options) {
   const required = new Set(milestone.taskKeys);
   const overlaps = result.overlaps.filter(overlap => overlap.taskKeys.some(key => required.has(key)));
   const keys = new Set([...required, ...milestone.targetTaskKeys, ...overlaps.flatMap(overlap => overlap.taskKeys)]);
-  if (!groups.length) {
-    const diagnostics = new Set(milestone.diagnosticIds);
-    for (const item of result.diagnostics) if (diagnostics.has(item.id)) keys.add(item.key);
-  }
   const rows = new Set();
   function addRows(entries) {
     for (const entry of entries) {
@@ -40,12 +36,34 @@ export function exportData(input, result, milestone, options) {
   }) : [];
   for (const key of keys) for (const neighbor of related.get(key) ?? []) keys.add(neighbor);
 
+  // A diagnosis can open the affected issue without exposing its dependency graph.
+  const diagnosisOnly = new Set();
+  if (!groups.length) {
+    const diagnostics = new Set(milestone.diagnosticIds);
+    for (const item of result.diagnostics) {
+      if (diagnostics.has(item.id) && !keys.has(item.key)) diagnosisOnly.add(item.key);
+    }
+    for (const key of diagnosisOnly) keys.add(key);
+  }
+
   const { baseDate, fetchedAt } = input;
-  const issues = input.issues.filter(issue => keys.has(issue.key)).map(issue => ({
-    ...issue,
-    projects: [],
-    children: { ...issue.children, keys: issue.children.keys.filter(key => keys.has(key)) },
-  }));
+  const issues = input.issues.filter(issue => keys.has(issue.key)).map(issue => {
+    const saved = {
+      ...issue,
+      projects: [],
+      children: { ...issue.children, keys: issue.children.keys.filter(key => keys.has(key)) },
+    };
+    if (diagnosisOnly.has(issue.key)) {
+      const { parent, blockedBy } = issue;
+      if (parent.value && !keys.has(parent.value)) saved.parent = { value: null, problem: 'not-fetched' };
+      const prerequisites = blockedBy.keys.filter(key => keys.has(key));
+      saved.blockedBy = {
+        ...blockedBy, keys: prerequisites,
+        complete: blockedBy.complete && prerequisites.length === blockedBy.keys.length,
+      };
+    }
+    return saved;
+  });
   const milestones = input.milestones.map(({ key, title, tasks }) => ({
     key, title, tasks: { keys: tasks.keys.filter(key => keys.has(key)) },
   })).filter(release => release.key === milestone.key || release.tasks.keys.length);
