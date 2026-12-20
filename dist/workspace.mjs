@@ -1,5 +1,5 @@
 import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo } from './engine.mjs';
-import { validateSnapshot, attachSnapshot, repositoryKey, isApprovalLimit, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
+import { validateSnapshot, attachSnapshot, repositoryKey, isApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { isNextActions, isNextActionId, isIssueNumber, MAX_NEXT_ACTIONS } from './next-action.mjs';
 
 export const SCHEMA_VERSION = 1;
@@ -163,10 +163,25 @@ export function selectProject(workspace, projectId) {
   workspace.selectedProjectId = projectId;
 }
 
-// 承認待ちのPRの上限はプロジェクトごとの設定で、未設定のプロジェクトは既定の件数を使う。
-export function setApprovalLimit(workspace, projectId, limit) {
+export function projectsForRepository(workspace, repositoryUrl) {
+  const key = repositoryKey(repositoryUrl);
+  return workspace.projects.filter(project => project.repositoryUrl?.toLowerCase() === key);
+}
+
+// null の上限は無制限。保存値が異なる場合は設定全体を null で返す。
+export function sharedApprovalSetting(projects) {
+  const saved = projects.filter(project => project.approvalLimit !== undefined);
+  const project = saved[0];
+  if (!project) return { project: projects[0], limit: APPROVAL_LIMIT, source: 'default' };
+  if (saved.some(other => other.approvalLimit !== project.approvalLimit)) return null;
+  return { project, limit: project.approvalLimit, source: 'saved' };
+}
+
+export function setApprovalLimit(workspace, projectId, limit, { shareByRepository = false } = {}) {
   if (!isApprovalLimit(limit)) fail(`承認待ちの上限は1〜${APPROVAL_LIMIT_MAX}の整数で入力してください。`);
-  findProject(workspace, projectId).approvalLimit = limit;
+  const project = findProject(workspace, projectId);
+  const targets = shareByRepository && project.repositoryUrl ? projectsForRepository(workspace, project.repositoryUrl) : [project];
+  for (const target of targets) target.approvalLimit = limit;
 }
 
 // 作業に付ける「次にすること」の区分はプロジェクトごとの設定で、GitHub snapshotの取得では変更しない。actionId が null なら区分を外す。

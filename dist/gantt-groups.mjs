@@ -64,12 +64,12 @@ export function goalSchedule(group) {
   let firstUnscheduled = null;
   for (const task of remaining) {
     if (!task.earliestStart || !task.earliestFinish) {
-      firstUnscheduled ??= task.key;
+      if (!firstUnscheduled || (firstUnscheduled.closedRelease && !task.closedRelease)) firstUnscheduled = task;
       continue;
     }
     scheduled++;
     if (!earliestStart || calendarPosition(task.earliestStart) < calendarPosition(earliestStart)) earliestStart = task.earliestStart;
     if (!earliestFinish || calendarPosition(task.earliestFinish) > calendarPosition(earliestFinish)) earliestFinish = task.earliestFinish;
   }
-  return {earliestStart, earliestFinish, scheduled, total:leaves.length, remaining:remaining.length, firstUnscheduled};
+  return {earliestStart, earliestFinish, scheduled, total:leaves.length, remaining:remaining.length, firstUnscheduled:firstUnscheduled?.key ?? null};
 }

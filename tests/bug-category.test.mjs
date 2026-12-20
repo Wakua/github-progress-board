@@ -295,6 +295,8 @@ test('the API accepts categories when a report is created and when they are repl
     const post=(route,body,headers={'Content-Type':'application/json'})=>fetch(base+route,{method:'POST',headers,body:typeof body==='string'?body:JSON.stringify(body)});
     const created=await post('reports',{body:'予約一覧が更新されない',reportedVersion:'',requestId:'api-1',uploadIds:[],categories:[12,11]});
     assert.equal(created.status,201);const report=(await created.json()).report;assert.deepEqual(report.categories,[11,12]);
+    const bad=await post('reports',{body:'別の報告',reportedVersion:'',requestId:'api-2',uploadIds:[],categories:[14]});
+    assert.equal(bad.status,400);assert.match((await bad.json()).error,/カテゴリ/);
     assert.deepEqual((await (await fetch(base+'reports')).json()).reports.find(item=>item.id===report.id).categories,[11,12]);
     const replaced=await post('reports/'+report.id+'/categories',{categories:[13],revision:report.revision});
     assert.equal(replaced.status,200);const updated=(await replaced.json()).report;assert.deepEqual(updated.categories,[13]);

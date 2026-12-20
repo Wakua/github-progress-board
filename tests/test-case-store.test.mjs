@@ -41,7 +41,7 @@ test('receipt persists, replay does not repeat a write or roll back a later upda
 });
 test('validation rejects malformed requests without changing cases or receipts', t => {
   const { store } = fixture(t), first=create(store), base={values:caseValues(first),revision:1,requestId:'invalid'};
-  for (const request of [null,{...base,revision:0},{...base,requestId:''},{...base,values:{...base.values,steps:' '}},{...base,values:{...base.values,status:'Done'}},{...base,values:{...base.values,unknown:'x'}},{...base,values:{...base.values,title:'x'.repeat(501)}},{...base,values:{...base.values,id:'TC-999'}},{...base,values:{...base.values,priority:'unknown'}}]) assert.throws(()=>store.save(request));
+  for (const request of [null,{...base,revision:0},{...base,requestId:''},{...base,values:{...base.values,status:'Active',steps:' '}},{...base,values:{...base.values,status:'Done'}},{...base,values:{...base.values,unknown:'x'}},{...base,values:{...base.values,title:'x'.repeat(501)}},{...base,values:{...base.values,id:'TC-999'}},{...base,values:{...base.values,priority:'unknown'}}]) assert.throws(()=>store.save(request));
   assert.deepEqual(store.load().cases,[first]);
   assert.equal(store.db.prepare('SELECT count(*) n FROM case_receipts').get().n,1);
 });

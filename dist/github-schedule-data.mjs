@@ -1,5 +1,6 @@
 // Optional snapshot extension. The existing repository-wide planning stays unchanged.
 export const SCHEDULE_FIELDS = Object.freeze({ status: 'Status', owner: '担当', estimatePoints: 'Estimate', workProgressPercent: '作業進捗率', iteration: 'Iteration' });
+export const PHASE_FIELD = '工程';
 const fail = () => { throw new Error('ガントの取得データが不完全または不整合です。'); };
 const record = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const exact = (v, fields) => { if (!record(v) || fields.some(f => !Object.hasOwn(v, f)) || Object.keys(v).some(f => !fields.includes(f))) fail(); };
@@ -35,14 +36,15 @@ export function validateScheduleData(schedule, snapshot) {
     if (!Array.isArray(i.projects) || i.projects.length > 100 || new Set(i.projects.map(p => p.id)).size !== i.projects.length ||
         typeof i.projectsComplete !== 'boolean' || !problems.includes(i.projectsProblem) || (i.projectsComplete && i.projectsProblem !== null)) fail();
     for (const p of i.projects) {
-      exact(p, ['id', 'title', 'url', 'fieldSources', ...Object.keys(SCHEDULE_FIELDS)]);
+      const fields = record(p) && Object.hasOwn(p, 'phase') ? { ...SCHEDULE_FIELDS, phase: PHASE_FIELD } : SCHEDULE_FIELDS;
+      exact(p, ['id', 'title', 'url', 'fieldSources', ...Object.keys(fields)]);
       text(p.id); text(p.title);
       if (typeof p.url !== 'string' || !/^https:\/\/github\.com\/(users|orgs)\/[\w.-]+\/projects\/[1-9]\d*$/.test(p.url)) fail();
       const catalog = JSON.stringify([p.title, p.url]);
       if (catalogs.has(p.id) && catalogs.get(p.id) !== catalog) fail();
       catalogs.set(p.id, catalog);
-      exact(p.fieldSources, Object.keys(SCHEDULE_FIELDS));
-      for (const [field, name] of Object.entries(SCHEDULE_FIELDS)) {
+      exact(p.fieldSources, Object.keys(fields));
+      for (const [field, name] of Object.entries(fields)) {
         const source = p.fieldSources[field];
         exact(source, ['id', 'name']);
         if (source.name !== name) fail();

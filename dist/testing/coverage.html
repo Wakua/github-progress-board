@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>要求とテストの点検</title>
+  <link rel="stylesheet" href="/testing/coverage.css">
+</head>
+<body>
+  <nav aria-label="管理画面"><a href="/testing/">テストケース</a><a href="/testing/plans.html">テスト計画</a></nav>
+  <main>
+    <header><h1>要求とテストの点検</h1><button id="add-requirement" disabled>＋ 要求を登録</button></header>
+    <p id="status" role="status" aria-live="polite"></p>
+    <div id="load-error" hidden>
+      <p role="alert"></p>
+      <button id="retry">再取得</button>
+    </div>
+    <div class="workspace">
+      <aside id="requirements" aria-label="要求一覧"></aside>
+      <article id="detail"></article>
+    </div>
+  </main>
+  <dialog id="edit" aria-labelledby="edit-title"></dialog>
+  <script type="module" src="/testing/coverage-view.mjs"></script>
+</body>
+</html>

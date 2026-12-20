@@ -103,7 +103,7 @@ Hostedの対応範囲は[ガント情報の取得と保存](#ガント情報の�
 | --- | --- |
 | Issue | 正規化したURL `key`、タイトル、更新日時、開閉、親、子の一覧、blocked by |
 | Project | ID・タイトル・URL、一覧の取得完全性と取得不能の原因 |
-| 計画フィールド | Status・担当・Estimate・作業進捗率・Iterationの取得結果。`fieldSources` にフィールド名と取得できたIDを保持する |
+| 計画フィールド | Status・担当・Estimate・作業進捗率・Iterationの取得結果。単一選択の「工程」は任意項目として取得する。`fieldSources` にフィールド名と取得できたIDを保持する |
 | 値の取得結果 | `value` と `problem`。取得済みの空欄は `value: null, problem: null`、未取得・権限不足・失敗はそれぞれ `not-fetched`・`forbidden`・`failed` とする |
 | 一覧の取得結果 | キーの一覧 `keys`、全件数 `totalCount`、完全性 `complete`、取得不能の `problem` を保持する |
 
@@ -143,7 +143,7 @@ APIの一次・二次制限と時間切れには、既存の `rate_limited`・`t
 
 完了判定は出典を絞る前のProject一覧に対して求める。
 計画値は選ばれたProjectだけから渡し、別Projectの値で不足を埋めない。
-Milestoneの期日は日時の年月日部分を使い、旧snapshotで不足する前提・親子・進捗率は未取得のまま渡す。
+Milestoneの期日は日時の年月日部分を使い、旧snapshotで不足する前提・親子・進捗率・工程は未取得のまま渡す。
 入出力の意味は[計算側の入力契約](milestone-gantt-calculation.md#入力)を参照する。
 このadapterは保存・通信・画面の組込みを行わない。
 
@@ -155,6 +155,9 @@ Milestoneの期日は日時の年月日部分を使い、旧snapshotで不足す
 | snapshot JSONの手動取込 | 拡張あり・なしの両方を検証する。下記のREST専用helperは拡張情報を生成しない |
 | クラウドのworkspace保存・読込み | 共通validatorを使い、拡張情報を保持する。GitHubの自動取得はしない |
 | 限定Hosted MCP | 保存済み拡張情報の読取りはできる。計画情報付きsnapshotの更新は拒否し、保存済みデータを保持する |
+
+ローカル自動取得は、RESTで取得したIssue本文から[計画上の関係](milestone-gantt.md#成果物の受け渡しと機能の再利用)を読み、受け取るIssueの計画情報に関係だけを保存する。
+本文を取得していない旧snapshotでは「未取得」と表示する。
 
 GraphQLの項目はGitHub公式の[Issue](https://docs.github.com/en/graphql/reference/issues)・[Project](https://docs.github.com/en/graphql/reference/projects)の定義を使う。
 Hosted MCPによる取得範囲の拡張、GitHubへの書込み、画面への接続はこの取得機能に含めない。

@@ -55,6 +55,7 @@ function planningFor(issue, sourceProjectId) {
   const sourceProblem = !sourceProjectId ? 'unselected' : selected ? null : issue.projectsComplete ? 'not-member' : 'unavailable';
   return {
     sourceProjectId: sourceProjectId || null, sourceProblem,
+    phase: selected?.phase ?? missing(issue.projectsProblem ?? 'not-fetched'),
     ...Object.fromEntries(['status', 'owner', 'estimatePoints', 'workProgressPercent', 'iteration']
       .map(field => [field, selected ? structuredClone(selected[field]) : missing(issue.projectsProblem ?? 'not-fetched')])),
   };

@@ -9,24 +9,32 @@ import * as view from '../dist/bugs/view.mjs';
 // 実際の画面のコードの「対応状況と次の操作」の帯を、擬似DOMと偽のAPIで動かし、入力欄の開き方と送信を検証する。
 const report=(overrides={})=>({id:'r1',title:'予約一覧が更新されない',status:'received',revision:3,targetVersion:'',developerNote:'',isOwn:true,...overrides});
 
-function fixture({role='admin',shared=false,fail=null}={}) {
-  const requests=[];
+function fixture({role='admin',shared=false,fail=null,loadRoles=async()=>null,reports=[],detailError='',listError=''}={}) {
+  const requests=[],routes=[];
+  let timer;
   const {node,document}=createBugDom();
   Object.defineProperty(node('#report-form'),'elements',{value:{files:{}}});
   const fetch=async (url,options={})=>{
     const route=url.replace('/api/bugs/','');
-    if(route==='reports')return{ok:true,status:200,json:async()=>({reports:[]})};
+    routes.push(route);
+    if(route==='reports')return{ok:!listError,status:listError?503:200,json:async()=>({reports,error:listError})};
+    if(route==='reports/r1'&&detailError)return{ok:false,status:503,json:async()=>({error:detailError})};
     requests.push({route,body:JSON.parse(options.body)});
     if(fail)return{ok:false,status:fail.status,json:async()=>({error:fail.error})};
     return{ok:true,status:200,json:async()=>({matchesTarget:true})};
   };
   const panel=createFilterPanelStub();
-  const context=vm.createContext({...view,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:async()=>null,tags:()=>[]}),document,fetch,URL,location:{href:'http://127.0.0.1:4327/bugs/'},crypto:{randomUUID:()=>'request-1'},
-    setTimeout:()=>0,clearTimeout(){}});
+  const context=vm.createContext({...view,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:()=>{routes.push('tag-roles');return loadRoles();},tags:()=>[]}),document,fetch,URL,location:{href:'http://127.0.0.1:4327/bugs/'},crypto:{randomUUID:()=>'request-1'},
+    setTimeout:(callback,ms)=>{timer={callback,ms};return timer;},clearTimeout:()=>{timer=null;}});
   loadBugApp(context);
   vm.runInContext('actor={id:"local-shared",role:"'+role+'",shared:'+shared+',github:{enabled:false}};',context);
+  if(detailError)vm.runInContext('selected="r1";document.querySelector("#detail").classList.add("mobile-open");',context);
   return {
-    document,requests,notice:()=>node('#notice').textContent,
+    routes,notify:context.notice,
+    tick:async()=>{assert.equal(timer?.ms,5000);await timer.callback();},
+    setFailure:value=>{fail=value;},
+    setListError:value=>{listError=value;},
+    document,requests,notice:()=>node('#notice').textContent,warning:()=>node('#notice').classList.contains('error'),
     build:value=>{context.__report=value;return vm.runInContext('renderWorkflow(__report)',context);}
   };
 }
@@ -44,6 +52,130 @@ test('受付済みと対応中は、入力欄を閉じたまま、ボタン1回�
     assert.equal(fx.notice(),'対応状況を更新しました。');
   }
 });
+test('対応状況を保存した後で役割を読めないときは、保存成功と警告を併記し、次の保存で読めたら警告を消す',async()=>{
+  let failure=new Error('分類の設定に接続できません。');
+  const fx=fixture({loadRoles:async()=>failure});
+  await named(fx.build(report({status:'working'})),'修正済み・公開待ちにする').onclick();
+  assert.deepEqual(fx.requests.map(request=>request.route),['reports/r1/status']);
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/タグの役割を読み込めませんでした。/);
+  assert.match(fx.notice(),/分類の設定に接続できません。/);
+  assert.match(fx.notice(),/「更新」/);
+  assert.equal(fx.warning(),true);
+
+  failure=null;
+  await named(fx.build(report({id:'r2'})),'対応を始める').onclick();
+  assert.equal(fx.notice(),'対応状況を更新しました。');
+  assert.equal(fx.warning(),false);
+});
+test('対応状況の保存後に役割の取得が汎用エラーを返しても、保存の再試行を促さない',async()=>{
+  const error=new Error('保存処理を完了できませんでした。入力を保持して再試行してください。');
+  const fx=fixture({loadRoles:async()=>error});
+  await named(fx.build(report()),'対応を始める').onclick();
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/サーバーエラーでタグの役割を読み込めませんでした。/);
+  assert.match(fx.notice(),/分類は前回のままです。「更新」/);
+  assert.doesNotMatch(fx.notice(),/保存処理|再試行/);
+});
+test('次の対応状況の保存が失敗したら、直前の成功表示を消し、未解消の役割の警告は残す',async()=>{
+  for(const failure of [null,new Error('役割を取得できません。')]) {
+    const fx=fixture({loadRoles:async()=>failure});
+    await named(fx.build(report()),'対応を始める').onclick();
+    assert.match(fx.notice(),/対応状況を更新しました。/);
+    fx.setFailure({status:503,error:'保存できませんでした。'});
+    const next=fx.build(report({id:'r2'}));
+    await named(next,'対応を始める').onclick();
+    assert.match(next.querySelector('.error-text').textContent,/保存できませんでした。/);
+    assert.doesNotMatch(fx.notice(),/対応状況を更新しました/);
+    assert.equal(fx.warning(),Boolean(failure));
+    if(failure)assert.match(fx.notice(),/役割を取得できません。/);
+  }
+});
+const listed=(id,state)=>report({id,github:{state,repository:'qa/booking',tags:{state:'ok',labels:[]}}});
+
+test('保存後に役割と詳細の両方を読み込めなくても、保存成功と失敗した処理を区別し、同じ変更を再送させない',async()=>{
+  const fx=fixture({reports:[listed('r1','registered')],detailError:'詳細の取得がタイムアウトしました。',loadRoles:async()=>new Error('分類設定に接続できません。')});
+  const button=named(fx.build(report()),'対応を始める');
+  await button.onclick();
+  assert.deepEqual(fx.routes,['reports/r1/status','reports','tag-roles','reports/r1']);
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/分類設定に接続できません。/);
+  assert.match(fx.notice(),/詳細の取得がタイムアウトしました。/);
+  assert.match(fx.notice(),/「更新」/);
+  assert.equal(fx.warning(),true);
+  assert.equal(button.disabled,true);
+});
+
+test('保存済みの対応状況を一覧へ再取得できない場合は保存の再試行を促さない',async()=>{
+  const fx=fixture({listError:'保存処理を完了できませんでした。入力を保持して再試行してください。'});
+  await named(fx.build(report()),'対応を始める').onclick();
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/一覧/);
+  assert.doesNotMatch(fx.notice(),/保存処理|再試行/);
+  assert.equal(fx.warning(),true);
+});
+
+test('登録待ちの5秒後の自動更新で分類を読めたら、保存成功を残して古い警告を消す',async()=>{
+  const failures=[new Error('分類を取得できません。'),null];
+  const fx=fixture({reports:[listed('r2','pending')],loadRoles:async()=>failures.shift()});
+  await named(fx.build(report()),'対応を始める').onclick();
+  assert.match(fx.notice(),/分類を取得できません。/);
+  await fx.tick();
+  assert.equal(fx.notice(),'対応状況を更新しました。');
+  assert.equal(fx.warning(),false);
+  assert.equal(fx.requests.length,1);
+});
+
+test('登録中の自動更新で再び失敗したときは、最新の理由と保存成功を残し、復旧後は警告だけを消す',async()=>{
+  const failures=[new Error('分類のタイムアウト'),new Error('保存処理を完了できませんでした。入力を保持して再試行してください。'),null];
+  const fx=fixture({reports:[listed('r2','creating')],loadRoles:async()=>failures.shift()});
+  await named(fx.build(report()),'対応を始める').onclick();
+  await fx.tick();
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/サーバーエラーでタグの役割/);
+  assert.doesNotMatch(fx.notice(),/タイムアウト|再試行/);
+  await fx.tick();
+  assert.equal(fx.notice(),'対応状況を更新しました。');
+  assert.equal(fx.requests.length,1);
+});
+
+test('別の通知が出た後の自動更新では、その通知を保ち、以前の成功を復活させない',async()=>{
+  const failures=[null,new Error('役割を取得できません。'),null];
+  const fx=fixture({reports:[listed('r2','pending')],loadRoles:async()=>failures.shift()});
+  await named(fx.build(report()),'対応を始める').onclick();
+  fx.notify('別の処理のエラー',true);
+  await fx.tick();
+  assert.match(fx.notice(),/別の処理のエラー/);
+  assert.match(fx.notice(),/役割を取得できません。/);
+  await fx.tick();
+  assert.equal(fx.notice(),'別の処理のエラー');
+  assert.equal(fx.warning(),true);
+});
+
+test('保存後の自動更新で一覧が503なら成功と分類警告を保ち、次に読めたら警告だけを消す',async()=>{
+  const failures=[new Error('分類設定の取得がタイムアウトしました。'),null];
+  const fx=fixture({reports:[listed('r2','pending')],loadRoles:async()=>failures.shift()});
+  await named(fx.build(report()),'対応を始める').onclick();
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/分類設定の取得がタイムアウトしました。/);
+
+  fx.setListError('保存処理を完了できませんでした。入力を保持して再試行してください。');
+  await fx.tick();
+  assert.deepEqual(fx.routes,['reports/r1/status','reports','tag-roles','reports']);
+  assert.match(fx.notice(),/対応状況を更新しました。/);
+  assert.match(fx.notice(),/分類設定の取得がタイムアウトしました。/);
+  assert.match(fx.notice(),/サーバーエラーで報告一覧/);
+  assert.doesNotMatch(fx.notice(),/保存処理|再試行/);
+  assert.equal(fx.warning(),true);
+
+  fx.setListError('');
+  await fx.tick();
+  assert.deepEqual(fx.routes.slice(4),['reports','tag-roles']);
+  assert.equal(fx.notice(),'対応状況を更新しました。');
+  assert.equal(fx.warning(),false);
+  assert.equal(fx.requests.length,1);
+});
+
 test('「入力して進める」で入力欄が帯の下に開き、同じ名前のボタンが2つ並ばず、閉じると戻る',async()=>{
   const fx=fixture(),box=fx.build(report());
   named(box,'入力して進める').onclick();
@@ -79,6 +211,7 @@ test('ボタン1回の送信に失敗したときは、帯に理由を出し、�
   const error=box.children.find(child=>child.className==='error-text');
   assert.match(error.textContent,/保存処理を完了できませんでした。/);assert.match(error.textContent,/「更新」で保存結果を確認/);
   assert.doesNotMatch(error.textContent,/入力は保持しています/);
+  assert.doesNotMatch(fx.notice(),/対応状況を更新しました/);
   assert.equal(named(box,'対応を始める').disabled,false);
 });
 test('操作できない利用者には、帯に案内だけを出し、ボタンも入力欄も出さない',()=>{
