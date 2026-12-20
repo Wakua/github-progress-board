@@ -509,6 +509,59 @@ test('別タブで有効化したケースを候補に反映する', async t => 
   assert.deepEqual(errors, [], '画面のJavaScriptエラー');
 });
 
+for (const layout of layouts) {
+  test('候補を再取得して追加を取り消すと、計画内の下書きには結果を入力できない (' + layout.id + ')', async t => {
+    const {editor:page,other,plan,testDataDir,errors} = await setup(t, {
+      id:'refresh-existing',runPass:true,seedPayment:true,
+    }, layout);
+    await selectPlan(page, plan.id);
+    await page.locator('#run-TC-1-windows').waitFor();
+    await page.locator('#add-cases').click();
+    await page.locator('#pick-TC-3').check();
+    await page.locator('#case-search').fill('予約');
+    await page.route('**/api/testing/plans', route=>route.fulfill({
+      status:503,json:{error:'store_unavailable'},
+    }), {times:1});
+    await page.locator('#add-selected').click();
+    await page.locator('#modal #retry:focus').waitFor();
+
+    await other.goto(new URL('/testing/', other.url()).href);
+    await other.getByRole('button', {name:/予約を確認/}).click();
+    await other.locator('select[name="status"]').selectOption('Draft');
+    await other.locator('[name="steps"]').fill('');
+    await other.locator('[name="expected"]').fill('');
+    const saved = other.waitForResponse(r=>r.url().endsWith('/api/testing/cases') &&
+      r.request().method()==='PUT' && r.ok());
+    await other.getByRole('button', {name:'保存',exact:true}).click();
+    await saved;
+
+    const refresh = page.locator('#refresh-cases');
+    await page.route('**/api/testing/cases', route=>route.abort(), {times:1});
+    await refresh.click();
+    await page.getByText(/候補を取得できませんでした/).waitFor();
+    assert.equal(await page.locator('[data-run-case="TC-1"]').count(), 2);
+    await page.locator('#refresh-cases:focus').waitFor();
+    await page.keyboard.press('Enter');
+    await page.getByText('候補を再取得しました',{exact:true}).waitFor();
+    await page.locator('#refresh-cases:focus').waitFor();
+    assert.equal(await page.locator('#case-search').inputValue(),'予約');
+    assert.equal(await page.locator('#add-selected').innerText(),'1ケースを追加');
+    assert.equal(await page.locator('#retry').count(),1);
+    assert.equal(await page.locator('#modal #retry').isEnabled(),true);
+    if (layout.id === 'wide') await page.keyboard.press('Escape');
+    else await page.locator('#modal [data-close]').click();
+    await page.locator('#add-cases:focus').waitFor();
+    assert.equal(await page.locator('[data-run-case="TC-1"]').count(),0);
+    const resume = page.locator('#resume-TC-1');
+    assert.match(await resume.locator('xpath=..').innerText(),/下書き.*手順・期待結果が未入力/);
+    assert.equal(await page.locator('[data-run-case="TC-2"]').count(),2);
+    await resume.press('Enter');
+    await page.locator('#plan-case-editor [name="steps"]:focus').waitFor();
+    assert.deepEqual(withStore(testDataDir, s=>s.loadPlans().plans[0]),plan);
+    assert.deepEqual(errors,[]);
+  });
+}
+
 async function returnToDraft(other) {
   await other.goto(new URL('/testing/', other.url()).href);
   await other.getByRole('button', { name: /予約を取り消す/ }).click();
@@ -616,6 +669,24 @@ for (const layout of layouts) {
       // 再取得前の選択で保存が失敗した場合、無効なケースを再送できないことも確かめる。
       await add.click();
       await page.locator('#modal #retry:focus').waitFor();
+      await page.route('**/api/testing/cases', route=>route.fulfill({
+        status:503,json:{error:'store_unavailable'},
+      }), {times:1});
+      await page.locator('#refresh-cases').click();
+      await page.getByText(/候補を取得できませんでした/).waitFor();
+      await page.locator('#refresh-cases:focus').waitFor();
+      assert.equal(await page.locator('#pick-TC-2').isChecked(),true);
+      // 編集画面でも未取得のまま戻ったときは、選択や失敗表示を更新しない。
+      await page.route('**/api/testing/cases', route=>route.abort(), {times:1});
+      await page.locator('#plan-activate-case').press('Enter');
+      const failed = page.locator('#plan-case-modal');
+      await failed.getByRole('button', { name: '再取得', exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      // ダイアログが隠れた直後には、前の編集画面のclose処理が残ることがある。
+      await failed.getByRole('button', { name: '再取得', exact: true, includeHidden:true }).waitFor({state:'detached'});
+      await page.locator('#plan-activate-case:focus').waitFor();
+      assert.equal(await page.getByText(/候補を取得できませんでした/).count(),1);
+      assert.equal(await page.locator('#pick-TC-2').isChecked(),true);
     }
     await page.locator('#plan-activate-case').press('Enter');
     const dialog = page.locator('#plan-case-modal');
@@ -624,6 +695,7 @@ for (const layout of layouts) {
     // ブラウザーはcloseイベントで候補を描き直す前に、元のボタンへフォーカスを戻すことがある。
     await page.locator('#pick-TC-2').waitFor({ state: 'detached' });
     await page.locator('#plan-activate-case:focus').waitFor();
+    assert.equal(await page.getByText(/候補を取得できませんでした/).count(),0);
     const n = keepPayment ? 1 : 0;
     assert.equal(await page.locator('#modal #retry').count(), 0);
     assert.equal(await page.locator('#case-picker [data-case]').count(), 0);

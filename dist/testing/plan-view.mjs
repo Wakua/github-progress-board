@@ -192,7 +192,7 @@ function openCaseEditor(mode, triggerId, onClose, draftId) {
     if (phase === 'ready') cases = refreshed;
     unsubscribe?.();
     editor.dispose();
-    onClose(savedRecord);
+    onClose(savedRecord, phase === 'ready');
     focus(triggerId);
   }, { once: true });
   caseModal.showModal();
@@ -711,6 +711,7 @@ function editPlan(p){
 function addCases(p){
  let ids=[],caseNotice='',refreshFailed=false;filter='';query='';
  const draw=()=>{
+  const previousCases = cases;
   const failure=modal.querySelector('.global-error');
   modal.innerHTML=`<h2 id="dialog-title">ケースを追加</h2>
    <div class="plan-case-actions">
@@ -731,6 +732,15 @@ function addCases(p){
   };
   bindPicker(ids,updateSelection,p.caseIds,draw);
   const reconcile = (manual = false) => {
+   refreshFailed=false;
+   // 取得した一覧には計画内のケースも含まれる。追加を取り消しても古い結果入力を残さない。
+   const previous = new Map(previousCases.map(c=>[c.id,c.revision]));
+   const latest = new Map(cases.map(c=>[c.id,c.revision]));
+   if (p.caseIds.some(id=>previous.get(id)!==latest.get(id))) {
+    // 保存エラーと再試行はダイアログ内に保ち、計画の詳細だけを更新する。
+    app.querySelector('.workspace > .panel').innerHTML=detailView(p);
+    bindDetail(p);
+   }
    // 検索やカテゴリで隠れたActiveも選択の対象に残す。
    const active = new Set(cases.filter(c=>c.status==='Active').map(c=>c.id));
    const remaining = ids.filter(id=>active.has(id));
@@ -744,23 +754,20 @@ function addCases(p){
    busy=true;setBusy();
    try {
     cases=await planRepository.loadCases();
-    refreshFailed=false;
    } catch {
     refreshFailed=true;
     caseNotice='';
+    draw();
+    return;
    } finally {
     busy=false;setBusy();
+    focus('refresh-cases');
    }
-   if (refreshFailed) draw();
-   else reconcile(true);
-   focus('refresh-cases');
+   reconcile(true);
   });
-  const after=action=>record=>{
-   if(record){
-    refreshFailed=false;
-    caseNotice=`${record.id}を${action}しました`;
-    if (p.caseIds.includes(record.id)) render();
-   }
+  const after=action=>(record,refreshed)=>{
+   if (!refreshed) return;
+   caseNotice=record ? `${record.id}を${action}しました` : '';
    reconcile();
   };
   on('plan-create-case','click',()=>openCaseEditor('create','plan-create-case',after('保存')));
