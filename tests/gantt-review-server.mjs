@@ -10,11 +10,11 @@ import { samples } from '../docs/prototypes/milestone-gantt-samples.mjs';
 const root=path.resolve(process.argv[3]||fileURLToPath(new URL('..',import.meta.url)));
 const { createProgressServer }=await import(pathToFileURL(path.join(root,'server.mjs')));
 const foreign = await scheduleSnapshot();
-const choices = {...samples,diagnostics:{label:'子Issue一覧の取得失敗'},'owner-gaps':{label:'担当の取得結果'},inherited:{label:'親だけにリリースを設定'},dependencies:{label:'目標間・親内の依存関係'},goals:{label:'リリースの目標と作業進捗'},collapse:{label:'リリースと親Issueの開閉'},foreign:{label:'別repositoryの同番号'},'audio-plan':{label:'複数リリースの音源制作'},'audio-plan-ruler':{label:'音源制作（ガントの目盛り）'},phases:{label:'予約変更の提供'},'phase-review':{label:'予約変更の提供（再取得の確認）'}};
+const choices = {...samples,search:{label:'予約変更の確認'},diagnostics:{label:'子Issue一覧の取得失敗'},'owner-gaps':{label:'担当の取得結果'},inherited:{label:'親だけにリリースを設定'},dependencies:{label:'目標間・親内の依存関係'},goals:{label:'リリースの目標と作業進捗'},collapse:{label:'リリースと親Issueの開閉'},foreign:{label:'別repositoryの同番号'},'audio-plan':{label:'複数リリースの音源制作'},'audio-plan-ruler':{label:'音源制作（ガントの目盛り）'},phases:{label:'予約変更の提供'},'phase-review':{label:'予約変更の提供（再取得の確認）'}};
 let mode='ok', sample=process.argv[4] || 'basic', progress=null, resume;
 let phaseChange=false, phaseRevision=0;
 const snapshot=(refresh=false)=>{
- const fixedTime = ['audio-plan-ruler','phases','phase-review','diagnostics','owner-gaps'].includes(sample);
+ const fixedTime = ['audio-plan-ruler','phases','phase-review','diagnostics','owner-gaps','search'].includes(sample);
  const minutes = sample === 'phase-review' && refresh ? ++phaseRevision : 0;
  const fetchedAt = fixedTime ? new Date(Date.parse('2026-11-02T00:00:00Z') + minutes * 60000).toISOString() : new Date().toISOString();
  if (sample === 'foreign') return {...structuredClone(foreign),fetchedAt};
@@ -55,7 +55,7 @@ server.on('request',async(req,res)=>{
    const css='.gantt{font-size:32px}.gantt button,.gantt .task-button,.gantt .summary,.gantt .visible-range{font-size:28px}.gantt h2{font-size:36px}.gantt h3{font-size:30px}.gantt .hint,.gantt .task-progress,.gantt .legend,.gantt .duration,.gantt .dates,.gantt .row-warning,.gantt [data-gantt="alerts"] button{font-size:24px}.gantt .timeline-frame{--name-width:250px}.gantt .row{min-height:110px}.gantt .row.header{min-height:80px}.gantt .bar{top:40px}.gantt .bar.point{top:49px}.gantt dialog{max-width:740px}';
    res.setHeader('Content-Type','text/html;charset=utf-8');res.end(html.replace('</head>','<style>'+css+'</style></head>'));
  }
- else if(req.url==='/qa-review' && ['diagnostics','owner-gaps'].includes(sample)) {
+ else if(req.url==='/qa-review' && ['diagnostics','owner-gaps','search'].includes(sample)) {
    res.setHeader('Content-Type','text/html;charset=utf-8');
    res.end('<title>ガントの確認</title><script type="module">localStorage.setItem('+JSON.stringify(STORAGE_KEY)+',await(await fetch("/qa-seed")).text());localStorage.setItem("progress-tool.view.v1",JSON.stringify({tab:"release"}));location.replace("/qa-clock");</script>');
  }

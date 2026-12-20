@@ -179,3 +179,32 @@ test('担当未定と取得できない担当を区別し、未分類の工程�
   assert.deepEqual(filterGanttGroups(groups, issues, '', UNKNOWN_OWNER).map(g => g.key), ['unfetched']);
   assert.deepEqual(filterGanttGroups(groups, issues, '', undefined, new Set(['未分類'])).map(g => g.key), ['unfetched','old','other']);
 });
+
+test('検索と工程に一致した作業から、担当の異なる前提を循環があっても一度ずつ残す', () => {
+  const makeIssue = (title, phase, owner) => ({
+    title, planning: { phase: { value: phase, problem: null }, owner: { value: owner, problem: null } },
+    children: { keys: [] }, completion: { value: 'not-done' },
+  });
+  const byKey = new Map([
+    ['check', makeIssue('予約フローを検証する', '検証', 'Codex')],
+    ['build', makeIssue('予約変更を実装する', '実装', 'Codex')],
+    ['design', makeIssue('画面を設計する', '設計', 'Aki')],
+    ['external', makeIssue('向こうの仕様を確かめる', '資料', 'Nao')],
+    ['other', makeIssue('公開を準備する', '公開準備', 'Codex')],
+  ]);
+  const tree = [{ key: 'goal', children: ['check', 'build', 'design', 'other'].map(leaf) }];
+  const dependencies = { incoming: new Map([
+    ['check', new Set(['build'])],
+    ['build', new Set(['design'])],
+    ['design', new Set(['external'])],
+    ['external', new Set(['build', 'unknown'])],
+  ]), tasks: new Map() };
+  const visible = filterGanttGroups(tree, byKey, ' フロー ', 'Codex', new Set(['検証']), dependencies);
+  assert.deepEqual(visible[0].children.map(row => [row.key, !!row.prerequisite]), [
+    ['check', false], ['build', true], ['design', true],
+  ]);
+  assert.deepEqual(visible[1], {
+    key: 'external', task: { key: 'external', completion: { value: 'not-done' } }, prerequisite: true,
+  });
+  assert.deepEqual(filterGanttGroups(tree, byKey, '見つからない', 'Codex', new Set(['検証']), dependencies), []);
+});

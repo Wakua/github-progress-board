@@ -40,7 +40,12 @@ const fold = options.fold;
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
-const dependencyData = releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
+const dependencyData = options.dependencyData ?? releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
+const filteredRowKeys = options.filteredRowKeys;
+const displayedEdges = filteredRowKeys
+  ? dependencyData.allEdges.filter(edge => filteredRowKeys.has(edge.from) && filteredRowKeys.has(edge.to))
+  : dependencyData.edges;
+const displayedGaps = filteredRowKeys ? dependencyData.gaps.filter(key => filteredRowKeys.has(key)) : dependencyData.gaps;
 const targets = new Set(milestone.targetTaskKeys);
 const releaseByTask = new Map(input.milestones.flatMap(m => m.tasks.keys.map(k => [k,m.title])));
 let projected = [];
@@ -75,11 +80,11 @@ function relationButton(key,label) {
   return '<button type="button" class="plain-action" data-relation="'+escape(key)+'">'+escape(label)+'</button>';
 }
 function updateRelations() {
-  projected = projectDependencies(dependencyData.edges,options.groups,fold.parents);
+  projected = projectDependencies(displayedEdges,options.groups,fold.parents);
   if (plan) {
     const links = [];
     if (projected.length) links.push(relationButton('dependencies','着手の前提 '+projected.length+'組'));
-    if (dependencyData.gaps.length) links.push(relationButton('dependency-gaps','前提未確認 '+dependencyData.gaps.length+'件'));
+    if (displayedGaps.length) links.push(relationButton('dependency-gaps','前提未確認 '+displayedGaps.length+'件'));
     $('#relations').hidden = links.length === 0;
     $('#relations').innerHTML = links.join('');
     return;
@@ -87,7 +92,7 @@ function updateRelations() {
   const shown = projected.slice(0,3);
   const links = shown.map(p => relationButton(p.key,pairName(p)));
   if (shown.length < projected.length) links.push(relationButton('dependencies','ほか'+(projected.length-shown.length)+'組'));
-  if (dependencyData.gaps.length) links.push(relationButton('dependency-gaps','前提未確認 '+dependencyData.gaps.length+'件'));
+  if (displayedGaps.length) links.push(relationButton('dependency-gaps','前提未確認 '+displayedGaps.length+'件'));
   $('#relations').innerHTML = links.length ? '<span>子作業の前提 → 後続</span>'+links.join('') : '取得した範囲に依存の登録なし';
 }
 function dependencyDetail(pair) {
@@ -152,12 +157,13 @@ function load() {
     unchecked.length ? `<button class="plain-action warn" data-panel="unchecked">重複未確認 ${unchecked.length}件</button>` : '',
   ].join('');
   for (const button of $('#alerts').querySelectorAll('button')) button.onclick = () => openDetails(button.dataset.panel, button);
-  const taskRow = item => {
+  const taskRow = (item, prerequisite) => {
+    const prerequisiteLabel = prerequisite ? '<span class="gantt-prerequisite">条件外の前提</span>' : '';
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const warning = item.iterationOverflow ? '期間外' : '';
     const phase = taskPhase(source(item.key));
     const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
-    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
+    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
     const ids = plan?.byRow.get(key) ?? [];
@@ -188,7 +194,7 @@ function load() {
   function renderEntries(entries, depth, insideGoal = false) {
     return entries.map(entry => {
       if (entry.task) {
-        const row = taskRow(entry.task);
+        const row = taskRow(entry.task, entry.prerequisite);
         return plan && depth === 0 ? '<div class="gantt-plan-goal">'+row+planDetailsForRow(entry.key)+'</div>' : row;
       }
       const id = options.arrowId + '-group-' + groupIndex++;
@@ -302,7 +308,7 @@ function showDetails(key) {
     body = projected.map(p=>'<p>'+relationButton(p.key,pairName(p))+'</p>').join('');
   } else if (key === 'dependency-gaps') {
     heading = '前提を確認できない作業';
-    body = '<ul>'+dependencyData.gaps.map(k=>'<li>'+taskLink(k)+'　'+escape(diagnosticReason(source(k).blockedBy.problem ?? 'incomplete-list'))+'</li>').join('')+'</ul>';
+    body = '<ul>'+displayedGaps.map(k=>'<li>'+taskLink(k)+'　'+escape(diagnosticReason(source(k).blockedBy.problem ?? 'incomplete-list'))+'</li>').join('')+'</ul>';
   } else if (plan?.relations.has(key)) {
     const relation = plan.relations.get(key);
     const fromKey = relation.from?.url.toLowerCase();
