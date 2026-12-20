@@ -27,7 +27,8 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   const ownerNames = [...owners].filter(name => typeof name === 'string').sort((a, b) => a.localeCompare(b, 'ja'));
   if (owners.has(null)) ownerNames.push(null);
   if (owners.has(UNKNOWN_OWNER)) ownerNames.push(UNKNOWN_OWNER);
-  if (selection.owner !== undefined && !owners.has(selection.owner)) selection.owner = undefined;
+  const retainOwner = selection.owner !== undefined && !owners.has(selection.owner);
+  if (retainOwner) ownerNames.push(selection.owner);
   selection.phases ??= new Set(PHASE_NAMES);
 
   host.innerHTML = '<label class="gantt-search">作業名 <input type="search" data-gantt-filter="search" autocomplete="off"></label>' +
@@ -50,6 +51,7 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   for (const [index, name] of ownerNames.entries()) {
     owner.add(new Option(taskOwnerLabel(name), String(index), false, name === selection.owner));
   }
+  const retainedOwnerOption = retainOwner ? owner.lastElementChild : null;
   const status = document.createElement('p');
   status.className = 'gantt-filter-empty';
   status.setAttribute('role', 'status');
@@ -112,8 +114,10 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   host.onchange = event => {
     const { target } = event;
     if (target === search) return;
-    if (target === owner) selection.owner = target.value === '' ? undefined : ownerNames[Number(target.value)];
-    else if (target.checked) selection.phases.add(target.dataset.ganttFilter);
+    if (target === owner) {
+      selection.owner = target.value === '' ? undefined : ownerNames[Number(target.value)];
+      if (retainedOwnerOption && !retainedOwnerOption.selected) retainedOwnerOption.remove();
+    } else if (target.checked) selection.phases.add(target.dataset.ganttFilter);
     else selection.phases.delete(target.dataset.ganttFilter);
     update();
   };

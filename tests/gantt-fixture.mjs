@@ -3,6 +3,7 @@ import { SCHEDULE_FIELDS, PHASE_FIELD } from '../dist/github-schedule-data.mjs';
 import { validateSnapshot } from '../dist/github-snapshot.mjs';
 import { issuePlanRelations } from '../dist/release-plan-relations.mjs';
 export const repositoryUrl = 'https://github.com/example/gantt-sample';
+export const unavailablePrerequisiteUrl = 'https://github.com/example/approval-sample/issues/19';
 const ref = key => ({number:Number(key.split('/').at(-1)),url:key});
 function collapseInput() {
   const input = structuredClone(samples.basic.input);
@@ -119,10 +120,10 @@ function phasePlanInput(includeUnavailable) {
   return input;
 }
 
-function searchPlanInput() {
+function searchPlanInput(unavailable) {
   const input = phasePlanInput(false);
   const key = number => repositoryUrl + '/issues/' + number;
-  input.issues.find(issue => issue.key === key(504)).blockedBy.keys = [key(502)];
+  input.issues.find(issue => issue.key === key(504)).blockedBy.keys = [unavailable ? unavailablePrerequisiteUrl : key(502)];
   input.issues.find(issue => issue.key === key(501)).blockedBy = {
     keys: [key(505)], totalCount: 1, complete: true, problem: null,
   };
@@ -141,7 +142,7 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const ruler = name === 'audio-plan-ruler';
   const isAudioPlan = ruler || name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
   const sampleName = { diagnostics: 'basic', 'owner-gaps': 'overlap' }[name] ?? name;
-  const input = name === 'search' ? searchPlanInput() : ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[sampleName].input);
+  const input = ['search','search-unavailable','search-owner-refresh'].includes(name) ? searchPlanInput(name === 'search-unavailable') : ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[sampleName].input);
   if (closedDelivery) input.milestones[2].state = 'closed';
   if (ruler) input.milestones.find(m => m.title === '音源納品').dueDate = null;
   const updatedAt = '2026-10-30T00:00:00Z';

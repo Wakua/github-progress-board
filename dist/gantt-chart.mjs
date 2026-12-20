@@ -42,8 +42,9 @@ const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
 const dependencyData = options.dependencyData ?? releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
 const filteredRowKeys = options.filteredRowKeys;
+// A registered prerequisite may have no row when its Issue has not been retrieved.
 const displayedEdges = filteredRowKeys
-  ? dependencyData.allEdges.filter(edge => filteredRowKeys.has(edge.from) && filteredRowKeys.has(edge.to))
+  ? dependencyData.allEdges.filter(edge => filteredRowKeys.has(edge.to))
   : dependencyData.edges;
 const displayedGaps = filteredRowKeys ? dependencyData.gaps.filter(key => filteredRowKeys.has(key)) : dependencyData.gaps;
 const targets = new Set(milestone.targetTaskKeys);
@@ -70,6 +71,7 @@ function pairName(pair) {
   if (pair.internal) return shortName(pair.from)+' 親内の前提 '+pair.edges.length+'件';
   const label = key => {
     if (goalSchedules.has(key)) return shortName(key);
+    if (!source(key)) return shortName(key)+'（Issue未取得）';
     if (!targets.has(key)) return shortName(key)+'（'+(releaseByTask.get(key) ?? 'リリース外')+'）';
     const parent = source(key)?.parent;
     return shortName(key)+(parent?.problem ? '（所属未確認）' : parent?.value ? '' : '（目標なし）');
