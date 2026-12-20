@@ -5,6 +5,10 @@ export function exportData(input, result, milestone, options) {
   const required = new Set(milestone.taskKeys);
   const overlaps = result.overlaps.filter(overlap => overlap.taskKeys.some(key => required.has(key)));
   const keys = new Set([...required, ...milestone.targetTaskKeys, ...overlaps.flatMap(overlap => overlap.taskKeys)]);
+  if (!groups.length) {
+    const diagnostics = new Set(milestone.diagnosticIds);
+    for (const item of result.diagnostics) if (diagnostics.has(item.id)) keys.add(item.key);
+  }
   const rows = new Set();
   function addRows(entries) {
     for (const entry of entries) {

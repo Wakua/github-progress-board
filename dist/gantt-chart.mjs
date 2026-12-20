@@ -9,7 +9,7 @@ import { planRelationLabels } from './release-plan-relations.mjs';
 
 const boundFactors = { dependencies: '依存関係と開始条件', workload: '担当者の作業量', both: '依存関係と担当者の作業量' };
 const planningGapLabels = {
-  'source-unavailable':'出典Project未確定', 'outside-project':'対象Project外', 'owner-unknown':'担当不明',
+  'source-unavailable':'出典Project未確定', 'outside-project':'対象Project外',
   'schedule-unknown':'日程未算出', 'completion-unknown':'完了状態未確認', 'remaining-work-unknown':'残作業量未算出',
 };
 
@@ -48,7 +48,7 @@ const sources = new Map(input.issues.map(issue => [issue.key, issue]));
 const source = key => sources.get(key);
 const title = key => source(key)?.title || key;
 const taskLink = key => `<button class="plain-action" data-follow="${escape(key)}">${escape(title(key))}</button>`;
-const planningGapList = items => `<ul>${items.map(item => `<li>${taskLink(item.key)}<p>${item.reasons.map(reason => planningGapLabels[reason]).join('・')}</p></li>`).join('')}</ul>`;
+const planningGapList = items => `<ul>${items.map(item => `<li>${taskLink(item.key)}<p>${item.reasons.map(reason => reason === 'owner-unknown' ? escape(taskOwnerLabel(taskOwner(source(item.key)))) : planningGapLabels[reason]).join('・')}</p></li>`).join('')}</ul>`;
 function shortName(key) {
   const issue = source(key);
   if (!issue) return key.replace('https://github.com/','').replace('/issues/','#');
@@ -280,6 +280,9 @@ function showDetails(key) {
       }
     }
     body += '</dl>';
+    if (options.unfilteredGroups?.length === 0 && milestone.diagnosticIds.length) {
+      body += '<h3>計算できない理由</h3>' + diagnosticsHtml(milestone.diagnosticIds);
+    }
     if (bounds?.gaps.length) {
       body += '<h3>担当別に集計できなかった作業</h3>' + planningGapList(bounds.gaps);
     }

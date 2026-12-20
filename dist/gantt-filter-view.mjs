@@ -4,6 +4,7 @@ import { ganttTemplate } from './gantt-template.mjs';
 
 export function mountFilteredGantt(chart, input, result, milestone, options, { host, selection, search }) {
   const { groups, fold } = options;
+  host.hidden = groups.length === 0;
   const issues = new Map(input.issues.map(issue => [issue.key, issue]));
   const fullGroups = new Map();
   const owners = new Set();
@@ -50,15 +51,20 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     if (!chart.classList.contains('gantt-no-results')) savedScroll = state.scroll;
     return { ...state, scroll: savedScroll };
   }
-  function draw(previous) {
+  function draw(previous, filterChanged = false) {
     const query = search?.value.trim() ?? '';
     const filtered = Boolean(query || selection.owner !== undefined || selection.phases.size !== PHASE_NAMES.length);
     const visible = filtered ? filterGanttGroups(groups, issues, query, selection.owner, selection.phases) : groups;
+    const noMatches = groups.length > 0 && visible.length === 0;
+    if (filterChanged && !noMatches && !chart.classList.contains('gantt-no-results')) {
+      filteredFold.parents.clear();
+      filteredFold.collapsed = false;
+    }
     controller?.destroy();
     chart.classList.remove('goals-only');
-    chart.classList.toggle('gantt-no-results', visible.length === 0);
-    empty.hidden = Boolean(visible.length);
-    empty.textContent = visible.length ? '' : '該当する作業はありません';
+    chart.classList.toggle('gantt-no-results', noMatches);
+    empty.hidden = !noMatches;
+    empty.textContent = noMatches ? '該当する作業はありません' : '';
     // The details dialog remains available when the filtered chart has no rows.
     chart.innerHTML = ganttTemplate;
     controller = mountGanttChart(chart, input, result, milestone, {
@@ -69,10 +75,7 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     if (previous) controller.restore(previous);
   }
   function update() {
-    const previous = captureChart();
-    filteredFold.parents.clear();
-    filteredFold.collapsed = false;
-    draw(previous);
+    draw(captureChart(), true);
   }
   host.onchange = event => {
     const { target } = event;

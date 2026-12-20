@@ -126,7 +126,7 @@
 .gantt .gantt-phases label::before { content:''; flex:0 0 9px; height:9px; border-radius:2px; background:var(--phase-color, #829abb); }
 .gantt .gantt-owner { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0; font-size:13px; }
 .gantt .gantt-owner select { min-height:32px; }
-.gantt .gantt-no-results > :not(dialog) { display:none; }
+.gantt .gantt-filters[hidden], .gantt .gantt-no-results > :not(dialog) { display:none; }
 .gantt .gantt-filters :focus-visible { outline:3px solid #8dccff; outline-offset:2px; }
 .gantt [data-phase="設計"] { --phase-color:#4581bc; }
 .gantt [data-phase="実装"] { --phase-color:#428868; }
