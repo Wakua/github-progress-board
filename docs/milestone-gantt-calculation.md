@@ -278,7 +278,8 @@ Iterationの開始条件による空き期間は残し、その期間を前提�
 
 結果は担当、同時に重なる作業キー、重複する区間を返す。
 連続する区間で作業の集合が同じならまとめる。
-担当不明、日程未確定、対象外Projectは検査できない範囲として別に返し、警告なしを重複なしの保証にしない。
+担当が空欄または取得不能の場合、日程未確定、対象外Projectは検査できない範囲として別に返し、警告なしを重複なしの保証にしない。
+担当は取得結果に従って「担当未定」と「担当不明」を表示する。
 検査結果から日程を変更しない。
 
 ## 出力
@@ -309,7 +310,7 @@ Milestoneの内部計算状態は、`calculated`、`incomplete`、`empty`、`com
 | `hierarchy` | 参照したIssueの `key`、`parent`、`children`。計算対象外の兄弟のキーが含まれていても、その作業の日程を追加したことにはならない |
 | `cycles` | 循環する `taskKeys` と `diagnosticId`。影響を受ける後続は各作業の診断参照から追う |
 | `overlaps` | `sourceProjectId`、`owner`、同時に重なる `taskKeys`、区間の `start` と `finish` |
-| `overlapUnchecked` | `key` と `reasons`。出典不足、対象外Project、担当不明、日程未確定をそれぞれ `source-unavailable`、`outside-project`、`owner-unknown`、`schedule-unknown` とする |
+| `overlapUnchecked` | `key` と `reasons`。出典不足、対象外Project、担当の空欄または取得不能、日程未確定をそれぞれ `source-unavailable`、`outside-project`、`owner-unknown`、`schedule-unknown` とする |
 | `diagnostics` | `id`、`kind`（`contract` または `data`）、対象の `key`、`field`、原因の `code`、追加情報の `details` |
 
 作業の `diagnosticIds` は影響する原因、`directDiagnosticIds` はその作業で検出した原因を示す。

@@ -126,7 +126,7 @@ try {
   assert.match(await summary.innerText(), /完了まで少なくとも4平日.*依存関係と開始条件/);
   await basis.press('Enter');
   assert.match(await details.innerText(), /担当者の作業量（判明分）\s+2平日（担当A）/);
-  assert.match(await details.innerText(), /実装B\s+担当不明/);
+  assert.match(await details.innerText(), /実装B\s+担当未定/);
   await forecastPage.keyboard.press('Escape');
   setOwner(202, '担当A');
   setOwner(210, null);
@@ -134,7 +134,7 @@ try {
   assert.match(await summary.innerText(), /完了まで少なくとも5平日.*担当者の作業量（判明分）.*期日超過/s);
   await basis.press('Enter');
   assert.match(await details.innerText(), /担当者の作業量（判明分）\s+5平日（担当A）/);
-  assert.match(await details.innerText(), /集計できなかった作業\s+#210 結合確認\s+担当不明/);
+  assert.match(await details.innerText(), /集計できなかった作業\s+#210 結合確認\s+担当未定/);
   await forecastPage.keyboard.press('Escape');
   setOwner(210, '結合確認');
   snapshot.planning.schedule.issues.find(issue => issue.key.endsWith('/210')).projects[0].workProgressPercent.value = null;
@@ -150,7 +150,7 @@ try {
   await showForecast('2026-11-06');
   assert.match(await summary.innerText(), /完了まで少なくとも0平日/);
   assert.doesNotMatch(await summary.innerText(), /依存関係|担当者の作業量|担当別の下限/);
-  console.log('担当者の下限、期日超過と未確定、担当不明、残量0平日の表示を実画面で確認した。');
+  console.log('担当者の下限、期日超過と未確定、担当未定、残量0平日の表示を実画面で確認した。');
 } finally {
   await browser.close();
 }
