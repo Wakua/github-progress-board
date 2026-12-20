@@ -19,8 +19,12 @@ function readJson(req, limit = 262144, sizeError = 'invalid_request') {
   });
 }
 
-export async function handleTestApi(req, res, pathname, getStore, loadDecisionTables) {
+export async function handleTestApi(req, res, pathname, getStore, loadDecisionTables, bugs) {
   const send = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
+  const sendPlan = plan => {
+    bugs?.annotate([plan]);
+    send(200,plan);
+  };
   try {
     if (req.headers['x-test-client'] !== '1' || req.method !== 'GET' && req.headers.origin !== `http://${req.headers.host}`) throw new TestStoreError(403, 'forbidden');
     if (pathname === '/api/testing/decision-tables') {
@@ -57,18 +61,27 @@ export async function handleTestApi(req, res, pathname, getStore, loadDecisionTa
       send(201, getStore().newCase()); return;
     }
     if (pathname === '/api/testing/cases' && req.method === 'PUT') { const body = await readJson(req); send(200, getStore().save(body)); return; }
-    if (pathname === '/api/testing/plans' && req.method === 'GET') { send(200, getStore().loadPlans()); return; }
+    if (pathname === '/api/testing/plans' && req.method === 'GET') {
+      const data = getStore().loadPlans();
+      bugs?.annotate(data.plans);
+      send(200,data); return;
+    }
+    if (pathname === '/api/testing/plan-results/bug' && req.method === 'POST') {
+      if (!bugs || req.headers.host !== '127.0.0.1:'+req.socket.localPort) throw new TestStoreError(403,'bug_destination');
+      const body = await readJson(req, 768000);
+      sendPlan(bugs.create(getStore().db,body)); return;
+    }
     if (pathname === '/api/testing/plan-ids' && req.method === 'POST') {
       const body = await readJson(req);
       if (!body || Array.isArray(body) || typeof body !== 'object' || Object.keys(body).length) throw new TestStoreError(400, 'invalid_request');
       send(201,getStore().newPlan()); return;
     }
-    if (pathname === '/api/testing/plans' && req.method === 'PUT') { const body = await readJson(req); send(200,getStore().savePlan(body)); return; }
-    if (/^\/api\/testing\/plan-results\/(pass|fail|other|correct)$/.test(pathname)) {
+    if (pathname === '/api/testing/plans' && req.method === 'PUT') { const body = await readJson(req); sendPlan(getStore().savePlan(body)); return; }
+    if (/^\/api\/testing\/plan-results\/(pass|fail|other|correct|require|retest)$/.test(pathname)) {
       if (req.method !== 'PUT') throw new TestStoreError(405, 'invalid_request');
       const input = await readJson(req);
-      const action = {pass:'recordPass', fail:'recordFailure', other:'recordOther', correct:'correctResult'}[pathname.split('/').at(-1)];
-      send(200, getStore()[action](input));
+      const action = {pass:'recordPass', fail:'recordFailure', other:'recordOther', correct:'correctResult',require:'setRetest',retest:'recordRetest'}[pathname.split('/').at(-1)];
+      sendPlan(getStore()[action](input));
       return;
     }
     throw new TestStoreError(['/api/testing/cases','/api/testing/case-ids','/api/testing/plans','/api/testing/plan-ids'].includes(pathname) ? 405 : 404, 'invalid_request');

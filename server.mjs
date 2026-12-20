@@ -9,6 +9,7 @@ import { repositoryKey } from './dist/github-snapshot.mjs';
 import { TestStore } from './server/test-store.mjs';
 import { handleTestApi } from './server/test-api.mjs';
 import { readDecisionTableSnapshot } from './scripts/decision-table-input.mjs';
+import { resultBugs } from './server/test-result-bugs.mjs';
 import { BugStore } from './server/bug-store.mjs';
 import { handleBugApi, acquireDataLock, recoverIncompleteUploads } from './server/bug-api.mjs';
 import { GitHubClient, parseBugRepository } from './server/bug-github-client.mjs';
@@ -35,7 +36,7 @@ async function readRequest(req) {
   });
 }
 
-export function createProgressServer({ root = defaultRoot, repositories = configuredRepositories(), refresher = createGithubRefresher({ repositories }), dataDir = process.env.BUG_REPORTING_DATA_DIR || path.resolve('.bug-reporting-data'), githubRepository = process.env.BUG_REPORTING_GITHUB_REPO || null, githubClient, testDataDir = process.env.TEST_MANAGEMENT_DATA_DIR || path.resolve('.test-management-data'),
+export function createProgressServer({ root = defaultRoot, repositories = configuredRepositories(), refresher = createGithubRefresher({ repositories }), dataDir = process.env.BUG_REPORTING_DATA_DIR || path.resolve('.bug-reporting-data'), githubRepository = process.env.BUG_REPORTING_GITHUB_REPO || null, githubClient, testBugRepository = process.env.TEST_BUG_REPOSITORY || null, testDataDir = process.env.TEST_MANAGEMENT_DATA_DIR || path.resolve('.test-management-data'),
   decisionTableDir = process.env.DECISION_TABLE_DATA_DIR || defaultDecisionTables } = {}) {
   const bugRepository = parseBugRepository(githubRepository);
   const relative = path.relative(root, path.resolve(dataDir));
@@ -54,6 +55,7 @@ export function createProgressServer({ root = defaultRoot, repositories = config
       if (githubClient || bugRepository) worker = new GitHubWorker(store, githubClient || new GitHubClient(bugRepository));
     } catch (error) { release?.(); store.close(); throw error; }
   }
+  const bugs = resultBugs(store,worker,testBugRepository);
   const allowed = new Set(repositories.map(repositoryKey));
   const csrfToken = randomBytes(32).toString('hex');
   const server = http.createServer(async (req, res) => {
@@ -73,7 +75,7 @@ export function createProgressServer({ root = defaultRoot, repositories = config
       }
       if (pathname.startsWith('/api/')) {
         if (url.search || url.hash || req.headers.origin && req.headers.origin !== origin || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw failure(403, 'forbidden');
-        if (pathname.startsWith('/api/testing/')) { await handleTestApi(req, res, pathname, getTestStore, () => readDecisionTableSnapshot({ directory: decisionTableDir })); return; }
+        if (pathname.startsWith('/api/testing/')) { await handleTestApi(req, res, pathname, getTestStore, () => readDecisionTableSnapshot({ directory: decisionTableDir }), bugs); return; }
         if (pathname === '/api/local-github') {
           if (req.method !== 'GET') throw failure(405, 'invalid_request');
           if (req.headers['x-progress-client'] !== '1') throw failure(403, 'forbidden');
