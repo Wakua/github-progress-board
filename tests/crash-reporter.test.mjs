@@ -10,15 +10,18 @@ async function report(environment, events) {
   return text;
 }
 
-test('Node強制終了の説明は、終了コード0xC0000409で落ちた試験ファイルだけを挙げる', async () => {
+test('終了コード0xC0000409のファイルだけに、原因を断定せず再実行を案内する', async () => {
   const text = await report(windows('24.15.0'), [
     { type: 'test:pass', data: { name: '成功した試験', details: {} } },
     failed('アサーションの失敗', undefined),
     failed('tests/other-exit.test.mjs', 1),
     failed('tests/crashed.test.mjs', 3221226505),
   ]);
-  assert.match(text, /^\nNodeが強制終了した（終了コード0xC0000409）：tests\/crashed\.test\.mjs\n/);
-  assert.doesNotMatch(text, /アサーションの失敗|other-exit/);
+  assert.match(text, /^\n試験ファイルが終了した（終了コード0xC0000409）：tests\/crashed\.test\.mjs\n/);
+  assert.match(text, /Windows版Node 24\.15\.0.*既知の不具合.*TCP接続中.*可能性/);
+  assert.match(text, /終了コードだけでは原因を特定できない.*再実行/);
+  assert.match(text, /Node 24\.16\.0以降/);
+  assert.doesNotMatch(text, /アサーションの失敗|other-exit|更新で直る/);
 });
 
 test('不具合がないNodeやOSでは、既知の不具合と説明しない', async () => {

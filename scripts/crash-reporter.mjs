@@ -10,9 +10,10 @@ export const crashReporter = ({ platform, versions }) => async function* (source
   for await (const { type, data } of source) {
     if (affected && type === 'test:fail' && data.details.error.exitCode === failFast) crashed.push(data.name);
   }
-  if (crashed.length) yield `\nNodeが強制終了した（終了コード0xC0000409）：${crashed.join('、')}\n`
-    + `Windows版Node ${versions.node}の既知の不具合で、試験の合否ではない。\n`
-    + 'このファイルは最後まで実行されていないので、再実行する。Node 24.16.0以降への更新で直る。\n';
+  if (crashed.length) yield `\n試験ファイルが終了した（終了コード0xC0000409）：${crashed.join('、')}\n`
+    + `Windows版Node ${versions.node}の既知の不具合（TCP接続中の強制終了）の可能性がある。\n`
+    + '終了コードだけでは原因を特定できない。該当ファイルを再実行する。\n'
+    + 'この不具合の修正はNode 24.16.0以降に含まれる。\n';
 };
 
 export default crashReporter(process);
