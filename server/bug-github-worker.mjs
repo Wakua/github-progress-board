@@ -18,8 +18,14 @@ export class GitHubWorker {
     store.githubWorker=this;
     this.store=store;this.client=client;this.clock=clock;this.origin=url.origin;this.stopped=false;this.tail=Promise.resolve();this.labelTail=Promise.resolve();this.labelCursor=0;
     store.githubRepository=client.repository;
+    // 復元した保存先では、送信前の登録待ちと、送信済みだが記録がない報告を区別できない。
+    // 手動再試行も含め、起動時点で予定が来ていれば元の保存先で作成済みの可能性がある。
+    // 起動後に予定を迎える報告は元の時刻で処理する。
+    const startedAt=this.clock();
+    this.startupUntil=startedAt+creationSettleMs;
+    this.startupPending=new Set(store.db.prepare("SELECT report_id FROM registration_queue WHERE repository=? AND state='pending' AND retry_at<=?").all(client.repository,startedAt).map(row=>row.report_id));
     // 作成中は全接続先を復旧する。送信済みの登録待ちも別の接続先で作り直さない。
-    store.db.prepare("UPDATE registration_queue SET state='unknown',error='前回の作成結果を確認してください。',revision=revision+1 WHERE state='creating' OR (state='pending' AND attempted_at IS NOT NULL AND repository<>?)").run(client.repository);
+    store.db.prepare("UPDATE registration_queue SET state='unknown',retry_at=0,error='前回の作成結果を確認してください。',revision=revision+1 WHERE state='creating' OR (state='pending' AND attempted_at IS NOT NULL AND repository<>?)").run(client.repository);
   }
   marker(id) {return '<!-- github-progress-board-report:'+this.store.db.prepare('SELECT instance_id FROM github_runtime WHERE id=1').get().instance_id+':'+id+' -->';}
   reportCreatedAt(id) {return this.store.db.prepare('SELECT created_at FROM reports WHERE id=?').get(id).created_at;}
@@ -42,18 +48,21 @@ export class GitHubWorker {
     return error=>this.rememberRate(error,attempt)?new BugError(429,this.safeError(error)):error;
   }
   pageOptions(createdAfter,attempt) {return {createdAfter,beforePage:()=>this.requireAvailable(),mapFailure:this.rateHandler(attempt)};}
-  wake() {
-    if(this.stopped||this.timer)return;
-    this.timer=setTimeout(()=>{this.timer=null;this.serialize(()=>this.processOne()).catch(()=>{}).finally(()=>this.wakeIfPending());},1000);
+  wake(wait=1000) {
+    // 再探索の待機中に新しい報告が来たら、先に処理する。既に近い予定は延ばさない。
+    const due=this.clock()+wait;
+    if(this.stopped||this.timer&&this.wakeAt<=due)return;
+    clearTimeout(this.timer);
+    this.wakeAt=due;
+    this.timer=setTimeout(()=>{this.timer=null;this.serialize(()=>this.processOne()).catch(()=>{}).finally(()=>this.wakeIfPending());},wait);
     this.timer.unref?.();
   }
   wakeIfPending() {
-    if(this.stopped||this.timer)return;
+    if(this.stopped)return;
     const pending=this.store.db.prepare("SELECT min(retry_at) AS at FROM registration_queue WHERE state='pending' AND repository=?").get(this.client.repository);
     if(pending.at!==null){
       const wait=Math.max(1000,Math.min(2147483647,Math.max(pending.at,this.cooldown())-this.clock()));
-      this.timer=setTimeout(()=>{this.timer=null;this.serialize(()=>this.processOne()).catch(()=>{}).finally(()=>this.wakeIfPending());},wait);
-      this.timer.unref?.();
+      this.wake(wait);
     }
   }
   async stop(){this.stopped=true;clearTimeout(this.timer);this.timer=null;await Promise.all([this.tail,this.labelTail]);}
@@ -74,7 +83,7 @@ export class GitHubWorker {
     const row=this.store.transaction(()=>{
       const next=this.store.db.prepare("SELECT * FROM registration_queue WHERE state='pending' AND repository=? AND retry_at<=? ORDER BY rowid LIMIT 1").get(this.client.repository,this.clock());
       if(!next)return null;
-      this.store.db.prepare("UPDATE registration_queue SET state='creating',attempts=attempts+1,error=NULL,revision=revision+1 WHERE report_id=? AND state='pending'").run(next.report_id);
+      this.store.db.prepare("UPDATE registration_queue SET state='creating',retry_at=0,attempts=attempts+1,error=NULL,revision=revision+1 WHERE report_id=? AND state='pending'").run(next.report_id);
       return this.row(next.report_id);
     });
     if(!row)return;
@@ -82,6 +91,7 @@ export class GitHubWorker {
     try {
       const input=this.payload(row.report_id);
       // 古いバックアップの復元などで、作成済みのIssueが未登録に戻っていることがある。作成の前に必ず探す。
+      const started=this.clock();
       const existing=await this.client.findIssues(this.marker(row.report_id),this.pageOptions(this.reportCreatedAt(row.report_id),row.attempts));
       if(existing.length>1) {
         this.store.db.prepare("UPDATE registration_queue SET state='unknown',error='同じ識別子のIssueが複数あります。',checked_at=?,candidates=?,revision=revision+1 WHERE report_id=?").run(this.clock(),JSON.stringify(existing.map(issue=>({number:issue.number,url:issue.html_url}))),row.report_id);
@@ -90,6 +100,11 @@ export class GitHubWorker {
       let issue;
       if(existing.length===1)issue=validateIssue(existing[0],this.client.repository);
       else {
+        // 起動直後の探索で0件でも、先の作成がまだ一覧に載っていないことがある。
+        if(started<this.startupUntil&&this.startupPending.has(row.report_id)){
+          this.store.db.prepare("UPDATE registration_queue SET state='pending',retry_at=?,revision=revision+1 WHERE report_id=?").run(this.startupUntil,row.report_id);
+          return;
+        }
         // タグの確認は読み取りだけで、作成要求を送る前に済ませる。失敗したときは、Issueを作らない。
         const labels=await this.categoryNames(row.report_id,row.attempts);
         this.requireAvailable();
@@ -237,7 +252,8 @@ export class GitHubWorker {
     return this.serialize(()=>{
       const row=this.authorize(actor,id,{retarget:true});this.requireAvailable();
       if(!['pending','failed'].includes(row.state))throw new BugError(409,'作成結果を照合してから操作してください。');
-      this.store.db.prepare("UPDATE registration_queue SET repository=?,state='pending',retry_at=0,error=NULL,revision=revision+1 WHERE report_id=?").run(this.client.repository,id);
+      const retryAt=row.state==='pending'&&row.repository===this.client.repository?row.retry_at:0;
+      this.store.db.prepare("UPDATE registration_queue SET repository=?,state='pending',retry_at=?,error=NULL,revision=revision+1 WHERE report_id=?").run(this.client.repository,retryAt,id);
       this.wake();return this.store.getReport(actor,id);
     });
   }
@@ -263,8 +279,9 @@ export class GitHubWorker {
       if(row.state!=='unknown'||input.confirmNoIssue!==true||input.revision!==row.revision||!row.checked_at||this.clock()-row.checked_at>300000||row.candidates!=='[]')throw new BugError(409,'最新の照合結果を確認してから再試行してください。');
       // 作成要求の直後は、Issueがあっても一覧に載らない。作成の試行から一定時間が過ぎたあとの照合だけを根拠にする。
       if(row.attempted_at!==null&&row.checked_at<row.attempted_at+creationSettleMs)throw new BugError(409,'作成の直後は該当なしを確定できません。時間をおいて、もう一度照合してください。');
-      this.store.db.prepare("UPDATE registration_queue SET state='pending',checked_at=NULL,candidates=NULL,error=NULL,retry_at=0,revision=revision+1 WHERE report_id=?").run(id);
-      this.wake();return this.store.getReport(actor,id);
+      // 確認後も元の作成要求が遅れて完了し得る。対象の報告だけ待ち、送信前に再探索する。
+      this.store.db.prepare("UPDATE registration_queue SET state='pending',checked_at=NULL,candidates=NULL,error=NULL,retry_at=?,revision=revision+1 WHERE report_id=?").run(this.clock()+creationSettleMs,id);
+      this.wakeIfPending();return this.store.getReport(actor,id);
     });
   }
 }

@@ -174,6 +174,10 @@ confirmationsはhistoryのうち確認結果だけを返す。
 接続が無効なら503、指定外の接続元は403、対象状態や照合結果が古い場合と、作成の直後の照合を根拠にした再試行は409、利用制限の待機中は429を返す。
 タグの取得失敗は報告内のタグ取得状態に記録し、Issue登録済みの関連は保持する。
 
+結果未確認からの再試行を受け付けると、登録情報は `pending` になり、`checkedAt` と `candidates` は `null` になる。
+`retryAt` に[再探索の予定](bug-reporting.md#github登録)を返す。
+起動直後の登録待ちで一覧への反映を待つ場合も、この予定を返す。
+
 ## 登録情報のJSON
 
 `GET me` のgithubはenabledとrepositoryを返す。登録先を設定していない場合はenabledがfalse、repositoryがnullとなる。報告の一覧・詳細のgithubは、次の情報を持つ。
