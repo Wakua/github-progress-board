@@ -141,6 +141,12 @@ test('a stale revision, an invalid body, and a tag that cannot be chosen are rej
   assert.deepEqual(fx.store.getReport(fx.actor,report.id).categories,[11]);
   assert.equal(fx.store.getReport(fx.actor,report.id).revision,report.revision);
   assert.throws(()=>fx.store.setCategories(fx.actor,'00000000-0000-0000-0000-000000000000',{categories:[],revision:1}),error=>error.status===404);
+
+  const updated=fx.store.setCategories(fx.actor,report.id,{categories:[13],revision:report.revision});
+  assert.throws(()=>fx.store.setCategories(fx.actor,report.id,{categories:[12],revision:report.revision}),error=>error.status===409);
+  const saved=fx.store.getReport(fx.actor,report.id);
+  assert.deepEqual(saved.categories,[13]);
+  assert.equal(saved.revision,updated.revision);
 });
 test('categories cannot be changed once the Issue is being created, may exist, or exists',t=>{
   const fx=withRoles(t);const report=fx.create({categories:[11]});
@@ -301,12 +307,9 @@ test('the API accepts categories when a report is created and when they are repl
     const replaced=await post('reports/'+report.id+'/categories',{categories:[13],revision:report.revision});
     assert.equal(replaced.status,200);const updated=(await replaced.json()).report;assert.deepEqual(updated.categories,[13]);
     assert.deepEqual((await (await fetch(base+'reports/'+report.id)).json()).report.categories,[13]);
-    assert.equal((await post('reports/'+report.id+'/categories',{categories:[12],revision:report.revision})).status,409);
-    assert.equal((await post('reports/'+report.id+'/categories',{categories:[14],revision:updated.revision})).status,400);
     assert.equal((await post('reports/'+report.id+'/categories','x',{'Content-Type':'text/plain'})).status,415);
     assert.equal((await post('reports/'+report.id+'/categories','{',{'Content-Type':'application/json'})).status,400);
     assert.equal((await fetch(base+'reports/'+report.id+'/categories')).status,404);
-    assert.equal((await post('reports/00000000-0000-0000-0000-000000000000/categories',{categories:[],revision:1})).status,404);
     assert.equal((await fetch(base+'reports/'+report.id+'/categories',{method:'POST',headers:{'Content-Type':'application/json',Origin:'http://evil.example'},body:'{}'})).status,403);
   } finally {await server.bugWorker?.stop();await new Promise(resolve=>server.close(resolve));await server.bugClosed;}
 });
