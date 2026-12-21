@@ -1476,7 +1476,7 @@ test('記録を見る：保存本文のない旧結果を現行の内容で埋�
 });
 
 test('不合格から既存のバグを選び、再取得しても同じ番号を保って報告を開く',async t=>{
- const {editor:page,plan,errors}=await setup(t,{id:'existing-bug',runPass:true,report:true,existing:true},layouts[0]);
+ const {editor:page,other,plan,errors}=await setup(t,{id:'existing-bug',runPass:true,report:true,existing:true},layouts[0]);
  const el=s=>page.locator(s);
  await el('#plan-'+plan.id).click();
  await el('#run-TC-1-windows').click();
@@ -1484,6 +1484,12 @@ test('不合格から既存のバグを選び、再取得しても同じ番号�
  await el('#toggle-failure').click();
  await el('#run-actual').fill('予約が見えない');
  await el('#record-pass .primary').click();
+ // 別の担当が同じ不合格の新規報告を編集中に、こちらで既存の報告に関連付ける。
+ await other.reload();
+ await other.locator('#plan-'+plan.id).click();
+ await other.locator('#failure-TC-1-windows').click();
+ await other.locator('#report-bug').click();
+ await other.locator('#report-failure').waitFor();
  await el('#find-bug').click();
  const query=el('#bug-query'),submit=el('#link-bug [type=submit]');
  await query.fill('予約');
@@ -1507,6 +1513,12 @@ test('不合格から既存のバグを選び、再取得しても同じ番号�
  assert.equal(await query.inputValue(),'予約');
  await submit.press('Enter');
  await el('.bug-link').waitFor();
+ const conflict=other.waitForResponse(r=>r.url().endsWith('/plan-results/bug') && r.request().method()==='POST');
+ await other.locator('#report-failure [type=submit]').click();
+ assert.equal((await conflict).status(),409);
+ await other.locator('#reload-record').press('Enter');
+ await other.locator('.bug-link').filter({hasText:'qa-fixture/reservations #101'}).waitFor();
+ assert.equal(await other.locator('#report-failure,#report-bug,#find-bug').count(),0);
  await page.reload();
  await el('#plan-'+plan.id).click();
  await el('#plan-title:focus').waitFor({state:'attached'});

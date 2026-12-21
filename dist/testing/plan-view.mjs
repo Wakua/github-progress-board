@@ -690,7 +690,8 @@ function reportFailure(plan,entry) {
    const data=await session.load();
    const latest=data.plans.find(p=>p.id===plan.id);
    if (!latest) throw new Error('計画が見つかりません。');
-   if (!latest.history.find(h=>h.id===entry.id)?.reportId) {
+   const saved=latest.history.find(h=>h.id===entry.id);
+   if (!saved?.reportId && !saved?.linkedBug) {
     if (latest.revision!==plan.revision || latest.bugRepository!==plan.bugRepository) {
      message.textContent='計画または登録先が変更されました。入力を控え、計画を再取得してください。';
      return;
