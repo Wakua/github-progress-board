@@ -66,6 +66,13 @@ export async function handleTestApi(req, res, pathname, getStore, loadDecisionTa
       bugs?.annotate(data.plans);
       send(200,data); return;
     }
+    if (pathname === '/api/testing/plan-results/bug-link') {
+      if (!bugs || req.headers.host !== '127.0.0.1:'+req.socket.localPort) throw new TestStoreError(403,'bug_destination');
+      if (req.method === 'GET') { send(200,bugs.candidates()); return; }
+      if (req.method !== 'PUT') throw new TestStoreError(405,'invalid_request');
+      const body=await readJson(req);
+      sendPlan(bugs.link(getStore().db,body)); return;
+    }
     if (pathname === '/api/testing/plan-results/bug' && req.method === 'POST') {
       if (!bugs || req.headers.host !== '127.0.0.1:'+req.socket.localPort) throw new TestStoreError(403,'bug_destination');
       const body = await readJson(req, 768000);

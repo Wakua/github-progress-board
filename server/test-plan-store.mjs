@@ -38,6 +38,9 @@ export function createPlanSchema(db) {
       after_json TEXT CHECK(after_json IS NULL OR json_valid(after_json)));
     CREATE TABLE IF NOT EXISTS plan_corrections(
       history_id INTEGER PRIMARY KEY REFERENCES plan_history(id), corrected_by TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS plan_bug_links(
+      history_id INTEGER PRIMARY KEY REFERENCES plan_history(id),
+      report_id TEXT NOT NULL, repository TEXT NOT NULL, issue_number INTEGER NOT NULL CHECK(issue_number>0)) STRICT;
     CREATE INDEX IF NOT EXISTS plan_history_plan ON plan_history(plan_id,id);
     CREATE TABLE IF NOT EXISTS plan_receipts(request_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,response_json TEXT NOT NULL CHECK(json_valid(response_json)));`);
 }
@@ -72,7 +75,9 @@ export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
   plan.results=db.prepare('SELECT u.*,d.actual,coalesce(d.comment,n.comment) AS comment FROM plan_units u LEFT JOIN plan_failure_details d USING(plan_id,case_id,condition_id) LEFT JOIN plan_result_notes n USING(plan_id,case_id,condition_id) WHERE u.plan_id=? ORDER BY u.case_id,u.condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?(r.comment?{comment:r.comment}:{}):{actual:r.actual,comment:r.comment})}));
   const snapshots = db.prepare('SELECT case_id,content_json FROM plan_case_snapshots WHERE plan_id=?').all(id);
   plan.caseSnapshots = Object.fromEntries(snapshots.map(row => ['TC-'+row.case_id, JSON.parse(row.content_json)]));
-  if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json,corrected_by FROM plan_history LEFT JOIN plan_corrections ON history_id=id WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,...(r.corrected_by?{corrector:r.corrected_by}:{}),before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
+  if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json,corrected_by,report_id,repository,issue_number FROM plan_history LEFT JOIN plan_corrections ON plan_corrections.history_id=id LEFT JOIN plan_bug_links ON plan_bug_links.history_id=id WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,
+    ...(r.report_id?{linkedBug:{reportId:r.report_id,repository:r.repository,number:r.issue_number}}:{}),
+    ...(r.corrected_by?{corrector:r.corrected_by}:{}),before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
   return plan;
 }
 export function readPlans(db, { includeHistory = true } = {}) {

@@ -91,8 +91,16 @@ async function setup(t, sequence, layout) {
   const dataDir=path.join(dir,'bugs');
   const options={repositories:[],testDataDir,dataDir,githubRepository:null};
   if (sequence.report) {
-    new BugStore(dataDir,{initialize:true}).close();
+    const bugs=new BugStore(dataDir,{initialize:true});
     const repository='qa-fixture/reservations';
+    try {
+      if (sequence.existing) {
+        for (const number of [101,103]) {
+          const report=bugs.createReport(bugs.sharedActor(),{body:'予約が表示されない',reportedVersion:'1.'+number,requestId:'existing-'+number,uploadIds:[]});
+          bugs.db.prepare("UPDATE registration_queue SET state='registered',issue_number=?,repository=? WHERE report_id=?").run(number,repository,report.id);
+        }
+      }
+    } finally { bugs.close(); }
     options.githubClient={repository,async findIssues(){return [];},
       async createIssue(title,body){return {number:1,title,body,labels:[],html_url:'https://github.com/'+repository+'/issues/1'};}};
     options.testBugRepository=repository;
@@ -1464,5 +1472,61 @@ test('記録を見る：保存本文のない旧結果を現行の内容で埋�
  assert.match(await modal.innerText(),/記録時の本文不明/);
  assert.doesNotMatch(await modal.innerText(),/予約を確認|一覧を開く|登録した内容が見える/);
  assert.equal(await modal.locator('#correct-result,#require-retest,#record-retest,#report-bug').count(),0);
+ assert.deepEqual(errors,[]);
+});
+
+test('不合格から既存のバグを選び、再取得しても同じ番号を保って報告を開く',async t=>{
+ const {editor:page,other,plan,errors}=await setup(t,{id:'existing-bug',runPass:true,report:true,existing:true},layouts[0]);
+ const el=s=>page.locator(s);
+ await el('#plan-'+plan.id).click();
+ await el('#run-TC-1-windows').click();
+ await el('#run-performer').fill('佐藤');
+ await el('#toggle-failure').click();
+ await el('#run-actual').fill('予約が見えない');
+ await el('#record-pass .primary').click();
+ // 別の担当が同じ不合格の新規報告を編集中に、こちらで既存の報告に関連付ける。
+ await other.reload();
+ await other.locator('#plan-'+plan.id).click();
+ await other.locator('#failure-TC-1-windows').click();
+ await other.locator('#report-bug').click();
+ await other.locator('#report-failure').waitFor();
+ await el('#find-bug').click();
+ const query=el('#bug-query'),submit=el('#link-bug [type=submit]');
+ await query.fill('予約');
+ await el('#bug-count').filter({hasText:'2件'}).waitFor();
+ await query.fill('#101');
+ await el('#bug-options input').check();
+ await el('#refresh-bugs').click();
+ await el('#bug-options input:checked').waitFor();
+ assert.equal(await query.inputValue(),'#101');
+ assert.ok(await el('#modal').evaluate(m=>m.scrollWidth<=m.clientWidth+1));
+ await query.fill('該当しない検索');
+ assert.ok(await submit.isDisabled());
+ await query.fill('予約');
+ await el('.bug-option').filter({hasText:'#101'}).click();
+ await page.route('**/plan-results/bug-link',r=>r.abort(),{times:1});
+ await el('#refresh-bugs').click();
+ await el('#bug-count').filter({hasText:'取得できません'}).waitFor();
+ assert.ok(await submit.isDisabled());
+ await el('#refresh-bugs').click();
+ await el('#bug-options input:checked').waitFor();
+ assert.equal(await query.inputValue(),'予約');
+ await submit.press('Enter');
+ await el('.bug-link').waitFor();
+ const conflict=other.waitForResponse(r=>r.url().endsWith('/plan-results/bug') && r.request().method()==='POST');
+ await other.locator('#report-failure [type=submit]').click();
+ assert.equal((await conflict).status(),409);
+ await other.locator('#reload-record').press('Enter');
+ await other.locator('.bug-link').filter({hasText:'qa-fixture/reservations #101'}).waitFor();
+ assert.equal(await other.locator('#report-failure,#report-bug,#find-bug').count(),0);
+ await page.reload();
+ await el('#plan-'+plan.id).click();
+ await el('#plan-title:focus').waitFor({state:'attached'});
+ await el('#failure-TC-1-windows').press('Enter');
+ await el('.bug-link').filter({hasText:'qa-fixture/reservations #101'}).waitFor();
+ assert.equal(await el('#report-bug,#find-bug').count(),0);
+ await el('.bug-link').click();
+ await el('#detail h2').filter({hasText:'予約が表示されない'}).waitFor();
+ assert.equal(await page.getByRole('link',{name:'元のテスト結果'}).count(),0);
  assert.deepEqual(errors,[]);
 });

@@ -165,3 +165,10 @@
 #report-failure [role=alert] { color:#ffbfb4; }
 .related-requirements a:hover { border-color: #b5d1ff; }
 .related-requirements a:focus-visible { outline: 2px solid #a5c7ff; outline-offset: 2px; }
+
+#bug-options { max-height:40vh; overflow:auto; }
+#bug-options .bug-option { display:flex; align-items:center; gap:.7rem; padding:.75rem; cursor:pointer; border-bottom:1px solid #526174; overflow-wrap:anywhere; }
+#bug-options input { width:auto; flex:none; }
+.bug-option small { display:block; margin-top:.3rem; }
+.bug-option:has(:checked) { background:#27476c; }
+.result-followup .bug-link { overflow-wrap:anywhere; }

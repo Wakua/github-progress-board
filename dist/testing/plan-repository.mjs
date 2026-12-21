@@ -1,6 +1,7 @@
 import { planCaseIncomplete } from './plan-model.mjs';
 
 const messages={
+ bug_unavailable:'この報告は関連付けられません。候補を再取得してください。',
  bug_destination:'バグ報告の登録先を確認してから計画を再取得してください。',
  report_exists:'この結果は報告済みです。再取得して報告を確認してください。',
  unchanged_result:'訂正する内容を変更してください。',
@@ -33,6 +34,8 @@ export function createPlanRepository({fetchImpl=fetch}={}) {
   async load(){const [plans,cases]=await Promise.all([request('/api/testing/plans'),request('/api/testing/cases')]);return {...plans,...cases};},
   loadCases:async()=>(await request('/api/testing/cases')).cases,
   newPlan:()=>request('/api/testing/plan-ids','POST',{}),
+  existingBugs:()=>request('/api/testing/plan-results/bug-link'),
+  linkBug:packet=>request('/api/testing/plan-results/bug-link','PUT',packet),
   reportBug:packet=>request('/api/testing/plan-results/bug','POST',packet),
   setRetest:packet=>request('/api/testing/plan-results/require','PUT',packet),
   recordRetest:packet=>request('/api/testing/plan-results/retest','PUT',packet),

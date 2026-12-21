@@ -235,7 +235,7 @@ function resultButton(r,reported) {
  return `<button class="quiet badge ${r.status.replaceAll(' ','')}" ${attr}="${r.caseId}" data-record-env="${esc(r.envId)}">${statusNames[r.status]}${reported ? " · バグ報告あり" : ""}${r.retest ? " · 再テスト対象" : ""} · 記録を見る</button>`;
 }
 function detailView(p){
- const reports = new Set(p.history.filter(h=>h.reportId).map(h=>h.after.caseId+'|'+h.after.envId));
+ const reports = new Set(p.history.filter(h=>h.reportId || h.linkedBug).map(h=>h.after.caseId+'|'+h.after.envId));
  const summary = planResultSummary(p);
  const c=counts(p),done=['Completed','Archived'].includes(p.state);
  const startError=p.state==='Draft'?(validate({...p,state:'In Progress'}) || (planHasIncompleteCases(p,cases)?planCaseIncomplete:'')):'';
@@ -597,6 +597,74 @@ function changeRetest(plan,r) {
  return submit();
 }
 
+function findBug(plan,entry,condition) {
+ const {caseId,envId}=entry.after;
+ modal.innerHTML=`<h2 id="dialog-title">既存のバグを探す</h2>
+  <p>${esc(caseId)} · ${esc(condition)} → ${esc(plan.bugRepository)}</p>
+  <form id="link-bug">
+   <label>番号・タイトル<input id="bug-query" type="search" autocomplete="off"></label>
+   <div class="actions"><span id="bug-count" role="status"></span><button type="button" id="refresh-bugs">候補を再取得</button></div>
+   <div id="bug-options"></div>
+   <p role="alert" hidden></p>
+   <div class="actions"><button id="back-record" type="button">記録に戻る</button>
+    <button class="primary" type="submit" disabled>関連付ける</button></div>
+  </form>`;
+ const form=el('link-bug'), query=el('bug-query'), list=el('bug-options');
+ const submit=form.querySelector('[type=submit]'),message=form.querySelector('[role=alert]');
+ const refresh=el('refresh-bugs'),count=el('bug-count');
+ let choices=[],chosen=null,loaded=false;
+ const active=()=>modal.open && form.isConnected;
+ function draw() {
+  const term=query.value.trim().toLowerCase();
+  const matches=choices.filter(row=>!term || String(row.number)===term.replace(/^#/,'') || row.title.toLowerCase().includes(term));
+  if (!matches.includes(chosen)) chosen=null;
+  count.textContent=matches.length?matches.length+'件':'該当する報告はありません';
+  list.innerHTML=matches.map(row=>`<label class="bug-option">
+   <input type="radio" name="report" value="${esc(row.reportId)}" ${chosen===row?'checked':''}>
+   <span><b>#${row.number}</b> ${esc(row.title)}<small>発生版　${esc(row.version||'未入力')}</small></span>
+  </label>`).join('');
+  submit.disabled=!chosen;
+ }
+ query.oninput=()=>{if(loaded)draw()};
+ list.onchange=e=>{
+  chosen=choices.find(row=>row.reportId===e.target.value);
+  submit.disabled=!chosen;
+ };
+ el('back-record').onclick=()=>{showRecord(plan,caseId,envId);focus('find-bug')};
+ async function loadOptions() {
+  refresh.disabled=true;submit.disabled=true;loaded=false;list.replaceChildren();
+  count.textContent='取得中…';message.hidden=true;
+  try {
+   const rows=await planRepository.existingBugs();
+   if (!active()) return;
+   choices=rows.filter(row=>row.repository===plan.bugRepository);
+   chosen=choices.find(row=>row.reportId===chosen?.reportId && row.number===chosen.number);
+   loaded=true;draw();
+  } catch {
+   if (!active()) return;
+   count.textContent='候補を取得できませんでした。';
+  } finally {refresh.disabled=false}
+ }
+ refresh.onclick=loadOptions;
+ form.onsubmit=async event=>{
+  event.preventDefault();
+  if (busy || !chosen || !loaded || submit.disabled) return;
+  busy=true;setBusy();
+  try {
+   const updated=await planRepository.linkBug({planId:plan.id,revision:plan.revision,caseId,envId,
+    entryId:entry.id,repository:plan.bugRepository,reportId:chosen.reportId,number:chosen.number});
+   plans=plans.map(item=>item.id===updated.id?updated:item);
+   render();showRecord(updated,caseId,envId);
+   notify('既存のバグ報告に関連付けました。');
+  } catch(error) {
+   message.hidden=false;
+   message.textContent=error.code==='plan_conflict'?'計画が変わりました。計画を再取得してください。':
+    error.code?error.message:'応答がありません。計画を再取得して関連付けを確認してください。';
+  } finally {busy=false;setBusy()}
+ };
+ query.focus();loadOptions();
+}
+
 function reportFailure(plan,entry) {
  const {caseId,envId} = entry.after;
  modal.innerHTML=bugForm(plan,entry,esc);
@@ -622,7 +690,8 @@ function reportFailure(plan,entry) {
    const data=await session.load();
    const latest=data.plans.find(p=>p.id===plan.id);
    if (!latest) throw new Error('計画が見つかりません。');
-   if (!latest.history.find(h=>h.id===entry.id)?.reportId) {
+   const saved=latest.history.find(h=>h.id===entry.id);
+   if (!saved?.reportId && !saved?.linkedBug) {
     if (latest.revision!==plan.revision || latest.bugRepository!==plan.bugRepository) {
      message.textContent='計画または登録先が変更されました。入力を控え、計画を再取得してください。';
      return;
@@ -683,8 +752,8 @@ function showRecord(plan,id,envId) {
   ${recordContext(plan.caseSnapshots?.[id])}
   <section class="result-followup">
    ${reportLink(latest)}
-   ${r.status==='Failed' && latest && !currentRun.some(h=>h.reportId) && plan.caseSnapshots?.[id]
-     ? plan.bugRepository ? '<button id="report-bug">バグを報告</button>' : '<small>バグ報告の登録先が未設定です</small>' : ''}
+   ${r.status==='Failed' && latest && !currentRun.some(h=>h.reportId || h.linkedBug) && plan.caseSnapshots?.[id]
+     ? plan.bugRepository ? '<button id="find-bug">既存のバグを探す</button><button id="report-bug">バグを報告</button>' : '<small>バグ報告の登録先が未設定です</small>' : ''}
    ${editable && latest ? (r.retest?'<button class="primary" id="record-retest">再テストを記録</button>':'')+
     '<button id="require-retest">'+(r.retest?'再テスト対象から外す':'再テスト対象にする')+'</button>':''}
   </section>
@@ -702,6 +771,7 @@ function showRecord(plan,id,envId) {
   modal.querySelector('[data-close]').onclick = () => modal.close();
  }
  loadRelatedRequirements(id,plan.caseSnapshots?.[id]);
+ on('find-bug','click',()=>findBug(plan,latest,condition));
  on('report-bug','click',()=>reportFailure(plan,latest));
  on('require-retest','click',()=>changeRetest(plan,r));
  on('record-retest','click',()=>openPassDialog(plan,id,envId,true));
