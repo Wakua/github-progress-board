@@ -37,6 +37,11 @@ export function bugForm(plan,entry,esc) {
 }
 
 export function reportLink(entry) {
+ if (entry?.linkedBug) {
+  const {reportId,repository,number}=entry.linkedBug;
+  const label=repository.replaceAll('&','&amp;').replaceAll('<','&lt;');
+  return `<a class="bug-link" href="/bugs/?report=${encodeURIComponent(reportId)}">関連するバグ報告を見る · ${label} #${number}</a>`;
+ }
  return entry?.reportId ? `<a class="bug-link" id="report-${encodeURIComponent(entry.reportId)}" href="/bugs/?report=${encodeURIComponent(entry.reportId)}">バグ報告を見る</a>` : '';
 }
 
@@ -44,7 +49,7 @@ export function earlierRecords(entries,esc,localTime) {
  return entries.slice(1).map((entry,i)=>{
   const r=entry.after;
   const next=entries[i].after;
-  if (!next.retestOf && !entry.reportId) return '';
+  if (!next.retestOf && !entry.reportId && !entry.linkedBug) return '';
   const state = next.retestOf ? '再テスト済み' : '訂正前';
   return `<article class="previous-run"><strong>${state} · ${statusNames[r.status]}</strong>
     <small>${esc(r.performer)} · ${esc(localTime(r.date))}</small>

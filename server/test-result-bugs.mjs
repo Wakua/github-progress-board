@@ -31,9 +31,9 @@ export function resultBugs(store, worker, allowedRepository) {
       }
     }
   }
-  function create(db, input) {
+  function failure(db, input) {
     if (!repository || repository !== input?.repository) throw new TestStoreError(403,'bug_destination');
-    const {planId,caseId,envId,revision,entryId,fields} = input;
+    const {planId,caseId,envId,revision,entryId} = input;
     if (typeof planId !== 'string' || !/^TP-[1-9]\d{0,9}$/.test(planId)) throw new TestStoreError(400,'invalid_plan');
     const plan = loadPlan(db, Number(planId.slice(3)));
     const entry = plan?.history.find(h=>h.after?.caseId===caseId && h.after.envId===envId && !h.after.retestChanged);
@@ -44,9 +44,46 @@ export function resultBugs(store, worker, allowedRepository) {
     const earlier = plan.history.filter(h=>h.after?.caseId===caseId && h.after.envId===envId && !h.after.retestChanged);
     annotate([plan]);
     for (const h of earlier) {
-      if (h.id!==entryId && h.reportId) throw new TestStoreError(409,'report_exists');
+      if (h.id!==entryId && (h.reportId || h.linkedBug)) throw new TestStoreError(409,'report_exists');
       if (!h.corrector) break;
     }
+    return {plan,entry};
+  }
+
+  // 検索も保存も、許可先に登録済みの不具合だけを同じ条件で照合する。
+  function candidates() {
+    if (!store || !repository) throw new TestStoreError(403,'bug_destination');
+    const rows=store.db.prepare(`SELECT r.id AS reportId,r.body,r.version,q.issue_number AS number
+      FROM reports r JOIN registration_queue q ON q.report_id=r.id
+      WHERE r.kind='bug' AND q.state='registered' AND q.repository=? AND q.issue_number>0
+      ORDER BY q.issue_number DESC`).all(repository);
+    return rows.map(({body,...row})=>({...row,repository,title:body.trim().split(/\r?\n/)[0]}));
+  }
+  function link(db,input) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const {plan,entry}=failure(db,input);
+      const {reportId,number}=input;
+      if (entry.reportId || (entry.linkedBug && (entry.linkedBug.reportId!==reportId ||
+          entry.linkedBug.repository!==repository || entry.linkedBug.number!==number))) {
+        throw new TestStoreError(409,'report_exists');
+      }
+      if (!candidates().some(row=>row.reportId===reportId && row.number===number)) {
+        throw new TestStoreError(409,'bug_unavailable');
+      }
+      if (!entry.linkedBug) {
+        db.prepare('INSERT INTO plan_bug_links(history_id,report_id,repository,issue_number) VALUES(?,?,?,?)')
+          .run(entry.id,reportId,repository,number);
+        entry.linkedBug={reportId,repository,number};
+      }
+      db.exec('COMMIT');
+      return plan;
+    } catch(error) { db.exec('ROLLBACK'); throw error; }
+  }
+  function create(db,input) {
+    const {plan,entry}=failure(db,input);
+    if (entry.linkedBug) throw new TestStoreError(409,'report_exists');
+    const {fields,planId,caseId}=input;
     const limits = {title:120,version:200,build:500,os:1100,model:500,steps:41000,actual:20000,expected:20000};
     for (const [field,limit] of Object.entries(limits)) {
       const value = fields?.[field];
@@ -70,5 +107,5 @@ export function resultBugs(store, worker, allowedRepository) {
       throw error;
     }
   }
-  return {annotate,create};
+  return {annotate,create,link,candidates};
 }

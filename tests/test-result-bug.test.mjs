@@ -164,3 +164,72 @@ test('送信先を指定した不合格のみ受け付ける。模擬GitHubの�
   server.close();await server.bugClosed;
  }
 });
+
+test('登録先と番号が一致した既存の不具合だけを複数の実施に関連付け、再起動しても元の報告を保つ',async t=>{
+ const {testDataDir,dataDir,store,packet,failed}=setup(t);
+ const repository='qa-fixture/reading',other='qa-fixture/another';
+ const bugs=new BugStore(dataDir,{initialize:true});
+ const actor=bugs.sharedActor(),entry=failed.history[0];
+ const fields=Object.fromEntries(bugFields(failed,entry).map(([k,,v])=>[k,v]));
+ const request={...packet(failed),fields,entryId:entry.id,repository};
+ const original=resultBugs(bugs,{client:{repository},wake(){}},repository).create(store.db,request);
+ const reportId=original.history[0].reportId;
+ const register=(id,repo,number)=>bugs.db.prepare("UPDATE registration_queue SET repository=?,issue_number=?,state='registered' WHERE report_id=?").run(repo,number,id);
+ register(reportId,repository,101);
+ function add(kind='bug'){
+  return bugs.createReport(actor,{body:fields.title,reportedVersion:'1',requestId:randomUUID(),uploadIds:[],kind}).id;
+ }
+ const different=add(),sameTitle=add();
+ register(different,other,101);register(sameTitle,repository,103);register(add('request'),repository,104);
+ const pending=add();
+ bugs.db.prepare("UPDATE registration_queue SET state='failed' WHERE report_id=?").run(pending);
+ const oldReport=bugs.getReport(actor,reportId);
+ bugs.close();
+ const second=store.recordFailure(packet(failed,{caseId:'TC-2',performer:'青木',actual:'一覧が空'}));
+ const thirdDraft=save(store,proposal(store,[seedCase(store,'別の端末')]));
+ const running=save(store,{...thirdDraft,state:'In Progress'});
+ const third=store.recordFailure(packet(running,{caseId:running.caseIds[0],performer:'木村',actual:'空'}));
+ const link=p=>({...packet(p),caseId:p.history[0].after.caseId,entryId:p.history[0].id,repository,reportId,number:101});
+ let creates=0;
+ const githubClient={repository,async createIssue(){creates++;throw Error('unexpected')},async findIssues(){return []}};
+ async function session(check){
+  const server=createProgressServer({repositories:[],testDataDir,dataDir,githubClient,githubRepository:repository,testBugRepository:repository});
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+   const origin='http://127.0.0.1:'+server.address().port;
+   const api=createPlanRepository({fetchImpl:(url,opt)=>fetch(origin+url,{...opt,headers:{...opt.headers,origin}})});
+   await check(api);
+   assert.equal(server.bugStore.listReports(actor).length,5);
+   assert.deepEqual(server.bugStore.getReport(actor,reportId),oldReport);
+  }finally{server.close();await server.bugClosed;}
+ }
+ await session(async api=>{
+  assert.deepEqual((await api.existingBugs()).map(r=>r.number),[103,101]);
+  const target=link(second);
+  await assert.rejects(api.linkBug({...target,repository:other}),{code:'bug_destination'});
+  await assert.rejects(api.linkBug({...target,reportId:different}),{code:'bug_unavailable'});
+  await assert.rejects(api.linkBug({...target,number:103}),{code:'bug_unavailable'});
+  await assert.rejects(api.linkBug({...target,entryId:entry.id}),{code:'plan_conflict'});
+  await assert.rejects(api.linkBug({...request,revision:second.revision,reportId,number:101}),{code:'report_exists'});
+  const saved=await api.linkBug(target);
+  assert.deepEqual(saved.results,second.results);
+  assert.equal(saved.history[0].linkedBug.reportId,reportId);
+  assert.equal(saved.history.find(h=>h.id===entry.id).reportId,reportId);
+  assert.deepEqual(await api.linkBug(target),saved);
+  await assert.rejects(api.linkBug({...target,reportId:sameTitle,number:103}),{code:'report_exists'});
+  await assert.rejects(api.reportBug({...target,fields}),{code:'report_exists'});
+  await api.linkBug(link(third));
+ });
+ await session(async api=>{
+  const reloaded=await api.linkBug(link(second));
+  assert.equal(reloaded.history[0].linkedBug.reportId,reportId);
+  assert.equal(store.db.prepare('SELECT count(*) AS n FROM plan_bug_links').get().n,2);
+  const required=await api.setRetest(packet(reloaded,{caseId:'TC-2',required:true}));
+  const passed=await api.recordRetest(packet(required,{caseId:'TC-2',performer:'田中',status:'Passed'}));
+  assert.equal(passed.history[0].after.retestOf,second.history[0].id);
+  assert.equal(passed.history.find(h=>h.id===second.history[0].id).linkedBug.reportId,reportId);
+  assert.equal(passed.history[0].linkedBug,undefined);
+  assert.deepEqual((await api.load()).plans.find(p=>p.id===third.id).results,third.results);
+ });
+ assert.equal(creates,0);
+});
