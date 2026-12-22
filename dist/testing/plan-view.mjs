@@ -27,7 +27,10 @@ function executionCase(plan,id) {
 }
 const current=()=>plans.find(p=>p.id===selected);
 const envName=e=>`${e.os} ${e.version} / ${e.model}`;
-const planVersion=p=>p.version?`v${esc(p.version)}`:'対象バージョン未設定';
+function planVersion({version}) {
+ if (!version) return '対象バージョン未設定';
+ return esc(version.startsWith('v') ? version : 'v' + version);
+}
 const stateName={Draft:'下書き', 'In Progress':'実施中',Completed:'完了',Archived:'保管済み'};
 const el=id=>document.getElementById(id);
 let noticeTimer;

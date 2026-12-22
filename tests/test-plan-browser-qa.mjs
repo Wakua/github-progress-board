@@ -566,6 +566,30 @@ async function saveNamedDraft(page, name) {
   return (await page.locator('.panel-head small').innerText()).split(' · ')[0];
 }
 
+test('計画一覧と見出しで先頭のvを重ねず、数字始まりと未設定の表示を保つ', async t => {
+  const { editor: page, plan, testDataDir, errors } = await setup(t,
+    { id: 'version-prefix', version: 'v0.11.0', runPass: true }, layouts[0]);
+  const before = withStore(testDataDir, store => {
+    store.recordPass({ planId: plan.id, caseId: 'TC-1', envId: 'windows',
+      performer: '佐藤', revision: plan.revision, requestId: 'version-check' });
+    for (const version of ['0.11.0', '']) {
+      save(store, { ...proposal(store, store.load().cases), name: '別の計画', version });
+    }
+    return store.loadPlans().plans;
+  });
+  await page.reload();
+  for (const { id, version } of before) {
+    const label = version ? 'v0.11.0' : '対象バージョン未設定';
+    await showPlanList(page);
+    const row = page.locator('#plan-' + id);
+    assert.equal(await row.locator('small:last-child > span:first-child').innerText(), label, id + 'の一覧');
+    await selectPlan(page, id);
+    assert.equal(await page.locator('.panel-head:has(#plan-title) small').innerText(), id + ' · ' + label);
+  }
+  assert.deepEqual(withStore(testDataDir, store => store.loadPlans().plans), before);
+  assert.deepEqual(errors, []);
+});
+
 async function setPlanVersion(page, version) {
   await page.locator('#edit-plan').click();
   await page.getByLabel('対象バージョン', { exact: true }).fill(version);
