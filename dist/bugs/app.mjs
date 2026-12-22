@@ -189,6 +189,10 @@ async function openReport(id,move=true) {
   if(position)listPosition=position;
   selected=id;renderList();
   if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(null,'',url);}
+  renderDetail(report,move);
+}
+function renderDetail(report,move) {
+  const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
   const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
   detail.append(back,element('span',statusNames[report.status],'status workflow-'+report.status),element('h2',report.title),
@@ -205,6 +209,7 @@ async function openReport(id,move=true) {
   detail.insertBefore(renderWorkflow(report),detail.querySelector('.report-body'));
   const githubBox=element('div');githubBox.id='github-status';githubBox.append(renderGitHub(report));detail.insertBefore(githubBox,detail.querySelector('.report-body'));
   const categoryBox=element('div');categoryBox.id='category-status';fillCategories(categoryBox,report);detail.insertBefore(categoryBox,detail.querySelector('.report-body'));
+  detail.insertBefore(bodyActions(report),detail.querySelector('.report-body'));
   const files=element('ul',undefined,'file-list');
   for(const file of report.attachments) {
     const item=element('li');
@@ -235,6 +240,113 @@ async function openReport(id,move=true) {
     };
   }
   if(move){detail.scrollIntoView({block:'start'});back.focus?.({preventScroll:true});}
+}
+function bodyActions(report) {
+  const bar=element('div',undefined,'body-actions'),heading=element('strong','報告文');
+  const edit=element('button','編集','quiet'),append=element('button','追記','quiet');
+  edit.id='body-edit';append.id='body-append';
+  edit.onclick=()=>openBodyForm(report,'edit');
+  append.onclick=()=>openBodyForm(report,'append');
+  bar.append(heading,edit,append);
+  if(report.bodyChangeCount) {
+    const history=element('button','変更履歴 '+report.bodyChangeCount,'quiet');
+    history.onclick=()=>showBodyHistory(report.id);
+    bar.append(history);
+  }
+  return bar;
+}
+
+async function showBodyHistory(id) {
+  const dialog=$('#body-history'),list=element('div','読み込み中…');
+  $('#body-versions').replaceChildren(list);dialog.showModal();
+  try {
+    const {versions}=await api('reports/'+id+'/body');
+    const entries=versions.map(({mode,name,body,at},i)=>{
+      const entry=element('details'),heading=element('summary');
+      const label={initial:'受付時',edit:'編集',append:'追記'}[mode];
+      heading.append(element('strong',label),element('span',time(at)+' · '+name+(i?'（自己申告）':''),'meta'));
+      entry.append(heading);
+      if(i)entry.append(element('strong','変更前'),element('div',versions[i-1].body,'body-copy'),element('strong','変更後'));
+      entry.append(element('div',body,'body-copy'));
+      entry.open=i===versions.length-1;
+      return entry;
+    });
+    list.replaceChildren(...entries.reverse());
+  } catch(error) {list.textContent=readFailure('変更履歴',error.message);}
+}
+
+function openBodyForm(report,mode) {
+  const dialog=$('#body-dialog'),form=$('#body-form'),error=$('#body-error');
+  const save=$('#body-save'),cancel=$('#body-cancel'),compare=$('#body-compare');
+  const text=form.elements.text,author=form.elements.author,append=mode==='append';
+  const original=$('#body-original'),copy=original.querySelector('.body-copy');
+  const route='reports/'+report.id;
+  let base=report,requestId=crypto.randomUUID();
+  form.reset();error.textContent='';compare.hidden=true;save.hidden=false;
+  $('#body-title').textContent=append?'報告文に追記':'報告文を編集';
+  $('#body-label').textContent=append?'追記する内容':'報告文';
+  save.textContent=append?'追記を保存':'編集を保存';
+  text.value=append?'':report.body;
+  original.hidden=!append;copy.textContent=append?report.body:'';
+  // 作成中に送る本文はすでに決まっている。登録済みのIssueは変更しない。
+  $('#body-destination').textContent=report.github.state==='registered'?'登録済みのGitHub Issueは変わりません。':
+    'GitHubに新規登録するときは、登録開始時の報告文を使います。';
+  const busy=value=>{for(const control of form.elements)control.disabled=value;};
+  dialog.oncancel=event=>{if(cancel.disabled)event.preventDefault();};
+  cancel.onclick=()=>dialog.close();
+  compare.onclick=async()=>{
+    busy(true);
+    try {
+      const {report:latest}=await api(route);
+      base=latest;requestId=crypto.randomUUID();
+      original.hidden=false;
+      // 誤って古い全文を上書きしないよう、最新の本文から編集し直し、下書きは比較用に残す。
+      copy.textContent=append?latest.body:text.value;
+      original.querySelector('strong').textContent=append?'最新の報告文':'自分の下書き';
+      if(!append) {
+        $('#body-label').textContent='最新の報告文';
+        text.value=latest.body;
+      }
+      compare.hidden=true;save.hidden=false;
+      error.textContent=append?'最新の報告文を確認してから保存してください。':'最新の報告文に変更を反映してから保存してください。';
+    } catch(failure) {error.textContent=readFailure('報告の詳細',failure.message);}
+    finally {busy(false);text.focus();}
+  };
+  original.querySelector('strong').textContent='現在の報告文';
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(save.disabled||save.hidden)return;
+    if(!append&&text.value===base.body.replace(/\r\n?/g,'\n')){error.textContent='報告文に変更がありません。';text.focus();return;}
+    const input={mode,text:text.value,name:author.value,revision:base.revision,requestId};
+    busy(true);error.textContent='保存中…';
+    let updated;
+    try {
+      const result=await api(route+'/body',json(input));
+      updated=result.report;
+    } catch(failure) {
+      error.textContent=failure.status?failure.message:'保存結果を確認できません。同じ内容で再送できます。';
+      if(failure.status===409){save.hidden=true;compare.hidden=false;}
+      busy(false);(compare.hidden?text:compare).focus();return;
+    }
+    dialog.close();busy(false);
+    // 本文だけ変わったときは、対応状況や添付の未送信入力を残す。
+    if(updated.revision===report.revision+1&&selected===report.id) {
+      Object.assign(report,updated);
+      $('#detail h2').textContent=report.title;
+      $('#detail .report-body').textContent=report.body;
+      $('#detail .body-actions').replaceWith(bodyActions(report));
+    } else if(selected===report.id)renderDetail(updated,false);
+    else return;
+    const trigger=$('#body-'+mode);
+    trigger.focus();trigger.scrollIntoView({block:'center'});
+    const message=append?'追記を保存しました。':'報告文を保存しました。';
+    try {
+      await reload(await api('reports'),{deferRolesNotice:true});
+      notice(message,false,classificationWarning());
+    } catch(failure) {notice(message+' '+readFailure('報告一覧',failure.message),true);}
+    scheduleStatusRefresh();
+  };
+  dialog.showModal();
 }
 function renderWorkflow(report) {
   const box=element('section',undefined,'workflow-panel'),line=element('div',undefined,'workflow-line');

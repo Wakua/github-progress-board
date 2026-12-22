@@ -14,4 +14,25 @@
 <label>再現データ<input name="files" type="file" multiple></label><p class="muted" id="policy"></p><div id="selected-files"></div><section id="recovered" hidden><h3>送信済みで報告に未登録のデータ</h3><div id="pending-files"></div></section>
 <p id="form-error" role="alert"></p><p id="upload-progress" role="status" aria-live="polite"></p><button id="submit-report">報告を送信</button></form></dialog>
 <dialog id="category-dialog" aria-labelledby="category-title"><div class="heading"><h2 id="category-title">カテゴリの設定</h2><button id="close-category" class="quiet" type="button">閉じる</button></div><form id="category-form"><div id="category-tags"></div><p id="category-error" class="error-text" role="alert"></p><button id="save-category">保存</button></form></dialog>
+<dialog id="body-dialog" aria-labelledby="body-title">
+  <h2 id="body-title"></h2>
+  <form id="body-form">
+    <div id="body-original" hidden><strong>現在の報告文</strong><div class="body-copy" tabindex="0"></div></div>
+    <label><span id="body-label"></span><textarea name="text" required rows="6" maxlength="256000" autofocus></textarea></label>
+    <label>名前（自己申告）<input name="author" required maxlength="100" autocomplete="off"></label>
+    <p id="body-destination" class="muted"></p>
+    <p id="body-error" role="alert" class="error-text"></p>
+    <div class="actions">
+      <button id="body-save">保存</button>
+      <button id="body-compare" type="button" hidden>最新の報告を確認</button>
+      <button id="body-cancel" type="button" class="quiet">キャンセル</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="body-history" aria-labelledby="history-title">
+  <div class="heading"><h2 id="history-title">報告文の変更履歴</h2>
+    <form method="dialog"><button class="quiet" autofocus>閉じる</button></form>
+  </div>
+  <div id="body-versions"></div>
+</dialog>
 </body></html>

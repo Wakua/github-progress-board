@@ -63,3 +63,21 @@ test('経過は、本文と再現データの下、再現データの追加の�
   const empty=fixture(detail({history:[]}));await empty.show();
   assert.equal(empty.node('#detail').querySelector('.thread').hidden,true);
 });
+
+for(const failed of [false,true]) {
+  test('前の報告の履歴が遅れて'+(failed?'失敗':'成功')+'しても、開き直した別報告の履歴を置き換えない',async()=>{
+    const fx=fixture(detail()),late=Promise.withResolvers();
+    const response=body=>({ok:true,json:async()=>({versions:[{mode:'initial',name:actorName,at,body}]})});
+    fx.context.fetch=async url=>url.endsWith('/first/body')?late.promise:response('二つ目の報告');
+    const show=vm.runInContext('showBodyHistory',fx.context);
+    const first=show('first');
+    fx.node('#body-history').close();
+    await show('second');
+    if(failed)late.reject(new Error('取得できません'));
+    else late.resolve(response('一つ目の報告'));
+    await first;
+    const versions=fx.node('#body-versions');
+    assert.deepEqual(versions.querySelectorAll('.body-copy').map(node=>node.textContent),['二つ目の報告']);
+    assert.ok(![versions,...versions.descendants()].some(item=>item.textContent.includes('取得できません')));
+  });
+}

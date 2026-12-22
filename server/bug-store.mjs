@@ -47,7 +47,7 @@ export class BugStore {
     try {
       this.db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
-      if (![0,1,2,3,4,5,6,7,8].includes(version)) throw new Error('未対応の報告データです。保存先を保持しました。');
+      if (![0,1,2,3,4,5,6,7,8,9].includes(version)) throw new Error('未対応の報告データです。保存先を保持しました。');
       if (version === 0) {
         if (!initialize || this.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get().n) throw new Error('報告データの形式を確認できません。');
         validatePolicy(policy);
@@ -139,6 +139,18 @@ export class BugStore {
           ALTER TABLE reports ADD COLUMN decision_note TEXT NOT NULL DEFAULT '';
           ALTER TABLE reports ADD COLUMN decided_at TEXT;
           PRAGMA user_version=8;
+        `);
+      });
+      if(this.db.prepare('PRAGMA user_version').get().user_version===8) this.transaction(()=>{
+        this.db.exec(`
+          CREATE TABLE report_body_changes(
+            id INTEGER PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
+            actor_id TEXT NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK(mode IN ('edit','append')), name TEXT NOT NULL,
+            created_at TEXT NOT NULL, previous_body TEXT NOT NULL,
+            UNIQUE(report_id,actor_id,request_id)
+          ) STRICT;
+          PRAGMA user_version=9;
         `);
       });
     } catch (error) { this.db.close(); throw error; }
@@ -253,7 +265,51 @@ export class BugStore {
       id:event.id,kind:event.kind,fromStatus:event.from_status,toStatus:event.to_status,targetVersion:event.target_version,
       version:event.version,result:event.result,matchesTarget:event.matches_target===null?null:Boolean(event.matches_target),note:event.note,at:event.created_at,actorName:event.actor_name
     }));
-    return { ...this.summary(row,actor), ...(isTestResultKey(row.request_id)?{fromTest:true}:{}), body: row.body, attachments: attachments.map(item => ({ ...item, addedAt: item.created_at })),history,confirmations:history.filter(event=>event.kind==='confirmation') };
+    const bodyChangeCount=this.db.prepare('SELECT count(*) AS count FROM report_body_changes WHERE report_id=?').get(id).count;
+    return { ...this.summary(row,actor), bodyChangeCount, ...(isTestResultKey(row.request_id)?{fromTest:true}:{}), body: row.body, attachments: attachments.map(item => ({ ...item, addedAt: item.created_at })),history,confirmations:history.filter(event=>event.kind==='confirmation') };
+  }
+  // 変更時に直前の本文だけを退避する。最初の変更前が受付原文で、既存報告の移行時に複製は不要。
+  bodyHistory(actor,id) {
+    const row=this.reportRow(actor,id,{ownOnly:false});
+    const changes=this.db.prepare(
+      'SELECT mode,name,created_at AS at,previous_body FROM report_body_changes WHERE report_id=? ORDER BY id'
+    ).all(id);
+    const original={mode:'initial',name:this.db.prepare('SELECT name FROM users WHERE id=?').get(row.reporter_id).name,
+      at:row.created_at,body:changes[0]?.previous_body??row.body};
+    return [original,...changes.map(({mode,name,at},index)=>({
+      mode,name,at,body:changes[index+1]?.previous_body??row.body
+    }))];
+  }
+
+  changeBody(actor,id,input) {
+    const {mode,name,text,revision,requestId}=input??{};
+    if(!['edit','append'].includes(mode)||!Number.isSafeInteger(revision)||revision<1||!validId(requestId))
+      throw new BugError(400,'操作、更新番号、受付キーを確認してください。');
+    if(typeof name!=='string'||!name.trim()||name.length>100||/[\r\n\0]/.test(name)||!name.isWellFormed())
+      throw new BugError(400,'名前を1行、100文字以内で入力してください。');
+    if(typeof text!=='string'||!text.trim()||text.includes('\0')||!text.isWellFormed())
+      throw new BugError(400,mode==='append'?'追記する内容を入力してください。':'報告文を入力してください。');
+    const hash=digest(JSON.stringify([mode,name,text,revision]));
+    return this.transaction(()=>{
+      this.assertActive(actor);
+      const row=this.reportRow(actor,id);
+      // 名前は自己申告。再送の照合には名前を利用者IDとして使わない。
+      const previous=this.db.prepare('SELECT request_hash FROM report_body_changes WHERE report_id=? AND actor_id=? AND request_id=?')
+        .get(id,actor.id,requestId);
+      if(previous) {
+        if(previous.request_hash!==hash)throw new BugError(409,'同じ受付キーで別の変更は保存できません。');
+        return this.getReport(actor,id);
+      }
+      if(revision!==row.revision)throw new BugError(409,'別の画面で報告が更新されました。');
+      const body=mode==='append'?row.body+'\n'+text:text;
+      if(body.length>256000)throw new BugError(400,'変更後の報告文を256,000文字以内にしてください。');
+      if(row.body===body)throw new BugError(400,'報告文に変更がありません。');
+      const at=now();
+      this.db.prepare('INSERT INTO report_body_changes(report_id,actor_id,request_id,request_hash,mode,name,created_at,previous_body) VALUES(?,?,?,?,?,?,?,?)')
+        .run(id,actor.id,requestId,hash,mode,name.trim(),at,row.body);
+      this.db.prepare('UPDATE reports SET body=?,updated_at=?,revision=revision+1 WHERE id=?').run(body,at,id);
+      return this.getReport(actor,id);
+    });
   }
   createReport(actor, input, {fromTest=false}={}) {
     if (actor.role !== 'tester'&&!actor.shared) throw new BugError(403, '報告を作成できる利用者として操作してください。');

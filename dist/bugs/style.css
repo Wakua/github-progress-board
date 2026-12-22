@@ -43,3 +43,17 @@ button.board-title{cursor:pointer}
 
 /* 一覧の題名は、末尾だけが短い行になるのを避ける。 */
 .report-row .report-title{text-wrap:balance}
+.body-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:22px}
+.body-actions strong{margin-right:auto}
+.body-actions button{font-size:14px;padding:7px 11px}
+.body-actions+.report-body{margin-top:10px}
+#body-form{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#body-form p{margin:0}
+#body-error:empty{display:none}
+#body-history .heading{position:sticky;top:0;background:Canvas;padding:4px 0}
+#body-versions details{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+#body-versions summary{cursor:pointer;padding:7px 0}
+#body-versions summary .meta{margin-left:10px}
+.body-copy{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;background:#141d2e;border-radius:7px;padding:12px;margin:6px 0 12px}
+#body-original .body-copy{max-height:20vh;overflow:auto;margin-bottom:0}
+#body-versions details>strong,#body-original strong{font-size:13px;color:var(--muted)}
