@@ -64,7 +64,6 @@ const newId = () => crypto.randomUUID().slice(0, 13);
 const selectedRequirement = () => snapshot.requirements.find(item => item.id === selected);
 const reqHref = id => '/testing/coverage.html?requirement=' + encodeURIComponent(id);
 const caseHref = (caseId, id) => '/testing/?case=' + encodeURIComponent(caseId) + '&requirement=' + encodeURIComponent(id);
-const planHref = id => '/testing/plans.html?plan=' + encodeURIComponent(id) + '&requirement=' + encodeURIComponent(selected);
 const linkedCheck = () => new URLSearchParams(location.search).get('combination');
 
 function changeSelection(id, focus) {
@@ -398,25 +397,31 @@ function editMapping(requirement, item, check, existing) {
       current ? { caseId, revision: current.revision } : undefined);
   });
 }
-function renderResult(result) {
+function renderResult(result, combination) {
   const condition = result.condition;
   const environment = condition ? [condition.os, condition.version, condition.model].filter(Boolean).join(' / ') : '実施条件の記録なし';
-  return node('span', {},
-    node('strong', {}, statusNames[result.status] ?? result.status), ' · ',
-    link(result.planId + ' ' + result.plan, planHref(result.planId)), ' · ',
-    result.version ? '版 ' + result.version : '版未設定', ' · ', environment);
+  const status = statusNames[result.status] ?? result.status;
+  const plan = result.planId + ' ' + result.plan;
+  const params = new URLSearchParams({
+    plan: result.planId, case: result.caseId, env: result.envId, requirement: selected, combination,
+  });
+  const target = node('a', {
+    href: '/testing/plans.html?' + params,
+    'aria-label': [status, environment, result.caseId, plan].join(' · '),
+  }, node('strong', {}, status), ' · ', environment);
+  return node('span', {}, target, ' · ', plan, ' · ', result.version ? '版 ' + result.version : '版未設定');
 }
-function renderResults(testCase) {
+function renderResults(testCase, combination) {
   const groups = { current: [], previous: [], unknown: [] };
   for (const result of resultsFor(snapshot.plans, testCase.id)) {
-    groups[resultBodyState(result, testCase)].push(result);
+    groups[resultBodyState(result, testCase)].push(renderResult(result, combination));
   }
   return [
     p('実施結果', 'quiet'),
-    groups.current.length ? list(groups.current.map(renderResult))
+    groups.current.length ? list(groups.current)
       : p(groups.previous.length || groups.unknown.length ? '現行本文の結果なし' : '結果未登録', 'quiet'),
-    ...(groups.previous.length ? [p('旧本文の結果・実施予定', 'quiet'), list(groups.previous.map(renderResult))] : []),
-    ...(groups.unknown.length ? [p('記録時の本文不明', 'quiet'), list(groups.unknown.map(renderResult))] : []),
+    ...(groups.previous.length ? [p('旧本文の結果・実施予定', 'quiet'), list(groups.previous)] : []),
+    ...(groups.unknown.length ? [p('記録時の本文不明', 'quiet'), list(groups.unknown)] : []),
   ];
 }
 function renderLink(requirement, item, check, current) {
@@ -428,7 +433,7 @@ function renderLink(requirement, item, check, current) {
       ...(current.state === '対応あり' || current.state === check.state ? [] : [node('span', { class: 'issue' }, importId ? '取込の取り消しで非表示' : current.state)])),
     ...(importId ? [link('このケースの取込履歴を開く', '/testing/import.html?import=' + importId
       + '&requirement=' + encodeURIComponent(requirement.id))] : []),
-    ...(testCase ? renderResults(testCase) : []),
+    ...(testCase ? renderResults(testCase, check.key) : []),
     disclosure('evidence-' + check.key + current.caseId, '対応づけた手順・期待結果',
       p('手順　' + (current.step || '未入力')), p('期待結果　' + (current.expected || '未入力'))),
     ...(!check.withheld ? [actions(

@@ -46,12 +46,22 @@ function confirmAction(title,body,label,action,danger=false){
  showDialog(title,`${body}<div class="actions"><button data-close autofocus>戻る</button><button id="confirm" class="${danger?'danger':'primary'}">${label}</button></div>`,()=>on('confirm','click',()=>{modal.close();action();}));
 }
 function navigation(action){if(busy)return;const go=()=>{clearError();retryAction=null;action();};if(view==='create')confirmAction('入力を破棄しますか？','<p>作成中の計画は保存されていません。</p>','破棄する',go,true);else go();}
+function syncInspectionPlan(id) {
+ if(!requirementId || !params.get('plan') || params.has('report')) return;
+ const url=new URL(location.href);
+ if(url.searchParams.get('plan')===id) return;
+ url.searchParams.set('plan',id);
+ url.searchParams.delete('case');
+ url.searchParams.delete('env');
+ history.replaceState(history.state,'',url);
+}
 function openPlan(id){navigation(()=>{
  if(stalePlanIds.has(id)){
   if(view==='create'){draft=null;selected=null;view='empty';render();}
-  return load(id);
+  return load(id,{switchPlan:true});
  }
  selected=id;view='detail';error='';if(innerWidth<=800)sidebar=false;render('plan-title');
+ if(current()) syncInspectionPlan(id);
 });}
 function newPlan(){navigation(async()=>{busy=true;setBusy();try{const reserved=await session.newPlan();draft=emptyPlan(reserved.id);view='create';error='';filter='';query='';saveError=null;if(innerWidth<=800)sidebar=false;render('name');}catch(cause){saveError=cause;retryAction=newPlan;render();}finally{busy=false;setBusy();}});}
 function planRow(plan, entry) {
@@ -99,8 +109,8 @@ function render(focusId){
    ${firstPlan ? '' : createButton}
  </header>${errorView()}${content}`;
  on('toggle','click',()=>{if(view==='create')draft.name=el('name').value;sidebar=!sidebar;render('toggle');});on('refresh','click',()=>{
-  const reopenPlanId=loadError?.reopenPlanId;
-  navigation(()=>load(reopenPlanId));
+  const {reopenPlanId,switchPlan,followResult}=loadError??{};
+  navigation(()=>load(reopenPlanId,{switchPlan,followResult}));
  });on('new','click',newPlan);
  app.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>openPlan(b.dataset.plan));
  if(view==='create')bindCreate();else if(view==='detail'&&p)bindDetail(p);
@@ -307,6 +317,7 @@ function bindError(root){
   if(!window.confirm('保存していない入力を破棄し、最新の内容を取得しますか？'))return;
   const reopenPlanId=saveError?.code==='plan_conflict'&&view==='detail'
     ? selected : loadError?.reopenPlanId;
+  const {switchPlan,followResult}=loadError??{};
   if(modal.open)modal.close();
   view='empty';draft=null;
   if(reopenPlanId){
@@ -315,22 +326,25 @@ function bindError(root){
    selected=null;
    render();
   }
-  load(reopenPlanId);
+  load(reopenPlanId,{switchPlan,followResult});
  });
 }
-async function load(reopenPlanId){
+async function load(reopenPlanId, {followResult=false,switchPlan=false}={}){
  if(busy)return;busy=true;setBusy();
  try {
   const data=await session.load();plans=data.plans;cases=data.cases;
   stalePlanIds.clear();clearError();retryAction=null;
   if(reopenPlanId){selected=reopenPlanId;view='detail';if(current()&&innerWidth<=800)sidebar=false;}
   if(!current()){selected=null;view='empty';}
-  render(selected ? 'plan-title' : entryFocus());
+  render(followResult ? null : selected ? 'plan-title' : entryFocus());
  } catch(cause){
-  loadError={message:reopenPlanId?'最新の計画を取得できませんでした。':cause.message,reopenPlanId};
-  retryAction=()=>load(reopenPlanId);
+  loadError={message:reopenPlanId?'最新の計画を取得できませんでした。':cause.message,reopenPlanId,switchPlan,followResult};
+  retryAction=()=>load(reopenPlanId,{followResult,switchPlan});
   showError();
+  return;
  } finally{busy=false;setBusy();}
+ if(switchPlan && current() && selected===reopenPlanId) syncInspectionPlan(selected);
+ if(followResult) openLinkedResult();
 }
 function historyTitle(h) {
  // 一度の保存で複数の履歴が同じ変更前後の値を持つため、版の変更行だけを読み替える。
@@ -980,11 +994,35 @@ const params = new URLSearchParams(location.search);
 const requirementId = params.get('requirement');
 if (requirementId) {
  const point = document.createElement('a');
- point.href = '/testing/coverage.html?requirement=' + encodeURIComponent(requirementId) + '#cases';
+ const back = new URLSearchParams({requirement:requirementId});
+ if (params.get('combination')) back.set('combination',params.get('combination'));
+ point.href = '/testing/coverage.html?' + back + '#cases';
  point.textContent = '点検していた要求に戻る';
  document.querySelector('.plan-navigation').prepend(point);
 }
-load(params.get('plan')).then(()=>{
+function openLinkedResult() {
+ const plan = current();
+ const caseId = params.get('case');
+ const envId = params.get('env');
+ // 並び順や表示名に頼らず、取得後の計画で同じ組の操作だけを開く。
+ const result = plan?.results.find(r=>r.caseId===caseId && r.envId===envId);
+ if (!result || !plan.caseIds.includes(caseId) || !plan.conditions.some(e=>e.id===envId)) {
+  notify('選んだ計画・ケース・実施条件が見つかりません。');
+  focus(plan ? 'plan-title' : entryFocus());
+  return;
+ }
+ const action = el(result.recordedAt ? recordId(result) : 'run-'+caseId+'-'+envId);
+ if (!action) {
+  notify('この実施条件では現在、結果を入力できません。');
+  focus('plan-title');
+  return;
+ }
+ action.focus();
+ action.click();
+}
+const fromResult = params.has('case') || params.has('env');
+load(params.get('plan'),{followResult:fromResult}).then(()=>{
+ if (fromResult) return;
  const reportId=params.get('report');
  if (!reportId) return;
  const plan=plans.find(item=>item.history.some(h=>h.reportId===reportId));
