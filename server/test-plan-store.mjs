@@ -72,7 +72,10 @@ export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
   const row=db.prepare('SELECT * FROM test_plans WHERE id=?').get(id);
   if(!row||row.deleted_at&&!includeDeleted)return null;
   const plan={...JSON.parse(row.values_json),revision:row.revision};
-  plan.results=db.prepare('SELECT u.*,d.actual,coalesce(d.comment,n.comment) AS comment FROM plan_units u LEFT JOIN plan_failure_details d USING(plan_id,case_id,condition_id) LEFT JOIN plan_result_notes n USING(plan_id,case_id,condition_id) WHERE u.plan_id=? ORDER BY u.case_id,u.condition_id').all(id).map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?(r.comment?{comment:r.comment}:{}):{actual:r.actual,comment:r.comment})}));
+  const conditionOrder = new Map(plan.conditions.map((condition,index)=>[condition.id,index]));
+  plan.results=db.prepare('SELECT u.*,d.actual,coalesce(d.comment,n.comment) AS comment FROM plan_units u LEFT JOIN plan_failure_details d USING(plan_id,case_id,condition_id) LEFT JOIN plan_result_notes n USING(plan_id,case_id,condition_id) WHERE u.plan_id=?').all(id)
+    .sort((a,b)=>a.case_id-b.case_id || conditionOrder.get(a.condition_id)-conditionOrder.get(b.condition_id))
+    .map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?(r.comment?{comment:r.comment}:{}):{actual:r.actual,comment:r.comment})}));
   const snapshots = db.prepare('SELECT case_id,content_json FROM plan_case_snapshots WHERE plan_id=?').all(id);
   plan.caseSnapshots = Object.fromEntries(snapshots.map(row => ['TC-'+row.case_id, JSON.parse(row.content_json)]));
   if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json,corrected_by,report_id,repository,issue_number FROM plan_history LEFT JOIN plan_corrections ON plan_corrections.history_id=id LEFT JOIN plan_bug_links ON plan_bug_links.history_id=id WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,

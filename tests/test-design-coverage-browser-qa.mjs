@@ -44,6 +44,120 @@ async function setup(t, width, options) {
   return { fixture, page, read };
 }
 
+test('点検から開いた計画だけ、別計画への切替後は再読込で元の結果を開かない', async t => {
+  const { fixture, page, read } = await setup(t, 1100);
+  const [first, second] = fixture.plans;
+  // 下書きでは結果を入力できないので、移動前に未実施の計画を開始しておく。
+  const coverage = page.url();
+  await page.goto(fixture.url + '/testing/plans.html?plan=' + second.id);
+  await page.locator('#start-plan').click();
+  await text(page.locator('.panel-head'), '実施中').waitFor();
+  await page.goto(coverage);
+  const before = await read('plans');
+  const modal = page.locator('#modal');
+  const plan = id => page.locator('#plan-' + id);
+  const active = page.locator('#plan-title:focus');
+  const length = () => page.evaluate(() => history.length);
+  for (const [status, source, target] of [['不合格', first, second], ['未実施', second, first]]) {
+    const link = page.getByRole('link', { name: new RegExp('^' + status) })
+      .and(page.locator('a[href*="plan=' + source.id + '&"]')).first();
+    await link.click();
+    await modal.waitFor();
+    const original = page.url();
+    const count = await length();
+    const close = async () => {
+      await page.keyboard.press('Escape');
+      await modal.waitFor({ state: 'hidden' });
+    };
+    await close();
+    await plan(source.id).click();
+    assert.equal(page.url(), original);
+    await page.reload();
+    await modal.waitFor();
+    await close();
+    await plan(target.id).click();
+    await active.waitFor();
+    const expected = new URL(original);
+    expected.searchParams.set('plan', target.id);
+    expected.searchParams.delete('case');
+    expected.searchParams.delete('env');
+    assert.equal(page.url(), expected.href);
+    assert.equal(await length(), count);
+    await page.reload();
+    await active.waitFor();
+    assert.equal(await active.innerText(), target.name);
+    assert.equal(await modal.isVisible(), false);
+    await page.getByRole('link', { name: '点検していた要求に戻る' }).click();
+    const key = expected.searchParams.get('combination');
+    await page.locator('[id="check-' + key + '"]:focus').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('requirement'), expected.searchParams.get('requirement'));
+  }
+  assert.deepEqual(await read('plans'), before);
+
+  for (const suffix of ['', '?plan=' + first.id]) {
+    const url = fixture.url + '/testing/plans.html' + suffix;
+    await page.goto(url);
+    await plan(second.id).click();
+    await active.waitFor();
+    assert.equal(page.url(), url);
+  }
+});
+
+test('点検からの計画切替を取り消したときと再取得に失敗したときはURLを保つ', async t => {
+  const { fixture, page, read } = await setup(t, 1100);
+  const [first, second] = fixture.plans;
+  const before = await read('plans');
+  await page.locator('#policy-morning').getByRole('link', { name: /^不合格/ }).click();
+  const modal = page.locator('#modal');
+  await modal.waitFor();
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  const original = page.url();
+  const choose = id => page.locator('#plan-' + id).click();
+  await page.route('**/api/testing/plan-ids', route => route.fulfill({ json: { id: 'TP-99' } }));
+  await page.locator('#new').click();
+  await page.locator('#name').fill('入力中');
+  await choose(second.id);
+  await button(modal, '戻る').click();
+  assert.equal(await page.locator('#name').inputValue(), '入力中');
+  assert.equal(page.url(), original);
+  await page.locator('#cancel-create').click();
+  await button(modal, '破棄する').click();
+
+  // 競合後の再取得を失敗させ、次に同じ計画を選んだときも取得が必要な状態を作る。
+  const endpoint = '**/api/testing/plans';
+  const failOnce = () => page.route(endpoint, route => route.fulfill({
+    status: 503, json: { error: 'store_unavailable' },
+  }), { times: 1 });
+  await page.locator('#edit-plan').click();
+  await page.locator('#version').fill('3.0.0');
+  await page.route(endpoint, route => route.fulfill({
+    status: 409, json: { error: 'plan_conflict', current: first },
+  }), { times: 1 });
+  await button(page.locator('#edit-basic'), '保存').click();
+  await page.locator('#discard-reload').waitFor();
+  await failOnce();
+  page.once('dialog', dialog => dialog.accept());
+  await page.locator('#discard-reload').click();
+  const error = text(page, '最新の計画を取得できませんでした。');
+  await error.waitFor();
+  assert.equal(page.url(), original);
+  await choose(second.id);
+  const switched = page.url();
+  assert.equal(new URL(switched).searchParams.get('plan'), second.id);
+  await failOnce();
+  await choose(first.id);
+  await error.waitFor();
+  assert.equal(page.url(), switched);
+  assert.equal(await page.locator('#plan-title').innerText(), second.name);
+  await page.locator('#retry').click();
+  await page.locator('#plan-title:focus').waitFor();
+  assert.equal(await page.locator('#plan-title').innerText(), first.name);
+  assert.equal(new URL(page.url()).searchParams.get('plan'), first.id);
+  assert.equal(await modal.isVisible(), false);
+  assert.deepEqual(await read('plans'), before);
+});
+
 test('通常の一覧から点検し、実ケース1件の取消と復元を再読込後にも判定する', async t => {
   const { fixture, page, read } = await setup(t, 800);
   const [morning, draftPlan, change] = fixture.cases;
@@ -52,10 +166,14 @@ test('通常の一覧から点検し、実ケース1件の取消と復元を再�
   await capture(page, 'after-12-product-coverage.jpg');
   const initial = await read('coverage');
   const [recorded] = fixture.plans;
-  const plan = page.getByRole('link', { name: recorded.id + ' ' + recorded.name, exact: true }).first();
-  await plan.click();
+  const result = page.locator('#policy-morning').getByRole('link', { name: /^不合格/ });
+  await result.click();
+  await text(page.locator('#modal'), '記録時の本文不明').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#failure-' + morning.id + '-windows:focus').waitFor({ state: 'attached' });
   await page.getByRole('heading', { name: recorded.name, exact: true }).waitFor();
   await page.getByRole('link', { name: '点検していた要求に戻る', exact: true }).click();
+  await page.locator('[id="check-morning|batch=mixed,during=none"]:focus').waitFor();
   await text(page, '対応 3 / 3 組').waitFor();
   await page.getByRole('link', { name: morning.id + ' ' + morning.title, exact: true }).click();
   await page.getByRole('heading', { name: morning.id + 'を編集', exact: true }).waitFor();
@@ -488,6 +606,77 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   await checkGroups();
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await screenshot('after-03-result-body-narrow.jpg');
+
+  const homeLink = page.getByRole('link', { name: '点検していた要求に戻る' });
+  const backToRow = async id => {
+    await page.keyboard.press('Escape');
+    await page.locator('#' + id + ':focus').waitFor({ state: 'attached' });
+    await homeLink.click();
+    await row.and(page.locator(':focus')).waitFor();
+  };
+  const readPlans = async () => {
+    const response = await page.request.get(fixture.url + '/api/testing/plans', { headers: { 'x-test-client': '1' } });
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const before = await readPlans();
+  const writes = [];
+  page.on('request', request => {
+    if (request.method() !== 'GET') writes.push(request.url());
+  });
+  const earlier = row.getByRole('link', { name: /^不合格/ }).filter({ hasText: 'Windows' }).and(
+    row.locator('a[href*="plan=' + fixture.earlier.id + '&"]'));
+  await earlier.press('Enter');
+  await text(modal, '旧本文での結果').waitFor();
+  await modal.locator('.record-body summary').press('Enter');
+  await text(modal, '1. AとBは取り消されない。\n2. 下書き計画にCが残る。').waitFor();
+  await related.nth(1).waitFor();
+  await backToRow('failure-' + fixture.current.id + '-windows');
+
+  const pending = row.getByRole('link', { name: /^未実施/ });
+  const href = await pending.getAttribute('href');
+  await pending.press('Enter');
+  await modal.locator('#run-performer').waitFor();
+  assert.match(await modal.innerText(), /macOS 15/);
+  assert.match(await modal.innerText(), /AとBは取り消されない/);
+  await backToRow('run-' + fixture.current.id + '-mac');
+  await row.getByRole('link', { name: /^合格/ }).press('Enter');
+  await text(modal, '現行本文と一致').waitFor();
+  await backToRow('result-' + fixture.current.id + '-windows');
+
+  // 初回の取得失敗後も、点検で選んだ結果を開く。消えた条件は別の記録で代替しない。
+  const endpoint = '**/api/testing/plans';
+  const recordedHref = await earlier.getAttribute('href');
+  for (const action of ['#retry', '#discard-reload']) {
+    const recover = async path => {
+      await page.route(endpoint, route => route.fulfill({ status: 503, json: { error: 'store_unavailable' } }), { times: 1 });
+      await page.goto(fixture.url + path);
+      if (action === '#discard-reload') page.once('dialog', dialog => dialog.accept());
+      await page.locator(action).click();
+    };
+    await recover(recordedHref);
+    await text(modal, '旧本文での結果').waitFor();
+    await backToRow('failure-' + fixture.current.id + '-windows');
+    await recover(href);
+    await modal.locator('#run-performer').waitFor();
+    assert.match(await modal.innerText(), /macOS 15/);
+    await backToRow('run-' + fixture.current.id + '-mac');
+    await page.route(endpoint, async route => {
+      const data = structuredClone(before);
+      const plan = data.plans.find(item => item.id === fixture.earlier.id);
+      plan.conditions = plan.conditions.filter(env => env.id !== 'mac');
+      plan.results = plan.results.filter(unit => unit.envId !== 'mac');
+      await route.fulfill({ json: data });
+    }, { times: 1 });
+    await recover(href);
+    await page.locator('#notice').filter({ hasText: '見つかりません' }).waitFor();
+    await page.locator('#failure-' + fixture.current.id + '-windows').waitFor();
+    assert.equal(await page.locator('dialog[open]').count(), 0);
+    await homeLink.click();
+    await row.and(page.locator(':focus')).waitFor();
+  }
+  assert.deepEqual(writes, []);
+  assert.deepEqual(await readPlans(), before);
 
   await page.goto(plansHome);
   await page.locator('#plan-' + fixture.legacy.id).click();
