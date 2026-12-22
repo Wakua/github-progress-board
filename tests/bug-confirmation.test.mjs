@@ -126,7 +126,24 @@ test('schema v2 migration and subsequent restart preserve report, attachment and
   const file=store.reserveAttachment(actor,null,{name:'sound.raw',size:3,type:''});writeFileSync(store.filePath(file.id),'abc');store.finishAttachment(file.id,digest('abc'),actor);
   const report=store.createReport(actor,{body:'既存報告',reportedVersion:'v1',requestId:'initial',uploadIds:[file.id]});store.close();
   const db=new DatabaseSync(path.join(dir,'reports.sqlite'));
-  db.exec("ALTER TABLE reports DROP COLUMN decision; ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN kind; DROP TABLE report_categories; DROP TABLE tag_roles; DROP TABLE report_events; ALTER TABLE reports DROP COLUMN status; ALTER TABLE reports DROP COLUMN target_version; ALTER TABLE reports DROP COLUMN developer_note; ALTER TABLE registration_queue DROP COLUMN category_miss; ALTER TABLE registration_queue DROP COLUMN attempted_at; PRAGMA user_version=2;");db.close();
-  store=new BugStore(dir);try{const migrated=store.getReport(store.actorForKey(key.secret),report.id);assert.equal(migrated.status,'received');assert.equal(migrated.targetVersion,'');assert.equal(migrated.body,report.body);assert.deepEqual(migrated.attachments,report.attachments);assert.deepEqual(migrated.github,report.github);assert.deepEqual(readFileSync(store.filePath(file.id)),Buffer.from('abc'));assert.equal(store.db.prepare('PRAGMA user_version').get().user_version,8);}finally{store.close();}
+  db.exec("DROP TABLE report_body_changes; ALTER TABLE reports DROP COLUMN decision; ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN kind; DROP TABLE report_categories; DROP TABLE tag_roles; DROP TABLE report_events; ALTER TABLE reports DROP COLUMN status; ALTER TABLE reports DROP COLUMN target_version; ALTER TABLE reports DROP COLUMN developer_note; ALTER TABLE registration_queue DROP COLUMN category_miss; ALTER TABLE registration_queue DROP COLUMN attempted_at; PRAGMA user_version=2;");db.close();
+  store=new BugStore(dir);try{const migrated=store.getReport(store.actorForKey(key.secret),report.id);assert.equal(migrated.status,'received');assert.equal(migrated.targetVersion,'');assert.equal(migrated.body,report.body);assert.deepEqual(migrated.attachments,report.attachments);assert.deepEqual(migrated.github,report.github);assert.deepEqual(readFileSync(store.filePath(file.id)),Buffer.from('abc'));assert.equal(store.db.prepare('PRAGMA user_version').get().user_version,9);}finally{store.close();}
   store=new BugStore(dir);try{assert.equal(store.getReport(store.actorForKey(key.secret),report.id).status,'received');}finally{store.close();}
+});
+test('報告文の追記を同時に再送しても1件だけ保存し、別の編集後に再送しても最新版を返す',async t=>{
+  const fx=await fixture(t),report=await fx.create(),route='reports/'+report.id+'/body';
+  const append={mode:'append',name:'山田',text:'再現しました',requestId:'more',revision:report.revision};
+  const [a,b]=await Promise.all([fx.call(route,append),fx.call(route,append)]);
+  assert.equal(a.status,200);assert.equal(b.status,200);
+  const updated=(await a.json()).report;
+  assert.deepEqual((await b.json()).report,updated);
+  assert.equal(updated.body,report.body+'\n再現しました');
+  assert.equal((await fx.call(route,{...append,name:'別の人'})).status,409);
+  assert.equal((await fx.call(route,{...append,requestId:'other'})).status,409);
+  const edit={mode:'edit',name:'田中',text:'解消条件の訂正',requestId:'edit',revision:updated.revision};
+  const latest=(await(await fx.call(route,edit)).json()).report;
+  await fx.restart();
+  assert.deepEqual((await(await fx.call(route,append)).json()).report,latest);
+  const {versions}=await(await fx.call(route)).json();
+  assert.deepEqual(versions.map(v=>v.mode),['initial','append','edit']);
 });

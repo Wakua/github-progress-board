@@ -72,11 +72,11 @@ test('判定は、本文・対応状況・履歴・種別・登録を変えな�
 test('保存し直しても、判定が残る。更新前の保存先は、すべて未判定になる',t=>{
   const fx=fixture(t);const report=fx.create();
   fx.store.setDecision(fx.actor,report.id,{decision:'defer',note:'あとで見る',revision:report.revision});
-  fx.store.db.exec('ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN decision; PRAGMA user_version=7;');
+  fx.store.db.exec('ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; DROP TABLE report_body_changes; ALTER TABLE reports DROP COLUMN decision; PRAGMA user_version=7;');
   fx.release();
   const reopened=new BugStore(fx.dir);
   try {
-    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,8);
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,9);
     assert.deepEqual(reopened.getReport(reopened.sharedActor(),report.id).decision,{value:'undecided',note:'',at:null});
   } finally {reopened.close();}
 });

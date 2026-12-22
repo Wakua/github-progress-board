@@ -148,7 +148,12 @@ test('送信先を指定した不合格のみ受け付ける。模擬GitHubの�
   await server.bugWorker.processOne();
   assert.equal(bugs.registration(id).state,'unknown');
   assert.ok(sent[0].body.includes(origin+'/testing/plans.html?report='+id));
+  // バグ管理で本文を訂正した後も、同じテスト結果の再送は元の報告と関連付けを保つ。
+  const initial=bugs.getReport(actor,id);
+  bugs.changeBody(actor,id,{revision:initial.revision,mode:'edit',name:'山田',text:'修正した題名',requestId:'edit'});
   assert.equal((await api.reportBug(request)).history[0].reportId,id);
+  assert.equal(bugs.getReport(actor,id).body,'修正した題名');
+  assert.equal(bugs.bodyHistory(actor,id)[0].body,initial.body);
   await assert.rejects(api.reportBug({...request,fields:{...fields,title:'別の内容'}}),{code:'report_exists'});
   await server.bugWorker.processOne();
   assert.equal(sent.length,1);

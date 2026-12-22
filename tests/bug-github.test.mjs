@@ -766,22 +766,22 @@ test('report excerpts keep the full text locally and a stable first-line marker 
 test('schema v1 migration preserves reports, attachments, and the pending queue',t=>{
   const fx=fixture(t,{enabled:false});const report=fx.report();
   const attached=fx.store.reserveAttachment(fx.actors.a,report.id,{name:'save',size:3,type:''});writeFileSync(fx.store.filePath(attached.id),'abc');fx.store.finishAttachment(attached.id,'hash');
-  fx.store.db.exec("ALTER TABLE reports DROP COLUMN decision; ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN kind; DROP TABLE report_categories; DROP TABLE tag_roles; DROP TABLE report_events; ALTER TABLE reports DROP COLUMN status; ALTER TABLE reports DROP COLUMN target_version; ALTER TABLE reports DROP COLUMN developer_note; DROP TABLE registration_queue; CREATE TABLE registration_queue(report_id TEXT PRIMARY KEY REFERENCES reports(id),state TEXT NOT NULL DEFAULT 'pending') STRICT; DROP TABLE github_runtime; PRAGMA user_version=1;");
+  fx.store.db.exec("DROP TABLE report_body_changes; ALTER TABLE reports DROP COLUMN decision; ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN kind; DROP TABLE report_categories; DROP TABLE tag_roles; DROP TABLE report_events; ALTER TABLE reports DROP COLUMN status; ALTER TABLE reports DROP COLUMN target_version; ALTER TABLE reports DROP COLUMN developer_note; DROP TABLE registration_queue; CREATE TABLE registration_queue(report_id TEXT PRIMARY KEY REFERENCES reports(id),state TEXT NOT NULL DEFAULT 'pending') STRICT; DROP TABLE github_runtime; PRAGMA user_version=1;");
   fx.store.db.prepare('INSERT INTO registration_queue(report_id) VALUES(?)').run(report.id);
   // Reopen another connection only for migration; the fixture closes the original handle afterwards.
   const reopened=new BugStore(fx.dir);
-  try{assert.equal(reopened.getReport(fx.actors.a,report.id).body,'バグ報告');assert.equal(reopened.registration(report.id).state,'pending');assert.equal(readFileSync(reopened.filePath(attached.id),'utf8'),'abc');assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,8);}finally{reopened.close();}
+  try{assert.equal(reopened.getReport(fx.actors.a,report.id).body,'バグ報告');assert.equal(reopened.registration(report.id).state,'pending');assert.equal(readFileSync(reopened.filePath(attached.id),'utf8'),'abc');assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,9);}finally{reopened.close();}
 });
 test('schema v3 migration treats an unconfirmed report as attempted at the update',t=>{
   const fx=fixture(t,{enabled:false});const unknown=fx.report(),failed=fx.report();
   fx.store.db.prepare("UPDATE registration_queue SET state='unknown' WHERE report_id=?").run(unknown.id);
   fx.store.db.prepare("UPDATE registration_queue SET state='failed' WHERE report_id=?").run(failed.id);
-  fx.store.db.exec('ALTER TABLE reports DROP COLUMN decision; ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN kind; DROP TABLE report_categories; DROP TABLE tag_roles; ALTER TABLE registration_queue DROP COLUMN category_miss; ALTER TABLE registration_queue DROP COLUMN attempted_at; PRAGMA user_version=3;');
+  fx.store.db.exec('DROP TABLE report_body_changes; ALTER TABLE reports DROP COLUMN decision; ALTER TABLE reports DROP COLUMN decision_note; ALTER TABLE reports DROP COLUMN decided_at; ALTER TABLE reports DROP COLUMN kind; DROP TABLE report_categories; DROP TABLE tag_roles; ALTER TABLE registration_queue DROP COLUMN category_miss; ALTER TABLE registration_queue DROP COLUMN attempted_at; PRAGMA user_version=3;');
   const before=Date.now();const reopened=new BugStore(fx.dir);
   try{
     assert.ok(reopened.registration(unknown.id).holdUntil>=before+60000);
     assert.equal(reopened.registration(failed.id).holdUntil,null);
-    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,8);
+    assert.equal(reopened.db.prepare('PRAGMA user_version').get().user_version,9);
   }finally{reopened.close();}
 });
 test('HTTP GitHub operations use the common local user and report reads use saved metadata',async t=>{
@@ -924,4 +924,37 @@ test('a pending retry at the same repository retains its schedule on restart',as
   const before=fx.store.registration(report.id);await fx.worker.stop();
   const worker=new GitHubWorker(fx.store,fx.client,{clock:()=>100000});
   assert.deepEqual(fx.store.registration(report.id),before);await worker.processOne();assert.equal(fx.client.posts.length,0);
+});
+
+test('新規Issueには登録開始時の報告文だけを使い、作成中と登録後に本文を変えても再登録しない',async t=>{
+  const {store,worker,client,report}=fixture(t);
+  const {id}=report('a','受付原文'),actor=store.sharedActor();
+  const edit=(revision,text)=>store.changeBody(actor,id,{mode:'edit',text,revision,name:'記名欄',requestId:'edit'+revision});
+  edit(1,'登録前の本文');
+  const entered=deferred(),finish=deferred();
+  client.findIssues=async()=>{entered.resolve();await finish.promise;return [];};
+  const registration=worker.processOne();
+  try {await completesWhileReading(entered.promise);edit(2,'作成中の本文');}
+  finally {finish.resolve();await registration;}
+  const before=store.registration(id);
+  assert.equal(before.state,'registered');
+  edit(3,'登録後の本文');
+  await worker.processOne();
+  assert.deepEqual(store.registration(id),before);
+  assert.equal(client.posts.length,1);
+  assert.equal(client.posts[0].title,'登録前の本文');
+  assert.match(client.posts[0].body,/登録前の本文/);
+  assert.doesNotMatch(client.posts[0].body,/記名欄|受付原文|作成中の本文|登録後の本文/);
+});
+
+test('旧報告の詳細に復元したNUL以降の文字列を新たにGitHubに送らない',async t=>{
+  const {store,worker,client,report}=fixture(t);
+  const {id}=report('a','ABC');
+  store.db.prepare('UPDATE reports SET body=? WHERE id=?').run('ABC\0DEF',id);
+  assert.equal(store.getReport(store.sharedActor(),id).body,'ABC\0DEF');
+  await worker.processOne();
+  assert.equal(client.posts.length,1);
+  assert.equal(client.posts[0].title,'ABC');
+  assert.match(client.posts[0].body,/ABC/);
+  assert.doesNotMatch(client.posts[0].body,/DEF/);
 });

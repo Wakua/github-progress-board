@@ -151,6 +151,13 @@ export async function handleBugApi(request,response,store,pathname,worker) {
       const report=await (action==='register'?worker.register(actor,id):action==='reconcile'?worker.reconcile(actor,id):action==='retry'?worker.retryUnknown(actor,id,input):worker.refreshLabels(actor,id));
       sendJson(response,200,{report});return true;
     }
+    const bodyPath=/^\/api\/bugs\/reports\/([0-9a-f-]+)\/body$/.exec(pathname);
+    if(bodyPath && request.method==='GET') {
+      sendJson(response,200,{versions:store.bodyHistory(actor,bodyPath[1])});return true;
+    }
+    if(bodyPath && request.method==='POST') {
+      sendJson(response,200,{report:store.changeBody(actor,bodyPath[1],await readJson(request))});return true;
+    }
     const workflowAction=/^\/api\/bugs\/reports\/([0-9a-f-]+)\/(status|confirmations|categories|kind|decision)$/.exec(pathname);
     if(workflowAction&&request.method==='POST') {
       const input=await readJson(request),id=workflowAction[1];
