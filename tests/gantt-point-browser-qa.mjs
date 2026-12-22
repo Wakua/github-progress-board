@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { ganttSnapshot } from './gantt-fixture.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const base = process.env.QA_BASE_URL || 'http://127.0.0.1:4435/';
@@ -85,6 +86,25 @@ try {
     assert.equal(await edge.first().innerText(),'');
     await page.keyboard.press('Escape');
   };
+  const checkLeadingPoint = async (view,critical) => {
+    const timeline = view.locator('.timeline-scroll');
+    const point = bar(view,201);
+    for (const scale of ['day','week','month']) {
+      await select(view,scale);
+      await timeline.evaluate(scroll=>scroll.scrollLeft=0);
+      const position = await point.evaluate(element=>{
+        const box=element.getBoundingClientRect();
+        const name=element.closest('.row').querySelector('.name');
+        return {left:box.left,width:box.width,nameRight:name.getBoundingClientRect().right,
+          shadow:getComputedStyle(name).boxShadow,scroll:element.closest('.timeline-scroll').scrollLeft,
+          border:parseFloat(getComputedStyle(element).borderTopWidth)};
+      });
+      assert.equal(position.scroll,0);
+      assert.ok(position.left>=position.nameRight && position.width>0,JSON.stringify(position));
+      assert.equal(position.shadow,'none');
+      assert.equal(position.border,critical ? 2 : 1);
+    }
+  };
   const inspect = async (page,view,label,photo) => {
     await expand(view);
     const theory={};
@@ -97,6 +117,7 @@ try {
     await page.setViewportSize({width:320,height:700});
     assert.equal(await view.locator('.legend').evaluate(legend=>legend.scrollWidth<=legend.clientWidth),true);
     await taskKinds(view,label+' 320px');
+    await checkLeadingPoint(view,false);
     await page.setViewportSize(viewport);
     return theory;
   };
@@ -131,6 +152,18 @@ try {
   await checkPlan(plan);
   const savedPlan=await save('plan.html');
   await checkPlan(savedPlan.locator('.gantt'));
+  await board.locator('button[data-mode=release]').click();
+  await board.route('**/api/github/refresh',route=>route.fulfill({
+    json:ganttSnapshot('points',100,'2026-11-02T00:00:01Z')
+  }));
+  await board.getByRole('button',{name:'GitHubを再取得',exact:true}).click();
+  await chart.locator('[data-bar$="/201"].critical').waitFor({state:'attached'});
+  await expand(chart);
+  await board.setViewportSize({width:320,height:700});
+  await checkLeadingPoint(chart,true);
+  const savedCritical=await save('critical.html');
+  await savedCritical.setViewportSize({width:320,height:700});
+  await checkLeadingPoint(savedCritical.locator('.gantt'),true);
   assert.deepEqual(outside,[]);
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({checked:['日','週','月'],views:['通常','保存HTML','計画全体','計画全体の保存HTML'],
