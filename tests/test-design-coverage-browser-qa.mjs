@@ -644,23 +644,37 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   await text(modal, '現行本文と一致').waitFor();
   await backToRow('result-' + fixture.current.id + '-windows');
 
-  // 計画取得の再試行時に未実施の条件が消えた。残った同一ケースの不合格は開かない。
+  // 初回の取得失敗後も、点検で選んだ結果を開く。消えた条件は別の記録で代替しない。
   const endpoint = '**/api/testing/plans';
-  await page.route(endpoint, async route => {
-    const data = structuredClone(before);
-    const plan = data.plans.find(item => item.id === fixture.earlier.id);
-    plan.conditions = plan.conditions.filter(env => env.id !== 'mac');
-    plan.results = plan.results.filter(unit => unit.envId !== 'mac');
-    await route.fulfill({ json: data });
-  }, { times: 1 });
-  await page.route(endpoint, route => route.fulfill({ status: 503, json: { error: 'store_unavailable' } }), { times: 1 });
-  await page.goto(fixture.url + href);
-  await page.locator('#retry').click();
-  await page.locator('#notice').filter({ hasText: '見つかりません' }).waitFor();
-  await page.locator('#failure-' + fixture.current.id + '-windows').waitFor();
-  assert.equal(await page.locator('dialog[open]').count(), 0);
-  await homeLink.click();
-  await row.and(page.locator(':focus')).waitFor();
+  const recordedHref = await earlier.getAttribute('href');
+  for (const action of ['#retry', '#discard-reload']) {
+    const recover = async path => {
+      await page.route(endpoint, route => route.fulfill({ status: 503, json: { error: 'store_unavailable' } }), { times: 1 });
+      await page.goto(fixture.url + path);
+      if (action === '#discard-reload') page.once('dialog', dialog => dialog.accept());
+      await page.locator(action).click();
+    };
+    await recover(recordedHref);
+    await text(modal, '旧本文での結果').waitFor();
+    await backToRow('failure-' + fixture.current.id + '-windows');
+    await recover(href);
+    await modal.locator('#run-performer').waitFor();
+    assert.match(await modal.innerText(), /macOS 15/);
+    await backToRow('run-' + fixture.current.id + '-mac');
+    await page.route(endpoint, async route => {
+      const data = structuredClone(before);
+      const plan = data.plans.find(item => item.id === fixture.earlier.id);
+      plan.conditions = plan.conditions.filter(env => env.id !== 'mac');
+      plan.results = plan.results.filter(unit => unit.envId !== 'mac');
+      await route.fulfill({ json: data });
+    }, { times: 1 });
+    await recover(href);
+    await page.locator('#notice').filter({ hasText: '見つかりません' }).waitFor();
+    await page.locator('#failure-' + fixture.current.id + '-windows').waitFor();
+    assert.equal(await page.locator('dialog[open]').count(), 0);
+    await homeLink.click();
+    await row.and(page.locator(':focus')).waitFor();
+  }
   assert.deepEqual(writes, []);
   assert.deepEqual(await readPlans(), before);
 

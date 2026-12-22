@@ -109,8 +109,8 @@ function render(focusId){
    ${firstPlan ? '' : createButton}
  </header>${errorView()}${content}`;
  on('toggle','click',()=>{if(view==='create')draft.name=el('name').value;sidebar=!sidebar;render('toggle');});on('refresh','click',()=>{
-  const {reopenPlanId,switchPlan}=loadError??{};
-  navigation(()=>load(reopenPlanId,{switchPlan}));
+  const {reopenPlanId,switchPlan,followResult}=loadError??{};
+  navigation(()=>load(reopenPlanId,{switchPlan,followResult}));
  });on('new','click',newPlan);
  app.querySelectorAll('[data-plan]').forEach(b=>b.onclick=()=>openPlan(b.dataset.plan));
  if(view==='create')bindCreate();else if(view==='detail'&&p)bindDetail(p);
@@ -317,7 +317,7 @@ function bindError(root){
   if(!window.confirm('保存していない入力を破棄し、最新の内容を取得しますか？'))return;
   const reopenPlanId=saveError?.code==='plan_conflict'&&view==='detail'
     ? selected : loadError?.reopenPlanId;
-  const switchPlan=loadError?.switchPlan;
+  const {switchPlan,followResult}=loadError??{};
   if(modal.open)modal.close();
   view='empty';draft=null;
   if(reopenPlanId){
@@ -326,7 +326,7 @@ function bindError(root){
    selected=null;
    render();
   }
-  load(reopenPlanId,{switchPlan});
+  load(reopenPlanId,{switchPlan,followResult});
  });
 }
 async function load(reopenPlanId, {followResult=false,switchPlan=false}={}){
@@ -338,7 +338,7 @@ async function load(reopenPlanId, {followResult=false,switchPlan=false}={}){
   if(!current()){selected=null;view='empty';}
   render(followResult ? null : selected ? 'plan-title' : entryFocus());
  } catch(cause){
-  loadError={message:reopenPlanId?'最新の計画を取得できませんでした。':cause.message,reopenPlanId,switchPlan};
+  loadError={message:reopenPlanId?'最新の計画を取得できませんでした。':cause.message,reopenPlanId,switchPlan,followResult};
   retryAction=()=>load(reopenPlanId,{followResult,switchPlan});
   showError();
   return;
