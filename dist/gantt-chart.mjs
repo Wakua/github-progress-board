@@ -162,10 +162,11 @@ function load() {
   const taskRow = (item, prerequisite) => {
     const prerequisiteLabel = prerequisite ? '<span class="gantt-prerequisite">条件外の前提</span>' : '';
     const critical = milestone.criticalTaskKeys.includes(item.key);
+    const point = item.durationDays === 0;
     const warning = item.iterationOverflow ? '期間外' : '';
     const phase = taskPhase(source(item.key));
     const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
-    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true">◆</span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${item.durationDays === 0 ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
+    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${point ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
     const ids = plan?.byRow.get(key) ?? [];
@@ -377,7 +378,7 @@ function hierarchyHtml(key, seen = new Set()) {
   if (seen.has(key)) return '';
   seen = new Set([...seen,key]);
   const children = source(key)?.children.keys || [];
-  return `<ul>${children.map(k => `<li>${milestone.criticalTaskKeys.includes(k) ? '<span class="critical-mark" aria-label="クリティカル">◆</span> ' : ''}${taskLink(k)}${source(k)?.children.keys.length ? hierarchyHtml(k, seen) : `<span class="hint"> ${task(k)?.earliestFinish ? positionText(task(k).earliestFinish) : task(k)?.completion.value === 'done' ? '完了' : '未算出'}</span>`}</li>`).join('')}</ul>`;
+  return `<ul>${children.map(k => `<li>${milestone.criticalTaskKeys.includes(k) ? '<span class="critical-mark" role="img" aria-label="クリティカル"></span> ' : ''}${taskLink(k)}${source(k)?.children.keys.length ? hierarchyHtml(k, seen) : `<span class="hint"> ${task(k)?.earliestFinish ? positionText(task(k).earliestFinish) : task(k)?.completion.value === 'done' ? '完了' : '未算出'}</span>`}</li>`).join('')}</ul>`;
 }
 function descendants(key, seen = new Set()) { if(seen.has(key)) return []; seen = new Set([...seen,key]); return (source(key)?.children.keys || []).flatMap(k => [k, ...descendants(k,seen)]); }
 function taskDependencyDetails(key, original) {
@@ -401,7 +402,7 @@ function diagnosticsHtml(ids) {
   return `<ul>${ids.map(id => diagnosticsById.get(id)).filter(Boolean).map(item => `<li>${source(item.key) && item.code !== 'dependency-cycle' ? taskLink(item.key) : ''}<span>${escape(diagnosticText(item))}</span>${item.code === 'dependency-cycle' ? `<ul>${result.cycles.find(c => c.diagnosticId === item.id)?.taskKeys.map(k => `<li>${taskLink(k)}</li>`).join('') || ''}</ul>` : ''}</li>`).join('')}</ul>`;
 }
 function relationsHtml(edges, direction, incomplete = false) {
-  return (edges.length ? `<ul>${edges.map(edge => `<li>${edge.criticalByMilestone[milestone.key] ? '<span class="critical-mark" aria-label="クリティカルな接続">◆</span> ' : ''}${taskLink(edge[direction])}<span class="hint"> ${task(edge[direction])?.durationDisplay ?? '未算出'}</span></li>`).join('')}</ul>` : (incomplete ? '' : '<p>取得した範囲に登録なし</p>')) + (incomplete ? '<p>前提の取得が不完全</p>' : '');
+  return (edges.length ? `<ul>${edges.map(edge => `<li>${edge.criticalByMilestone[milestone.key] ? '<span class="critical-mark" role="img" aria-label="クリティカルな接続"></span> ' : ''}${taskLink(edge[direction])}<span class="hint"> ${task(edge[direction])?.durationDisplay ?? '未算出'}</span></li>`).join('')}</ul>` : (incomplete ? '' : '<p>取得した範囲に登録なし</p>')) + (incomplete ? '<p>前提の取得が不完全</p>' : '');
 }
 $('#back').onclick = () => { history.pop(); const previous = history.pop(); showDetails(previous); $('#details-title').focus(); };
 $('#release-details').onclick = event => openDetails('release', event.currentTarget);
@@ -458,7 +459,8 @@ function renderScale() {
     bar.style.setProperty('--start', `${percentage(start)}%`);
     bar.style.setProperty('--span', `${(end-start)/span*100}%`);
     const detail = range ? (range.scheduled < range.remaining ? `、一部算出 ${range.scheduled}/${range.remaining}件` : '') : `、${item.durationDisplay}`;
-    const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}`;
+    const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';
+    const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}`;
     bar.setAttribute('aria-label', description); bar.title = description;
   }
   for (const button of root.querySelectorAll('.scale-buttons button')) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));
