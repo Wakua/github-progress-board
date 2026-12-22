@@ -81,3 +81,51 @@ for(const failed of [false,true]) {
     assert.ok(![versions,...versions.descendants()].some(item=>item.textContent.includes('取得できません')));
   });
 }
+
+for(const mode of ['edit','append']) {
+  test((mode==='edit'?'編集':'追記')+'の保存後に再検索だけが失敗しても、保存結果と絞り込みを外した理由を示す',async()=>{
+    const report=detail({title:'Only',body:'Only'}),other=detail({id:'r2',title:'別の報告'});
+    const {context,node}=fixture(report),form=node('#body-form');
+    const updated={...report,body:mode==='edit'?'訂正':'Only\n追記',revision:4};
+    form.elements=Object.assign([],{author:{value:'田中'},text:{}});
+    form.reset=()=>{};
+    node('#body-original').querySelector=()=>({});
+    node('#detail .body-actions').replaceWith=()=>{};
+    node('#search').value='Only';
+    let saved=false,fail=false;
+    context.fetch=async(url,options)=>{
+      if(url.endsWith('/reports/search')){
+        assert.equal(JSON.parse(options.body).query,'Only');
+        if(fail)return {ok:false,status:503,json:async()=>({error:'検索が混み合っています。'})};
+        return {ok:true,json:async()=>({ids:['r1']})};
+      }
+      if(url.endsWith('/reports/r1/body')){
+        assert.equal(JSON.parse(options.body).mode,mode);
+        saved=true;
+        return {ok:true,json:async()=>({report:updated})};
+      }
+      assert.ok(saved);
+      assert.equal(url,'/api/bugs/reports');
+      return {ok:true,json:async()=>({reports:[updated,other]})};
+    };
+    await context.reload({reports:[report,other]});
+    assert.equal(node('#report-count').textContent,'1 / 2件');
+    vm.runInContext('selected="r1"',context);
+    context.openBodyForm(report,mode);
+    form.elements.text.value=mode==='edit'?'訂正':'追記';
+    if(mode==='append')vm.runInContext('tagRoles.load=async()=>new Error("分類を取得できません。")',context);
+    fail=true;
+    await form.onsubmit({preventDefault(){}});
+    assert.equal(node('#report-count').textContent,'2 / 2件');
+    const message=mode==='edit'?'報告文を保存しました。':'追記を保存しました。';
+    assert.ok(node('#notice').textContent.includes(message));
+    assert.match(node('#notice').textContent,/検索が混み合っています。/);
+    assert.equal(node('#notice').classList.contains('error'),true);
+    fail=false;
+    await context.search();
+    assert.ok(node('#notice').textContent.includes(message));
+    assert.doesNotMatch(node('#notice').textContent,/検索が混み合っています。/);
+    if(mode==='append')assert.match(node('#notice').textContent,/分類を取得できません。/);
+    assert.equal(node('#notice').classList.contains('error'),mode==='append');
+  });
+}

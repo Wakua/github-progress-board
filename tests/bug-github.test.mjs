@@ -946,3 +946,15 @@ test('新規Issueには登録開始時の報告文だけを使い、作成中と
   assert.match(client.posts[0].body,/登録前の本文/);
   assert.doesNotMatch(client.posts[0].body,/記名欄|受付原文|作成中の本文|登録後の本文/);
 });
+
+test('旧報告の詳細に復元したNUL以降の文字列を新たにGitHubに送らない',async t=>{
+  const {store,worker,client,report}=fixture(t);
+  const {id}=report('a','ABC');
+  store.db.prepare('UPDATE reports SET body=? WHERE id=?').run('ABC\0DEF',id);
+  assert.equal(store.getReport(store.sharedActor(),id).body,'ABC\0DEF');
+  await worker.processOne();
+  assert.equal(client.posts.length,1);
+  assert.equal(client.posts[0].title,'ABC');
+  assert.match(client.posts[0].body,/ABC/);
+  assert.doesNotMatch(client.posts[0].body,/DEF/);
+});

@@ -211,8 +211,11 @@ export class BugStore {
     if (!key?.active || key.user_id !== actor.id) throw new BugError(401,'APIキーが取り消されています。');
   }
   reportRow(actor, id, {ownOnly=true}={}) {
-    const report = this.db.prepare('SELECT * FROM reports WHERE id=?').get(id);
+    // 旧版で受け付けたNUL以降はSQLiteのTEXT取得で欠落するため、該当する本文だけバイト列で読む。
+    const report = this.db.prepare('SELECT *, CASE WHEN instr(body,char(0)) THEN CAST(body AS BLOB) END AS raw_body FROM reports WHERE id=?').get(id);
     if (!report || (ownOnly && actor.role !== 'admin' && report.reporter_id !== actor.id)) throw new BugError(404, '報告が見つかりません。');
+    if(report.raw_body)report.body=Buffer.from(report.raw_body).toString('utf8');
+    delete report.raw_body;
     return report;
   }
   registration(id) {
@@ -301,6 +304,7 @@ export class BugStore {
         return this.getReport(actor,id);
       }
       if(revision!==row.revision)throw new BugError(409,'別の画面で報告が更新されました。');
+      if(row.body.includes('\0'))throw new BugError(400,'元の報告文に制御文字（NUL）が含まれるため、編集・追記できません。');
       const body=mode==='append'?row.body+'\n'+text:text;
       if(body.length>256000)throw new BugError(400,'変更後の報告文を256,000文字以内にしてください。');
       if(row.body===body)throw new BugError(400,'報告文に変更がありません。');
@@ -328,6 +332,7 @@ export class BugStore {
         if (previous.request_hash !== fingerprint) throw new BugError(409, '同じ受付キーで別の報告は送れません。');
         return this.getReport(actor,previous.id);
       }
+      if(input.body.includes('\0'))throw new BugError(400,'報告文から制御文字（NUL）を取り除いてください。');
       this.assertSelectable(categories);
       const files = input.uploadIds.map(id => this.db.prepare('SELECT * FROM attachments WHERE id=?').get(id));
       if (files.some(item => !item || (!actor.shared && item.owner_id !== actor.id) || item.report_id || item.state !== 'ready' || !existsSync(this.filePath(item.id)))) throw new BugError(409, '添付の保存完了を確認してください。');

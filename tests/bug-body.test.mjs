@@ -81,3 +81,25 @@ test('本文を更新できなければ同じトランザクションの履歴�
   assert.throws(()=>store.changeBody(actor,report.id,edit),/full/);
   assert.deepEqual(store.getReport(actor,report.id),report);
 });
+
+test('旧版が受け付けたNULを含む報告は原文を再送でき、編集・追記で本文も履歴も欠落しない',t=>{
+  const fx=fixture(t),{actor}=fx,legacy={...original,body:'ABC\0DEF'};
+  const {id}=fx.store.createReport(actor,original);
+  const hash=digest(JSON.stringify([legacy.body,legacy.reportedVersion,legacy.uploadIds]));
+  fx.store.db.prepare('UPDATE reports SET body=?,request_hash=? WHERE id=?').run(legacy.body,hash,id);
+  fx.store.db.exec('DROP TABLE report_body_changes; PRAGMA user_version=8;');
+  fx.restart();
+  const {store}=fx;
+  const before=store.getReport(actor,id);
+  for(const mode of ['edit','append']) {
+    assert.throws(()=>store.changeBody(actor,id,{...edit,mode,text:'G'}),{status:400,message:/NUL/});
+    assert.equal(store.db.prepare('SELECT hex(body) AS hex FROM reports WHERE id=?').get(id).hex,'41424300444546');
+    assert.deepEqual(store.getReport(actor,id),before);
+    assert.deepEqual(store.bodyHistory(actor,id).map(item=>item.body),[legacy.body]);
+  }
+  assert.equal(before.body,legacy.body);
+  assert.deepEqual(store.createReport(actor,legacy),before);
+  assert.throws(()=>store.createReport(actor,original),{status:409});
+  assert.throws(()=>store.createReport(actor,{...legacy,requestId:'new'}),{status:400,message:/NUL/});
+  assert.equal(store.listReports(actor).length,1);
+});
