@@ -24,6 +24,18 @@ function collapseInput() {
   Object.assign(input.milestones[1], { title: 'リリースB', state: 'open', dueDate: '2026-11-15', tasks: links([401]) });
   return input;
 }
+function pointInput() {
+  const input = collapseInput();
+  const issue = number => input.issues.find(item => item.key.endsWith('/' + number));
+  issue(201).title = '予約用画像を引き渡す';
+  issue(201).planning.workProgressPercent.value = 100;
+  issue(202).title = '予約の履歴を作る';
+  issue(210).title = '予約管理版を公開する';
+  issue(210).planning.workProgressPercent.value = 100;
+  issue(301).title = '予約メールを作る';
+  return input;
+}
+
 function releaseGoalsInput(dependencies) {
   const input = collapseInput();
   const issue = n => input.issues.find(i => i.key.endsWith('/' + n));
@@ -142,7 +154,7 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const ruler = name === 'audio-plan-ruler';
   const isAudioPlan = ruler || name === 'audio-plan' || name === 'audio-plan-closed' || crossRelease;
   const sampleName = { diagnostics: 'basic', 'owner-gaps': 'overlap' }[name] ?? name;
-  const input = ['search','search-unavailable','search-owner-refresh'].includes(name) ? searchPlanInput(name === 'search-unavailable') : ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : structuredClone(samples[sampleName].input);
+  const input = ['search','search-unavailable','search-owner-refresh'].includes(name) ? searchPlanInput(name === 'search-unavailable') : ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : name === 'points' ? pointInput() : structuredClone(samples[sampleName].input);
   if (closedDelivery) input.milestones[2].state = 'closed';
   if (ruler) input.milestones.find(m => m.title === '音源納品').dueDate = null;
   const updatedAt = '2026-10-30T00:00:00Z';
