@@ -13,6 +13,29 @@ const code=expected=>e=>e.code===expected;
 const dropImportSchema='DROP TABLE test_case_import_receipts; DROP TABLE test_case_import_members; DROP TABLE test_case_imports;';
 const env={id:'ios',os:'iOS',version:'18',model:'iPhone'};
 
+test('全ケースの結果は条件ID順ではなく入力順で、記録と履歴は再起動後も同じ組に残る', t => {
+ const {store,open} = fixture(t);
+ const cases = [seedCase(store,'予約一覧'),seedCase(store,'変更履歴')];
+ const conditions = [
+  {id:'z-win',os:'Windows',version:'11',model:'窓口PC'},
+  {...env,id:'a-ios'},
+  {id:'m-mac',os:'macOS',version:'15',model:'検証Mac'},
+ ];
+ const draft = save(store,proposal(store,cases,conditions));
+ const pairs = cases.flatMap(c=>conditions.map(e=>[c.id,e.id]));
+ const order = plan => plan.results.map(r=>[r.caseId,r.envId]);
+ assert.deepEqual(order(draft),pairs);
+ const plan = save(store,{...draft,state:'In Progress'});
+ const failed = store.recordFailure({planId:plan.id,caseId:cases[1].id,envId:'a-ios',
+  caseRevision:cases[1].revision,revision:plan.revision,requestId:'fail-ios',performer:'佐藤',actual:'履歴が空'});
+ assert.deepEqual(order(failed),pairs);
+ assert.deepEqual(failed.results.map(r=>r.status),['Not Run','Not Run','Not Run','Not Run','Failed','Not Run']);
+ assert.equal(failed.results[4].actual,'履歴が空');
+ assert.equal(failed.history[0].after.envId,'a-ios');
+ store.close();
+ assert.deepEqual(open().loadPlans().plans,[failed]);
+});
+
 test('計画の内訳は保存された組と判定がそろったときだけ示す', t => {
  const {store} = fixture(t);
  const plan = proposal(store, [seedCase(store)]);
