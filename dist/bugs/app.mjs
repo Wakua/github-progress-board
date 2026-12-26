@@ -85,12 +85,14 @@ function classificationWarning() {
   return rolesError?readFailure('タグの役割',rolesError)+' 分類は前回のままです。「更新」で再確認してください。':'';
 }
 async function reload(result,{deferRolesNotice=false}={}) {
-  reports=result.reports;
+  // 保存前に取得を始めた一覧が遅れても、確認結果を古い対応状況に戻さない。
+  const known=new Map(reports.map(item=>[item.id,item]));
+  reports=result.reports.map(item=>known.get(item.id)?.revision>item.revision?known.get(item.id):item);
   const failure=await tagRoles.load(); rolesError=failure?failure.message:'';
   if(!deferRolesNotice&&(failure||currentNotice.roles))notice('',false,failure?rolesNotice(failure.message):'');
   renderFilters(); await search();
 }
-async function refresh({afterStatusSave=false}={}) {
+async function refresh({afterStatusSave=false,allowDetail}={}) {
   const current=actor;
   let result;
   try { result=await api('reports'); }
@@ -101,7 +103,7 @@ async function refresh({afterStatusSave=false}={}) {
   if(actor!==current)return;
   await reload(result,{deferRolesNotice:afterStatusSave});
   if(selected && $('#detail').classList.contains('mobile-open') && reports.some(report=>report.id===selected)) {
-    try { await openReport(selected,false); }
+    try { if(!allowDetail||allowDetail())await openReport(selected,false,allowDetail); }
     catch(error) {
       if(!afterStatusSave)throw error;
       scheduleStatusRefresh();
@@ -171,6 +173,7 @@ function setView(mode,render=true) {
   if(render)renderList();
 }
 function closeReport() {
+  clearConfirmationNotice();
   reportRequest++;
   $('#detail').classList.remove('mobile-open');
   const url=new URL(location.href);url.searchParams.delete('report');history.replaceState(null,'',url);
@@ -185,26 +188,81 @@ function closeReport() {
   if(active)globalThis.scrollTo?.(listPosition.x,listPosition.y);
   else target.scrollIntoView({block:'start'});
 }
-async function openReport(id,move=true) {
-  const request=++reportRequest,current=actor;
+// 行を選んでから詳細が届くまでに保存された確認結果を、古い取得結果より優先する。
+let openingReport=null;
+async function openReport(id,move=true,allowDetail) {
+  const request=allowDetail?reportRequest:++reportRequest,current=actor;
   const position=move&&!$('#detail').classList.contains('mobile-open')?{
     x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0,
     boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
   }:null;
-  const {report}=await api('reports/'+id);if(actor!==current||request!==reportRequest)return;
+  const opening=move?{id}:null;
+  if(move)openingReport=opening;
+  let report;
+  try { report=(await api('reports/'+id)).report; }
+  finally { if(openingReport===opening)openingReport=null; }
+  if(actor!==current||request!==reportRequest)return;
+  if(opening?.saved?.revision>report.revision)report=opening.saved;
+  if(allowDetail&&!allowDetail())return;
+  if(!move&&detailReport?.id===id&&detailReport.revision>report.revision)return;
   if(position)listPosition=position;
   selected=id;renderList();
   if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(null,'',url);}
-  renderDetail(report,move);
+  renderKnownDetail(report,move);
+}
+const confirmationSaved='確認結果を保存しました。';
+function clearConfirmationNotice() {
+  if(currentNotice.message.startsWith(confirmationSaved))notice('',false,currentNotice.roles);
+}
+// 最新の依頼より前の結果は、同じ版を再び指定した場合も経過だけに残す。
+function currentConfirmation(report) {
+  const last=report?.history?.at(-1);
+  return last?.kind==='confirmation'&&last.toStatus===report.status&&last.targetVersion===report.targetVersion?last:null;
+}
+function confirmationSummary(report) {
+  const event=currentConfirmation(report);
+  const summary=element('div',undefined,'confirmation-summary');
+  if(report.status==='checking') {
+    summary.append(element('strong','次はテスターが '+report.targetVersion+' で確認し、結果を送信'));
+  } else if(report.status==='fixed') {
+    summary.append(element('strong','次は開発側が公開し、テスターに確認を依頼'));
+  } else if(event&&report.status==='working') {
+    summary.append(element('strong','次は開発側が再調査・修正'));
+  }
+  if(event) {
+    const outcome=event.result==='resolved'?'直った':'まだ起きる';
+    const reason=event.matchesTarget?'':' 確認対象と異なる版のため、確認は未完了です。';
+    summary.append(element('p',event.version+' で「'+outcome+'」を記録しました。'+reason));
+  }
+  return summary;
+}
+// 別の画面からの更新が一覧に届いたら、それより古い確認結果や操作を現在のものとして出さない。
+function renderKnownDetail(report,move) {
+  const row=reports.find(item=>item.id===report.id);
+  if(row?.revision>report.revision&&(report.status==='checking'||currentConfirmation(report))) {
+    renderDetail({...row,history:[]},move,true);
+  } else renderDetail(report,move);
 }
 let detailReport=null;
-function renderDetail(report,move) {
-  detailReport=report;
+function renderDetail(report,move,summaryOnly=false) {
+  clearConfirmationNotice();
+  detailReport=summaryOnly?null:report;
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
   const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
   const totals=element('h3');
-  detail.append(back,element('span',statusNames[report.status],'status workflow-'+report.status),element('h2',report.title),
+  const state=element('span',statusNames[report.status],'status workflow-'+report.status);
+  state.tabIndex=-1;
+  detail.append(back,state);
+  const summary=confirmationSummary(report);
+  if(summary.children.length)detail.append(summary);
+  detail.append(element('h2',report.title));
+  if(summaryOnly) {
+    detail.append(element('p','一覧の対応状況を表示しています。詳細は「更新」で確認してください。','meta'));
+    if(move){detail.scrollIntoView({block:'start'});back.focus?.({preventScroll:true});}
+    return;
+  }
+  detail.append(
     element('p',(report.reporterName===actor.name?'':report.reporterName+' · ')+time(report.createdAt),'meta'),
     ...(report.reportedVersion?[element('p','発生したバージョン：'+report.reportedVersion,'meta')]:[]),
     element('div',report.body,'report-body'),totals);
@@ -349,14 +407,14 @@ function openBodyForm(report,mode) {
 function renderWorkflow(report) {
   const box=element('section',undefined,'workflow-panel'),line=element('div',undefined,'workflow-line');
   // 操作する人（共通の利用者・管理者）には、案内の文を出さない。ボタンの名前が、次の操作を示す。操作できない利用者にだけ、案内を出す。
-  if(!actor.shared&&actor.role!=='admin')line.append(element('p',nextAction(report,actor.role),'next-action'));
-  if(report.targetVersion)line.append(element('p','確認対象：'+report.targetVersion,'meta'));
+  if(!actor.shared&&actor.role!=='admin'&&report.status!=='checking'&&!currentConfirmation(report))line.append(element('p',nextAction(report,actor.role),'next-action'));
+  if(report.targetVersion&&report.status!=='checking'&&!currentConfirmation(report))line.append(element('p','確認対象：'+report.targetVersion,'meta'));
   box.append(line);
   if(report.developerNote)box.append(element('p',report.developerNote,'developer-note'));
   const isAdmin=actor.role==='admin',canUpdate=isAdmin&&nextStatusNames[report.status],canConfirm=(actor.shared || actor.role==='tester'&&report.isOwn)&&report.status==='checking';
   if(!canUpdate&&!canConfirm){box.hidden=!line.children.length&&!report.developerNote;return box;}
   const form=element('form'),error=element('p','','error-text'),requestId=crypto.randomUUID();
-  form.hidden=true;
+  form.hidden=true;form.className='workflow-form';
   function field(labelText,name,value,{multiline=false,required=false,maxLength=200}={}) {
     const label=element('label',labelText),control=element(multiline?'textarea':'input');control.name=name;control.value=value;control.required=required;control.maxLength=maxLength;
     if(multiline)control.rows=3;
@@ -366,7 +424,10 @@ function renderWorkflow(report) {
     field('確認してほしいバージョン','targetVersion',report.targetVersion,{required:report.status==='fixed'});
     field('開発側からの連絡（任意）','developerNote',report.developerNote,{multiline:true,maxLength:4000});
   } else {
-    field('実際に確認したバージョン','version','',{required:true});
+    const version=field('実際に確認したバージョン','version','',{required:true});
+    const target=element('strong','確認対象：'+report.targetVersion,'confirmation-target');
+    target.id='confirmation-target';version.setAttribute('aria-describedby',target.id);
+    form.insertBefore(target,form.children[0]);
     const label=element('label','確認結果'),select=element('select');select.name='result';select.required=true;
     for(const [value,text]of [['','結果を選択'],['resolved','直った'],['unresolved','まだ起きる']]){const option=element('option',text);option.value=value;select.append(option);}
     label.append(select);form.append(label);
@@ -385,11 +446,31 @@ function renderWorkflow(report) {
   const controls=()=>[...form.elements,main,...(more?[more]:[])];
   async function send(input) {
     const current=actor,payload={...input,revision:report.revision,requestId};
+    if(!canUpdate)clearConfirmationNotice();
     for(const control of controls())control.disabled=true;error.textContent='';
     try {
       const result=await api('reports/'+report.id+(canUpdate?'/status':'/confirmations'),json(payload));
       if(actor!==current)return;
-      const readError=await refresh({afterStatusSave:canUpdate});
+      // 同じ報告を「更新」しても保存結果を反映する。別の報告や新しい入力には割り込まない。
+      const allowDetail=()=>{
+        if(selected!==report.id||!$('#detail').classList.contains('mobile-open'))return false;
+        if(detailReport?.id!==report.id||detailReport.revision>result.report.revision)return false;
+        const next=$('#detail').querySelector('.workflow-form');
+        return !next||next===form||next.hidden;
+      };
+      if(!canUpdate) {
+        // 別の報告を開いたときや一覧の再取得に失敗したときも、保存済みの行を古い状態にしない。
+        if(openingReport?.id===report.id&&(!openingReport.saved||openingReport.saved.revision<result.report.revision)) {
+          openingReport.saved=result.report;
+        }
+        const row=reports.find(item=>item.id===report.id);
+        if(row&&row.revision<result.report.revision) {
+          reports=reports.map(item=>item===row?{...item,status:result.report.status,revision:result.report.revision}:item);
+          renderList();
+        }
+        if(!allowDetail())return;
+      }
+      const readError=await refresh({afterStatusSave:true,allowDetail:canUpdate?undefined:allowDetail});
       if(actor!==current)return;
       if(canUpdate) {
         const warning=classificationWarning();
@@ -398,7 +479,18 @@ function renderWorkflow(report) {
         if((warning||readError)&&selected===report.id&&$('#detail').classList.contains('mobile-open')) {
           $('#workspace').scrollIntoView({block:'start'});
         }
-      } else notice(!result.matchesTarget?'対象と異なるバージョンの結果を記録しました。確認待ちを続けます。':input.result==='resolved'?'対象バージョンでの解消を記録しました。確認完了です。':'まだ起きることを記録しました。開発側の対応を続けます。');
+      } else if(allowDetail()) {
+        // 保存後の再取得に失敗しても、保存応答の詳細を使い、再送を促さない。
+        if(detailReport.revision<result.report.revision)renderKnownDetail(result.report,false);
+        const event=currentConfirmation(detailReport);
+        const saved=event?.id===result.confirmationId?event:null;
+        const outcome=!saved?'':!saved.matchesTarget?' 対象と異なる版です。':saved.result==='unresolved'?' 「まだ起きる」を記録しました。':'';
+        notice(confirmationSaved+outcome+(readError?' '+readError+' 「更新」で再確認してください。':''),Boolean(readError),classificationWarning());
+        const state=$('#detail').querySelector('.status');
+        state?.focus({preventScroll:true});
+        if(readError)$('#workspace').scrollIntoView({block:'start'});
+        else $('#detail').scrollIntoView({block:'start'});
+      }
     } catch(failure) {
       // 別の報告の保存成功を今回の結果に見せない。更新などの通知は残す。
       if(canUpdate&&currentNotice.message.startsWith(statusSaved))notice('',false,classificationWarning());

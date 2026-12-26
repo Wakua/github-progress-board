@@ -71,3 +71,11 @@ button.board-title{cursor:pointer}
 #pending-files span,#form-error,.file-status{overflow-wrap:anywhere}
 .file-status:empty{display:none}
 .file-status.error{color:#ffb6a4}
+
+/* 確認結果を送った直後も、開き直したときも、現在の対応状況を最初に示す。 */
+.detail>.status{display:table;font-size:22px;font-weight:750;line-height:1.4;padding:5px 10px;overflow-wrap:anywhere}
+.confirmation-summary{margin:10px 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);line-height:1.6;overflow-wrap:anywhere}
+.confirmation-summary strong{display:block;font-size:16px}
+.confirmation-summary p{margin:4px 0 0;color:#c6d1e5;font-size:14px}
+.confirmation-target{color:#d1bdf2;overflow-wrap:anywhere;margin-bottom:-6px}
+.workflow-panel:has(.confirmation-target) form{margin-top:0}

@@ -266,3 +266,29 @@ test('確認結果の入力欄に、説明の文を置かない',()=>{
   const box=fixture({shared:true}).build(report({status:'checking'}));
   assert.equal(form(box).descendants().some(child=>child.className==='muted'),false);
 });
+
+test('対象版と実際の版を隣接して表示し、確認の保存失敗後は入力を保ち成功通知を消す',async()=>{
+  const fx=fixture({shared:true,fail:{status:503,error:'保存できませんでした。'}});
+  const box=fx.build(report({status:'checking',targetVersion:'QA-2'}));
+  named(box,'確認結果を入力する').onclick();
+  const input=form(box),{version,result}=input.elements;
+  assert.equal(input.children[0].textContent,'確認対象：QA-2');
+  assert.equal(input.children[0].id,version.attributes['aria-describedby']);
+  assert.ok(input.children[1].contains(version));
+  assert.equal(version.value,'');
+  version.value='1.5.0';result.value='resolved';
+  fx.notify('確認結果を保存しました。');
+  await input.onsubmit({preventDefault(){}});
+  assert.equal(fx.requests[0].body.version,'1.5.0');
+  assert.equal(version.value,'1.5.0');assert.equal(result.value,'resolved');
+  assert.equal(version.disabled,false);assert.equal(input.hidden,false);
+  assert.match(box.querySelector('.error-text').textContent,/入力は保持/);
+  assert.doesNotMatch(fx.notice(),/確認完了|保存しました/);
+});
+
+test('他のテスターの報告では確認結果の送信操作を出さない',()=>{
+  const fx=fixture({role:'tester'});
+  const box=fx.build(report({status:'checking',targetVersion:'QA-2',isOwn:false}));
+  assert.equal(form(box),undefined);
+  assert.equal(buttons(box).length,0);
+});

@@ -29,7 +29,7 @@ test('経過の出来事は、見出しと日時・担当を1行にまとめ、�
 const detail=(over={})=>({id:'r1',title:'通知メールが届かない',body:'架空の本文',status:'complete',reporterName:actorName,createdAt:at,reportedVersion:'S-1',targetVersion:'S-2',developerNote:'',
   attachments:[],attachmentCount:0,attachmentBytes:0,history,isOwn:true,revision:3,categories:[],kind:'bug',
   github:{state:'registered',repository:'qa/booking-reports',number:101,url:'https://github.com/qa/booking-reports/issues/101',revision:1,tags:{state:'ok',labels:[],fetchedAt:null,error:null,missing:[]}},...over});
-function fixture(report) {
+function fixture(report,{realRefresh=false}={}) {
   const {node,document}=createBugDom();
   node('#report-form').elements={files:{files:[]}};
   const fetch=async url=>({ok:true,status:200,json:async()=>url.endsWith('/reports/'+report.id)?{report}:{reports:[report]}});
@@ -37,7 +37,8 @@ function fixture(report) {
   const context=vm.createContext({...view,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:async()=>null,tags:()=>[]}),document,fetch,URL,
     location:{href:'http://127.0.0.1:4327/bugs/'},history:{replaceState(){}},crypto:{randomUUID:()=>'id'},matchMedia:()=>({matches:false}),setTimeout:()=>1,clearTimeout(){}});
   loadBugApp(context);
-  vm.runInContext('actor={id:"local-shared",role:"admin",shared:true,name:"共通の利用者",policy:{maxFiles:20,maxBytes:1000},github:{enabled:true,repository:"qa/booking-reports"}};var refresh=async()=>{};',context);
+  vm.runInContext('actor={id:"local-shared",role:"admin",shared:true,name:"共通の利用者",policy:{maxFiles:20,maxBytes:1000},github:{enabled:true,repository:"qa/booking-reports"}};',context);
+  if(!realRefresh)context.refresh=async()=>{};
   Object.assign(context,{__reports:[report]});vm.runInContext('reports=__reports;',context);
   return {node,context,show:async()=>{await vm.runInContext('openReport',context)(report.id,false);}};
 }
@@ -263,4 +264,179 @@ test('作成中と結果未確認のカテゴリは別画面での変更を反�
     assert.equal(node('#category-status').children[0]?.textContent,'選んだカテゴリ：検索');
     assert.equal(vm.runInContext('detailReport.revision',context),1);
   }
+});
+
+// 確認結果と後から届いた依頼を、詳細の上部では混ぜない。
+for(const [status,version,result,next,reason] of [
+  ['checking','1.5.0','resolved','次はテスターが QA-2 で確認し、結果を送信','1.5.0 で「直った」を記録しました。 確認対象と異なる版のため、確認は未完了です。'],
+  ['checking','1.5.0','unresolved','次はテスターが QA-2 で確認し、結果を送信','1.5.0 で「まだ起きる」を記録しました。 確認対象と異なる版のため、確認は未完了です。'],
+  ['working','QA-2','unresolved','次は開発側が再調査・修正','QA-2 で「まだ起きる」を記録しました。'],
+  ['complete','QA-2','resolved','','QA-2 で「直った」を記録しました。']
+])test('詳細を開くと'+version+'の'+(result==='resolved'?'解消':'未解消')+'について、'+view.statusNames[status]+'、残る操作、記録の順に読める',async()=>{
+  const last={...history.at(-1),version,result,toStatus:status,matchesTarget:version==='QA-2',targetVersion:'QA-2'};
+  const fx=fixture(detail({status,targetVersion:'QA-2',history:[...history,last]}));
+  await fx.show();
+  const box=fx.node('#detail'),state=box.querySelector('.status'),summary=box.querySelector('.confirmation-summary');
+  assert.equal(state.textContent,view.statusNames[status]);
+  assert.ok(box.children.indexOf(state)<box.children.indexOf(summary));
+  assert.ok(box.children.indexOf(summary)<box.children.indexOf(box.querySelector('.thread')));
+  assert.deepEqual(summary.children.map(item=>item.textContent),[next,reason].filter(Boolean));
+  assert.equal(box.querySelector('.thread-list').children.length,history.length+1);
+});
+
+test('同じ版の再依頼、版の変更、対応状況の変更で過去の確認結果を現在の理由にしない',async()=>{
+  const last={...history.at(-1),toStatus:'checking'};
+  for(const extra of [
+    {history:[last,{...history[2]}]},
+    {history:[last],targetVersion:'S-3'},
+    {history:[last],status:'working'},
+    {history:[last,{...history[0]}],status:'working'},
+    {history:[]}
+  ]) {
+    const report=detail({status:'checking',...extra}),fx=fixture(report);
+    fx.context.notice('確認結果を保存しました。 対象と異なる版です。');
+    await fx.show();
+    const summary=fx.node('#detail').querySelector('.confirmation-summary');
+    assert.doesNotMatch(fx.node('#notice').textContent,/保存しました/);
+    if(report.status==='checking')assert.deepEqual(summary.children.map(item=>item.textContent),['次はテスターが '+report.targetVersion+' で確認し、結果を送信']);
+    else assert.equal(summary,null);
+  }
+});
+
+test('再対応後の修正済み・公開待ちで開発側の公開と確認依頼を示し、対象版と連絡を残す',async()=>{
+  const fixed={...history[1],targetVersion:'QA-2',note:'空き状況を確認してください。'};
+  const record=detail({status:'fixed',targetVersion:'QA-2',developerNote:fixed.note,history:[...history,fixed]});
+  for(const tester of [false,true]) {
+    const fx=fixture(record);
+    if(tester)vm.runInContext('actor.role="tester";actor.shared=false;',fx.context);
+    await fx.show();
+    const box=fx.node('#detail'),summary=box.querySelector('.confirmation-summary');
+    assert.equal(box.querySelector('.status').textContent,'修正済み・公開待ち');
+    assert.deepEqual(summary.children.map(item=>item.textContent),['次は開発側が公開し、テスターに確認を依頼']);
+    assert.equal(box.querySelector('.workflow-line').querySelector('.meta').textContent,'確認対象：QA-2');
+    assert.equal(box.querySelector('.developer-note').textContent,fixed.note);
+    assert.equal(box.querySelector('.thread-list').children.length,record.history.length);
+    const action=box.querySelector('.workflow-actions');
+    assert.equal(Boolean(action),!tester);
+    if(!tester)assert.equal(action.children[0].textContent,'公開してテスターへ確認を依頼する…');
+  }
+});
+
+// 確認の送信中に手動更新や別の報告への移動があっても、保存応答を元の報告にだけ反映する。
+async function pendingConfirmation(version='S-2') {
+  const a=detail({status:'checking',history:history.slice(0,3)}),b=detail({...a,id:'r2',title:'別の報告'});
+  const matchesTarget=version===a.targetVersion,status=matchesTarget?'complete':'checking';
+  const event={...history[3],id:'c1',version,matchesTarget,result:'resolved',toStatus:status};
+  const saved={...a,status,revision:4,history:[...a.history,event]};
+  const {context,node}=fixture(a,{realRefresh:true}),post=Promise.withResolvers(),list=Promise.withResolvers();
+  let latest=a,holdList=false,detailFails=false;
+  context.fetch=async url=>{
+    if(url.endsWith('/confirmations'))return post.promise;
+    if(url.endsWith('/reports'))return holdList?list.promise:reply({reports:[latest,b]});
+    if(detailFails){detailFails=false;return reply({error:'詳細を取得できません。'},503);}
+    return reply({report:{...(url.endsWith('/r2')?b:latest)}});
+  };
+  const show=id=>context.openReport(id);
+  const input=()=>{
+    const box=node('#detail').querySelector('.workflow-panel');
+    box.querySelector('.workflow-actions').children[0].onclick();
+    const form=box.children.find(item=>item.tag==='form');
+    form.elements.version.value=version;form.elements.result.value='resolved';
+    return form;
+  };
+  await context.refresh();await show(a.id);
+  const sent=input().onsubmit({preventDefault(){}});
+  return {
+    node,show,input,sent,list,a,b,saved,
+    close:()=>context.closeReport(),failDetail:()=>{detailFails=true;},
+    loadOldDetail:(promise,move=false)=>{
+      const fetch=context.fetch;context.fetch=()=>promise;
+      const loading=context.openReport(a.id,move);context.fetch=fetch;return loading;
+    },
+    reloadOldList:()=>context.reload({reports:[a,b]}),
+    refresh:async(report=a)=>{latest=report;await context.refresh();},
+    save:(hold=false)=>{latest=saved;holdList=hold;post.resolve(reply({report:saved,confirmationId:event.id}));},
+    row:()=>node('#reports').children[0].querySelector('.status').textContent,
+    state:()=>node('#detail').querySelector('.status').textContent,
+    notice:()=>node('#notice').textContent
+  };
+}
+
+for(const failed of [false,true])test('確認の送信中に同じ報告を更新してから保存に成功し、再取得が'+(failed?'失敗':'成功')+'しても詳細と一覧は確認完了になる',async()=>{
+  const fx=await pendingConfirmation();
+  await fx.refresh();assert.equal(fx.state(),'テスター確認待ち');
+  fx.save(failed);
+  if(failed)fx.list.resolve(reply({error:'一覧取得失敗'},503));
+  await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+  assert.match(fx.notice(),/確認結果を保存/);
+  assert.equal(fx.notice().includes('一覧取得失敗'),failed);
+});
+
+for(const after of [false,true])test('確認保存の'+(after?'再取得中':'応答前')+'に別の報告を開くと元の行だけを更新し、別の入力を残す',async()=>{
+  const fx=await pendingConfirmation();
+  if(after){fx.save(true);await new Promise(resolve=>setImmediate(resolve));}
+  await fx.show('r2');
+  const form=fx.input();form.elements.note.value='別の入力';
+  if(after)fx.list.resolve(reply({reports:[fx.saved,fx.b]}));
+  else fx.save();
+  await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'テスター確認待ち');
+  assert.equal(fx.notice(),'');assert.ok(fx.node('#detail').contains(form));assert.equal(form.elements.note.value,'別の入力');
+});
+
+test('送信後に同じ報告の入力を開き直すと、遅れた確認の応答で入力と通知を置き換えない',async()=>{
+  const fx=await pendingConfirmation();await fx.refresh();
+  const form=fx.input();form.elements.note.value='次の確認';
+  fx.save();await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.notice(),'');
+  assert.ok(fx.node('#detail').contains(form));assert.equal(form.elements.note.value,'次の確認');
+});
+
+test('保存応答より新しい確認依頼が表示済みなら一覧も詳細も前の確認完了に戻さない',async()=>{
+  const fx=await pendingConfirmation();await fx.refresh({...fx.a,revision:5,targetVersion:'S-3'});
+  fx.save();await fx.sent;
+  assert.equal(fx.row(),'テスター確認待ち');assert.equal(fx.state(),'テスター確認待ち');
+  assert.match(fx.node('#detail').querySelector('.confirmation-summary').children[0].textContent,/S-3/);
+  assert.equal(fx.notice(),'');
+});
+
+
+test('保存前に読み始めた一覧と詳細が遅れても保存後の確認完了を保つ',async()=>{
+  const fx=await pendingConfirmation(),old=Promise.withResolvers();
+  const loading=fx.loadOldDetail(old.promise);
+  fx.save();await fx.sent;
+  old.resolve(reply({report:fx.a}));await loading;
+  await fx.reloadOldList();
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+});
+
+test('保存前に同じ行を選び直して読み始めた詳細が保存後に届いても、前の未解消を現在の判定にしない',async()=>{
+  const fx=await pendingConfirmation(),old=Promise.withResolvers();
+  fx.close();
+  const loading=fx.loadOldDetail(old.promise,true);
+  fx.save();await fx.sent;
+  const previous={...history[4],result:'unresolved',toStatus:'checking'};
+  old.resolve(reply({report:{...fx.a,history:[...fx.a.history,previous]}}));
+  await loading;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+  const summary=fx.node('#detail').querySelector('.confirmation-summary');
+  assert.deepEqual(summary.children.map(line=>line.textContent),['S-2 で「直った」を記録しました。']);
+});
+
+test('別のタブで確認完了になり詳細の再取得だけ失敗したら、一覧の状況と取得失敗を示し、古い未完了を出さない',async()=>{
+  const fx=await pendingConfirmation('S-1');
+  const done={...fx.saved.history.at(-1),id:'c2',version:'S-2',matchesTarget:true,toStatus:'complete'};
+  const latest={...fx.saved,status:'complete',revision:5,history:[...fx.saved.history,done]};
+  fx.failDetail();fx.save(true);
+  fx.list.resolve(reply({reports:[latest,fx.b]}));await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+  const box=fx.node('#detail');
+  assert.equal(box.querySelector('.confirmation-summary'),null);
+  assert.equal(box.querySelector('.workflow-panel'),null);
+  assert.match(fx.notice(),/確認結果を保存.*報告の詳細.*更新/);
+  assert.doesNotMatch(fx.notice(),/対象と異なる|未完了/);
+  await fx.refresh(latest);
+  assert.equal(fx.state(),'確認完了');
+  assert.equal(box.querySelector('.confirmation-summary').children[0].textContent,'S-2 で「直った」を記録しました。');
 });
