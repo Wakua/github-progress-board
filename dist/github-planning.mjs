@@ -38,13 +38,17 @@ export function validatePlanning(planning, snapshot) {
   const issues = new Map(snapshot.items.filter(i => i.kind === 'issue').map(i => [i.number, i]));
   const metadata = new Map(), milestones = new Set(), projectSources = new Map(), iterationSources = new Map(), projectEntries = [];
   for (const m of planning.milestones) {
-    keys(m, ['number', 'url', 'title', 'description', 'state', 'dueOn', 'updatedAt', 'closedAt']);
+    keys(m, ['number', 'url', 'title', 'description', 'state', 'dueOn', 'updatedAt', 'closedAt'], ['createdAt']);
     integer(m.number, 1); text(m.title);
     if (m.url.toLowerCase() !== `${snapshot.repositoryUrl}/milestone/${m.number}`.toLowerCase() || milestones.has(m.number)) fail();
     if (m.description !== null && (typeof m.description !== 'string' || m.description.length > 20000)) fail();
     if (!['open', 'closed'].includes(m.state)) fail();
     time(m.updatedAt);
     if (Date.parse(m.updatedAt) > Date.parse(snapshot.fetchedAt) + 300000) fail();
+    if (Object.hasOwn(m, 'createdAt')) {
+      time(m.createdAt);
+      if (Date.parse(m.createdAt) > Date.parse(m.updatedAt)) fail();
+    }
     if (m.dueOn !== null) time(m.dueOn);
     if (m.closedAt !== null) { time(m.closedAt); if (Date.parse(m.closedAt) > Date.parse(m.updatedAt)) fail(); }
     if ((m.state === 'open') !== (m.closedAt === null)) fail();
@@ -83,9 +87,15 @@ export function validatePlanning(planning, snapshot) {
     const projects = new Set();
     for (const p of m.projects) {
       // 優先度は後から取得に加えた。古いsnapshotには無く、新しいsnapshotではすべてのProject登録に有る。
-      keys(p, ['id', 'title', 'url', 'owner', 'status', 'estimatePoints', 'iteration'], ['priority']);
+      keys(p, ['id', 'title', 'url', 'owner', 'status', 'estimatePoints', 'iteration'], ['priority', 'statusGanttPriorityField', 'statusGanttPriority']);
       text(p.id); text(p.title); nullableText(p.owner); nullableText(p.status);
       if (Object.hasOwn(p, 'priority')) nullableText(p.priority);
+      // 旧snapshotの未取得と、指定した優先度が空欄だった場合を分ける。
+      if (Object.hasOwn(p, 'statusGanttPriorityField') || Object.hasOwn(p, 'statusGanttPriority')) {
+        text(p.statusGanttPriorityField);
+        nullableText(p.statusGanttPriority);
+        if (p.statusGanttPriorityField === '優先度' && p.statusGanttPriority !== p.priority) fail();
+      }
       projectEntries.push(p);
       if (projects.has(p.id) || typeof p.url !== 'string' || !/^https:\/\/github\.com\/(users|orgs)\/[\w.-]+\/projects\/[1-9]\d*$/.test(p.url)) fail();
       if (p.estimatePoints !== null && (typeof p.estimatePoints !== 'number' || !Number.isFinite(p.estimatePoints) || p.estimatePoints < 0)) fail();

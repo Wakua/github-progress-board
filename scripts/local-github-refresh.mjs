@@ -1,3 +1,5 @@
+import { readFileSync, statSync } from 'node:fs';
+import { MAX_STATUS_GANTT_BYTES, validateStatusGanttConfig } from '../dist/status-gantt-config.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { buildSnapshot, repositoryKey, MAX_IMPORT_BYTES } from '../dist/github-snapshot.mjs';
@@ -17,6 +19,21 @@ export function parseRepositoryList(value = '') {
   return Object.freeze(urls);
 }
 export const configuredRepositories = (env = process.env) => parseRepositoryList(env.PROGRESS_GITHUB_REPOS);
+// 管理者が起動時に指定したファイルだけを読む。ブラウザの要求で取得先を増やさない。
+export function configuredStatusGantt(repositories, env = process.env) {
+  const file = env.PROGRESS_STATUS_GANTT_FILE;
+  if (!file) return null;
+  let config;
+  try {
+    const stat = statSync(file);
+    if (!stat.isFile() || stat.size > MAX_STATUS_GANTT_BYTES) throw new Error();
+    config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)));
+  } catch {
+    throw new Error('PROGRESS_STATUS_GANTT_FILEは128KiB以下のUTF-8のJSONファイルを指定してください。');
+  }
+  return validateStatusGanttConfig(config, repositories);
+}
+
 export class RefreshError extends Error {
   // resetAtは、rate_limitedのときだけ持つ取得再開の時刻（ミリ秒）。
   constructor(code, resetAt) { super(code); this.code = code; if (resetAt !== undefined) this.resetAt = resetAt; }
@@ -46,7 +63,7 @@ function limitedUntil({ status, headers, data, stderr }, at) {
   return Math.max(at + 1000, times.length ? Math.max(...times) : at + RATE_LIMIT_FALLBACK_MS);
 }
 // onPullRequests runs once per successful fetch. Concurrent callers and cache hits reuse the snapshot without calling it again.
-export function createGithubRefresher({ repositories: urls = configuredRepositories(), run = runFile, now = Date.now, timeoutMs = 90000, commandTimeoutMs = 20000, cacheMs = 15000, reserve = GRAPHQL_RESERVE, onPullRequests } = {}) {
+export function createGithubRefresher({ repositories: urls = configuredRepositories(), statusGantt = null, run = runFile, now = Date.now, timeoutMs = 90000, commandTimeoutMs = 20000, cacheMs = 15000, reserve = GRAPHQL_RESERVE, onPullRequests } = {}) {
   const repositories = new Map(urls.map(url => [repositoryKey(url), url]));
   const cache = new Map();
   // 直近のGraphQL応答が示した、全体の残りポイントとリセット時刻。応答がなければnull。
@@ -112,7 +129,7 @@ export function createGithubRefresher({ repositories: urls = configuredRepositor
         if (page === 50 || typeof info.endCursor !== 'string' || !info.endCursor || cursors.has(info.endCursor)) throw new RefreshError('invalid_snapshot');
         cursors.add(info.endCursor); cursor = info.endCursor;
       }
-      const planning = buildPlanning({ repositoryUrl, issuePages, milestonePages, hierarchyPages });
+      const planning = buildPlanning({ repositoryUrl, issuePages, milestonePages, hierarchyPages, statusGantt });
       planning.schedule = await collectSchedule({ repositoryUrl, issuePages, hierarchyPages, planning, readIssue: async url => {
         assertBudget();
         const result = await read(['graphql', '--include', '-f', 'query=' + scheduleIssueQuery(url)], true);
