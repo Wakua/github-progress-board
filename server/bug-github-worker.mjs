@@ -69,14 +69,17 @@ export class GitHubWorker {
   payload(id) {
     const report=this.store.db.prepare('SELECT * FROM reports WHERE id=?').get(id);
     const actor=this.store.db.prepare('SELECT name FROM users WHERE id=?').get(report.reporter_id);
-    const excerpt=Array.from(report.body).slice(0,14000).join('');
+    // SQLiteのTEXT取得時にNUL以降を返すかはNodeの版によって異なる。保存原文には触れない。
+    const [text]=report.body.split('\0',1);
+    if(!text.trim())return null;
+    const excerpt=Array.from(text).slice(0,14000).join('');
     const body=[this.marker(id),'','# バグ報告','',
       '報告者: '+actor.name,'発生したバージョン: '+(report.version||'未記入'),'受付: '+report.created_at,'',
       ...(isTestResultKey(report.request_id) ? ['[元のテスト結果]('+this.origin+'/testing/plans.html?report='+id+')',''] : []),
-      excerpt,excerpt!==report.body?'\n（報告文の抜粋。全文は本ツールの報告詳細で確認する。）':'','',
+      excerpt,excerpt!==text?'\n（報告文の抜粋。全文は本ツールの報告詳細で確認する。）':'','',
       '[報告詳細と再現データ]('+this.origin+'/bugs/?report='+id+')',
       '再現データはこのPCの本ツールで取得する。'].join('\n');
-    return{title:report.body.trim().split(/\r?\n/)[0].slice(0,120),body};
+    return{title:text.trim().split(/\r?\n/)[0].slice(0,120),body};
   }
   async processOne() {
     if(this.cooldown()>this.clock())return;
@@ -105,6 +108,8 @@ export class GitHubWorker {
           this.store.db.prepare("UPDATE registration_queue SET state='pending',retry_at=?,revision=revision+1 WHERE report_id=?").run(this.startupUntil,row.report_id);
           return;
         }
+        // 復元前に作成済みのIssueがあれば、本文を送信せずに上の分岐で関連付ける。
+        if(!input)throw new BugError(400,'報告文の最初の制御文字（NUL）より前に送信できる文字がありません。');
         // タグの確認は読み取りだけで、作成要求を送る前に済ませる。失敗したときは、Issueを作らない。
         const labels=await this.categoryNames(row.report_id,row.attempts);
         this.requireAvailable();
