@@ -11,7 +11,7 @@
 <label>発生したバージョン<input name="reportedVersion" maxlength="200"></label>
 <fieldset class="kinds"><legend>種別</legend><div class="role-choice"><label><input type="radio" name="kind" value="bug" checked><span>不具合</span></label><label><input type="radio" name="kind" value="request"><span>要望</span></label><label><input type="radio" name="kind" value="question"><span>確認</span></label></div></fieldset>
 <fieldset id="report-categories" class="categories" hidden><legend>カテゴリ</legend><div id="category-choices"></div></fieldset>
-<label>再現データ<input name="files" type="file" multiple></label><p class="muted" id="policy"></p><div id="selected-files"></div><section id="recovered" hidden><h3>送信済みで報告に未登録のデータ</h3><div id="pending-files"></div></section>
+<label>再現データ<span class="file-target" id="file-target"><strong>ファイルを選択</strong><span>またはここにドロップ</span><input name="files" type="file" multiple></span></label><p class="muted" id="policy"></p><div id="selected-files"></div><section id="recovered" hidden><h3>送信済みで報告に未登録のデータ</h3><div id="pending-files"></div></section>
 <p id="form-error" role="alert"></p><p id="upload-progress" role="status" aria-live="polite"></p><button id="submit-report">報告を送信</button></form></dialog>
 <dialog id="category-dialog" aria-labelledby="category-title"><div class="heading"><h2 id="category-title">カテゴリの設定</h2><button id="close-category" class="quiet" type="button">閉じる</button></div><form id="category-form"><div id="category-tags"></div><p id="category-error" class="error-text" role="alert"></p><button id="save-category">保存</button></form></dialog>
 <dialog id="body-dialog" aria-labelledby="body-title">
