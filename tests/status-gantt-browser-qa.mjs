@@ -131,17 +131,37 @@ try{
         return marker.left>=label.right && marker.right<=element.getBoundingClientRect().right;
       });
       assert.ok(todayVisible);
+      const showFixedColumn=()=>axis.evaluate(element=>window.scrollBy({top:element.getBoundingClientRect().top-80,behavior:'instant'}));
+      await showFixedColumn();
+      const checkFixedColumn=()=>axis.evaluate(element=>{
+        const background=getComputedStyle(document.body).backgroundColor;
+        const labels=['.sg-axis .sg-label','.sg-development .sg-label','.sg-test .sg-label'];
+        return labels.every(selector=>{
+          const label=element.querySelector(selector);
+          const area=label.getBoundingClientRect();
+          const x=area.right-8, y=area.top+area.height/2;
+          return getComputedStyle(label).backgroundColor===background &&
+            label.contains(document.elementFromPoint(x,y));
+        });
+      });
+      assert.ok(await checkFixedColumn());
+      if(longAxis==='history')await take(axis,'after-05-long-axis');
       assert.equal(await axisPage.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
       const before=await axis.locator('.sg-label').first().evaluate(label=>label.getBoundingClientRect().left);
       await axis.evaluate(element=>element.scrollLeft=240);
       assert.equal(await axis.evaluate(element=>element.scrollLeft),240);
       assert.equal(await axis.locator('.sg-label').first().evaluate(label=>label.getBoundingClientRect().left),before);
+      assert.ok(await checkFixedColumn());
+      if(longAxis==='history')await take(axis,'after-07-long-axis-scrolled');
       const previousGrid=await axis.locator('.sg-grid').elementHandle();
       updateDate=true;
       await axisPage.locator('[data-status-gantt-sources]').getByRole('button',{name:'GitHubを再取得'}).click();
       await axisPage.waitForFunction(element=>!element.isConnected,previousGrid);
       assert.equal(await axis.evaluate(element=>element.scrollLeft),240);
-      extended.push({longAxis,...measured,todayVisible,scrollAfterRefresh:240});
+      await showFixedColumn();
+      assert.ok(await checkFixedColumn());
+      if(longAxis==='history')await take(axis,'after-08-long-axis-refresh');
+      extended.push({longAxis,...measured,todayVisible,scrollAfterRefresh:240,fixedColumnOpaque:true});
       await axisPage.close();
     }finally{
       await new Promise(resolve=>review.server.close(resolve));

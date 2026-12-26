@@ -18,11 +18,11 @@
 .sg-scroll{overflow:auto;overflow-anchor:none;border:1px solid var(--line);border-radius:8px;container-type:inline-size}
 .sg-grid{--sg-label-width:clamp(190px,30cqi,280px);min-width:max(660px,calc(var(--sg-label-width) + 64px * var(--sg-month-count)))}
 .sg-row{display:grid;grid-template-columns:var(--sg-label-width) minmax(0,1fr);align-items:stretch;border-bottom:1px solid var(--line);margin:0}
-.sg-row.sg-axis{min-height:32px;background:var(--panel)}
-.sg-row.sg-development{background:var(--panel);min-height:62px;cursor:pointer}
+.sg-row.sg-axis{min-height:32px}
+.sg-row.sg-development{min-height:62px;cursor:pointer}
 .sg-row.sg-test{min-height:44px}
-.sg-label{display:flex;flex-direction:column;justify-content:center;position:sticky;left:0;z-index:2;min-width:0;padding:5px 9px;background:var(--panel);overflow-wrap:anywhere}
-.sg-test .sg-label{padding-left:18px;background:var(--bg)}
+.sg-label{display:flex;flex-direction:column;justify-content:center;position:sticky;left:0;z-index:2;min-width:0;padding:5px 9px;background:var(--bg);border-right:1px solid var(--line);overflow-wrap:anywhere}
+.sg-test .sg-label{padding-left:18px}
 .sg-label small{display:block}
 summary .sg-heading>span::before{content:'▸';margin-right:5px;color:var(--muted)}
 details[open]>summary .sg-heading>span::before{content:'▾'}
