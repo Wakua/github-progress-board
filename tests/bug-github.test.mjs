@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,writeFileSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {once} from 'node:events';
-import {BugStore} from '../server/bug-store.mjs';
+import {BugStore,digest} from '../server/bug-store.mjs';
 import {GitHubClient,GitHubFailure,parseBugRepository,parseResponse} from '../server/bug-github-client.mjs';
 import {GitHubWorker,labelFallbackLimit,retryTime} from '../server/bug-github-worker.mjs';
 import {createProgressServer} from '../server.mjs';
@@ -947,14 +947,83 @@ test('新規Issueには登録開始時の報告文だけを使い、作成中と
   assert.doesNotMatch(client.posts[0].body,/記名欄|受付原文|作成中の本文|登録後の本文/);
 });
 
+// 旧版の受付キーで原文を再送できるよう、本文と受付時の照合値をそろえる。
+function legacyReport({store,actors},body) {
+  const input={body,reportedVersion:'S-1',requestId:crypto.randomUUID(),uploadIds:[]};
+  const {id}=store.createReport(actors.a,{...input,body:'旧報告'});
+  const hash=digest(JSON.stringify([body,input.reportedVersion,input.uploadIds]));
+  store.db.prepare('UPDATE reports SET body=?,request_hash=? WHERE id=?').run(body,hash,id);
+  return {id,input};
+}
+
 test('旧報告の詳細に復元したNUL以降の文字列を新たにGitHubに送らない',async t=>{
-  const {store,worker,client,report}=fixture(t);
-  const {id}=report('a','ABC');
-  store.db.prepare('UPDATE reports SET body=? WHERE id=?').run('ABC\0DEF',id);
-  assert.equal(store.getReport(store.sharedActor(),id).body,'ABC\0DEF');
+  const fx=fixture(t),{store,worker,client,actors}=fx;
+  const {id,input}=legacyReport(fx,'ABC\0DEF');
+  const snapshot=()=>({
+    row:store.db.prepare('SELECT hex(body) AS bytes,request_id,request_hash,revision FROM reports WHERE id=?').get(id),
+    history:store.bodyHistory(actors.a,id)
+  });
+  const before=snapshot();
   await worker.processOne();
   assert.equal(client.posts.length,1);
-  assert.equal(client.posts[0].title,'ABC');
-  assert.match(client.posts[0].body,/ABC/);
-  assert.doesNotMatch(client.posts[0].body,/DEF/);
+  const {title,body}=client.posts[0];
+  assert.equal(title,'ABC');
+  assert.match(body,/\nABC\n/);
+  assert.doesNotMatch(body,/\0|DEF/);
+  assert.deepEqual(snapshot(),before);
+  const detail=store.getReport(actors.a,id);
+  assert.equal(detail.body,input.body);
+  assert.deepEqual(store.createReport(actors.a,input),detail);
+  await worker.processOne();
+  assert.equal(client.posts.length,1);
+});
+
+test('旧報告の登録失敗後も、最初のNULより前の複数行だけを再送する',async t=>{
+  const fx=fixture(t),{worker,client,store,actors}=fx;
+  const {id}=legacyReport(fx,'予約できない\r\n空きあり\0非公開\0続き');
+  const create=client.createIssue.bind(client);
+  let first;
+  client.createIssue=async(title,body)=>{
+    first={title,body};
+    throw new GitHubFailure('登録に失敗しました。',{status:422});
+  };
+  await worker.processOne();
+  assert.equal(store.registration(id).state,'failed');
+  client.createIssue=create;
+  await worker.register(actors.admin,id);
+  await worker.processOne();
+  assert.equal(store.registration(id).state,'registered');
+  assert.deepEqual(client.posts,[first]);
+  assert.equal(first.title,'予約できない');
+  assert.match(first.body,/\n予約できない\r\n空きあり\n/);
+  assert.doesNotMatch(first.body,/\0|非公開|続き/);
+  assert.ok(first.body.includes('/bugs/?report='+id));
+});
+
+test('NULより前が空か空白だけなら再試行でも作成せず、理由を報告詳細に残す',async t=>{
+  const fx=fixture(t),{worker,client,store,actors}=fx;
+  for(const source of ['\0非公開',' \r\n　\0非公開']) {
+    const {id}=legacyReport(fx,source);
+    for(let attempt=0;attempt<2;attempt++) {
+      if(attempt)await worker.register(actors.admin,id);
+      await worker.processOne();
+      const {github,body}=store.getReport(actors.a,id);
+      assert.equal(github.state,'failed');
+      assert.match(github.error,/NUL.*送信できる文字がありません/);
+      assert.equal(body,source);
+      assert.equal(worker.row(id).attempted_at,null);
+    }
+  }
+  assert.equal(client.posts.length,0);
+});
+
+test('送信できる文字がない旧報告でも、復元前に作成済みのIssueを変更せず関連付ける',async t=>{
+  const fx=fixture(t),{worker,client,store}=fx;
+  const {id}=legacyReport(fx,'\0非公開');
+  const issue={number:101,html_url:url(101),title:'登録済み',body:worker.marker(id)+'\n元の内容',labels:[]};
+  client.issues.push({...issue});
+  await worker.processOne();
+  assert.equal(store.registration(id).number,101);
+  assert.equal(client.posts.length,0);
+  assert.deepEqual(client.issues,[issue]);
 });
