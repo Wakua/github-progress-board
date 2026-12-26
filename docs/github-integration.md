@@ -92,11 +92,78 @@ Nodeのキャッシュは保存先ではなく、サーバー再起動で消え�
 
 Hostedの対応範囲は[ガント情報の取得と保存](#ガント情報の取得と保存)を参照する。
 
+## 開発のMilestoneとテスト作業を同じ月軸に並べる
+
+ローカル版では、開発とテストで別のリポジトリを使える。
+自動取得を許可した上で、どのMilestoneの下にどのテスト作業を置くかを設定ファイルに書く。
+設定しない場合は従来のガントを使う。
+
+1. 開発とテストの両方のリポジトリを、[自動取得の許可一覧](#ローカルのghで自動取得する)に加える。
+   各リポジトリのURLをボードの「登録・取込」で登録する。既に登録済みなら追加しない。
+2. 次の架空例のURL・項目名・値を利用先に合わせ、UTF-8のJSON（128KiB以下）をリポジトリと配信先の外に保存する。
+   認証情報は書かない。
+3. `PROGRESS_STATUS_GANTT_FILE` にファイルのパスを指定してサーバーを起動する。
+   ファイルを変更したときはサーバーを再起動して画面を開き直す。
+   新しい取得先や優先度の項目を使うときは「GitHubを再取得」で両方の取得結果を確認する。
+
+```json
+{
+  "rows": [
+    {
+      "milestoneUrl": "https://github.com/qa-local/alpha/milestone/1",
+      "projectUrl": "https://github.com/users/qa/projects/1",
+      "testIssueUrls": ["https://github.com/qa-local/board/issues/1"]
+    }
+  ],
+  "testProjectUrl": "https://github.com/users/qa/projects/2",
+  "unassignedTestIssueUrls": ["https://github.com/qa-local/board/issues/2"],
+  "priorityField": "Priority",
+  "priorities": ["P0", "P1", "P2"],
+  "activeStatuses": ["In Progress"],
+  "reviewStatuses": ["In review"]
+}
+```
+
+起動例（PowerShell）
+
+```powershell
+$env:PROGRESS_GITHUB_REPOS = 'qa-local/alpha,qa-local/board'
+$env:PROGRESS_STATUS_GANTT_FILE = Join-Path $HOME 'status-gantt.json'
+npm start
+```
+
+| 設定 | 読み取る情報 |
+| --- | --- |
+| `rows` | 上から順に開発のMilestoneを1行ずつ指定する。`milestoneUrl` はMilestoneのURL、`projectUrl` は開発側のStatus・Estimate・優先度を読むProjectのURL |
+| `testIssueUrls` | その行に並べるテスト作業のIssue URL。作業がなければ `[]` |
+| `testProjectUrl` | テスト側のStatus・Iteration・作業進捗率・Estimateを読むProjectのURL |
+| `unassignedTestIssueUrls` | どの行にも属さないテスト作業のIssue URL。省略時は空。Project内の他のIssueは自動で追加しない |
+| `priorityField`、`priorities` | 優先度を読む単一選択項目の名前と表示順。例の項目が「優先度」なら `"priorityField": "優先度"` に変える。一覧にない値は優先度未設定に含める |
+| `activeStatuses`、`reviewStatuses` | 作業中・確認待ちとするStatusの値。同じ値を両方に指定しない。`reviewStatuses` を省くか `[]` にすると、紐づく開いたPRがReadyかどうかで確認待ちを判定する |
+
+Milestoneとテスト作業はそれぞれ同じURLを二度指定できない。番号が同じでもリポジトリが違えば別の作業として扱う。
+許可一覧にないリポジトリや不正な設定を指定した場合は起動時にエラーを出す。
+設定ファイルのパスはブラウザーに渡さず、設定によってGitHubの書き込みや取得許可の追加は行わない。
+
+### 保存済みの情報を使うとき
+
+サーバーは登録済みのリポジトリごとに従来の読み取り経路でsnapshotを取得する。
+設定ファイル自体はsnapshotに保存しない。クラウド版にはこの起動設定を渡さない。
+Projectの値は各Issueの所属先から選ぶ。指定したProjectに属していないときは別のProjectで補わない。
+リポジトリごとに取得日時は異なる。取得失敗時はそのリポジトリの前回のsnapshotが残るため、再取得の結果も確認する。
+
+- Milestoneの作成日時は `planning.milestones[].createdAt`、期日は `dueOn` に保存する。
+  旧snapshotに作成日時がない場合は未取得とし、更新日時で補わない。
+- 指定した開発側のProjectには `planning.issues[].projects[]` の `statusGanttPriorityField` と `statusGanttPriority` に項目名と値を対で保存する。
+  既存の `priority` は「優先度」の値を保持する。項目名が以前の設定と違う場合や追加項目がない場合は、再取得が必要になる。
+  値の一覧に指定項目がない場合は `null` になり、項目自体がない場合と値が空の場合は区別できない。
+- テスト日程は[ガント情報](#ガント情報の取得と保存)を使う。旧snapshotに作業進捗率がない場合やEstimateが未設定の場合は、0として補わない。
+
 ## ガント情報の取得と保存
 
 ローカル自動取得は、既存の計画情報に任意の `planning.schedule` を加える。
 この項目は `schemaVersion: 1`、GraphQLの出典URL `sourceUrl`、repository込みのIssue URLをキーにした `issues` を持つ。
-既存の `planning.issues`・Milestone・作業分類・集計は変更しない。
+`planning.schedule` は従来の作業分類と集計を変えない。開発側の作成日時と優先度は[保存済みの情報を使うとき](#保存済みの情報を使うとき)を参照する。
 旧snapshotは移行せず読めるが、旧形式が持たない作業進捗率は未取得になる。
 
 | 保存する情報 | 内容 |
