@@ -221,3 +221,46 @@ test('登録失敗の自動更新後のカテゴリは本文保存時の更新�
   assert.deepEqual(payload,{categories:[11],revision:2});
   assert.equal(holder.querySelector('.error-text').textContent,'別画面で変更済み');
 });
+
+test('一覧の自動取得で照合後5分までは確認を残し、期限を過ぎたら再試行を外す',async()=>{
+  const report=creating(),checkedAt=Date.parse(at);
+  Object.assign(report.github,{state:'unknown',checkedAt,holdUntil:checkedAt-1,candidates:[]});
+  const {node,context,show}=fixture(report);
+  let now=checkedAt+299000,tick;
+  context.Date=class extends Date {static now(){return now;}};
+  await show();
+  context.setTimeout=fn=>{tick=fn;return 1;};
+  const reports=[report,{...creating(),id:'r2'}];
+  context.fetch=async()=>reply({reports});
+  context.__reports=reports;
+  vm.runInContext('reports=__reports;scheduleStatusRefresh()',context);
+  const box=node('#github-status'),retry=()=>box.descendants().find(item=>item.textContent==='確認して登録を再試行');
+  const check=box.querySelector('input');
+  check.checked=true;check.onchange();
+  now=checkedAt+300000;
+  await tick();
+  assert.equal(box.querySelector('input'),check);
+  assert.equal(retry().disabled,false);
+  now=checkedAt+304000;
+  await tick();
+  assert.equal(Boolean(retry()),false);
+  assert.equal(box.querySelector('input'),null);
+});
+
+test('作成中と結果未確認のカテゴリは別画面での変更を反映し、詳細の更新番号は進めない',async()=>{
+  const report=creating();
+  report.github.state='pending';report.categories=[11];
+  const {node,context,show}=fixture(report);
+  vm.runInContext("tagRoles.tags=()=>[{name:'予約',role:'main',id:11},{name:'検索',role:'main',id:12}]",context);
+  await show();
+  let tick;
+  context.setTimeout=fn=>{tick=fn;return 1;};
+  vm.runInContext('scheduleStatusRefresh()',context);
+  for(const state of ['creating','unknown']){
+    const latest={...report,revision:2,categories:[12],github:{...report.github,state}};
+    context.fetch=async()=>reply({reports:[latest]});
+    await tick();
+    assert.equal(node('#category-status').children[0]?.textContent,'選んだカテゴリ：検索');
+    assert.equal(vm.runInContext('detailReport.revision',context),1);
+  }
+});

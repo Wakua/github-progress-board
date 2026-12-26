@@ -490,17 +490,23 @@ function renderFormCategories() {
   holder.replaceChildren(...(boxes?[boxes]:[]));
   $('#report-categories').hidden=!boxes;
 }
-// 登録状態が切り替わったときだけカテゴリ欄を描き直し、選んでいる途中の欄を残す。
-// 一覧の自動取得では詳細の更新番号を進めない。カテゴリの保存は、詳細で確認した版に対して行う。
+// 照合から5分間だけ、同じ結果への確認を次の自動取得に引き継ぐ。
+function recentCheck(github) {
+  return github.checkedAt&&Date.now()-github.checkedAt<=300000;
+}
 function updateRegistration(summary) {
   if(!summary||summary.id!==selected||detailReport?.id!==summary.id)return;
-  // 既存のIssueとの照合後に入力した確認も、登録情報が同じなら残す。
-  if(JSON.stringify(detailReport.github)===JSON.stringify(summary.github))return;
-  const changed=detailReport.github.state!==summary.github.state;
-  detailReport.github=summary.github;
+  const github=summary.github,changed=detailReport.github.state!==github.state;
+  // 読み取り専用のカテゴリは一覧に合わせる。保存に使う詳細の更新番号は進めない。
+  if(!categoriesEditable(summary))fillCategories($('#category-status'),summary);
+  // 登録情報が同じでも、照合の期限や再照合できる時刻を過ぎたら表示を更新する。
+  const keep=github.state!=='unknown'||(recentCheck(github)&&(!github.holdUntil||github.checkedAt>=github.holdUntil));
+  if(keep&&JSON.stringify(detailReport.github)===JSON.stringify(github))return;
+  detailReport.github=github;
   $('#github-status').replaceChildren(renderGitHub(detailReport));
-  if(changed)fillCategories($('#category-status'),detailReport);
+  if(changed&&categoriesEditable(summary))fillCategories($('#category-status'),detailReport);
 }
+
 // 登録前の報告のカテゴリ。登録待ちと登録失敗は選び直せる。作成中と結果未確認は、選んだカテゴリだけを示す。登録後はGitHubのタグが元なので、欄を出さない。
 function fillCategories(holder,report) {
   holder.replaceChildren();
@@ -606,7 +612,7 @@ function renderGitHub(report) {
       for(const candidate of github.candidates){const link=element('a','#'+candidate.number);link.href=candidate.url;link.target='_blank';link.rel='noreferrer';box.append(link);}
     } else if(github.candidates && github.checkedAt && github.holdUntil && github.checkedAt<github.holdUntil) {
       box.append(element('p','作成の直後です。'+(github.holdUntil>Date.now()?time(github.holdUntil)+'以降に':'')+'再照合してください。','muted'));
-    } else if(github.candidates && github.checkedAt && Date.now()-github.checkedAt<=300000) {
+    } else if(github.candidates && recentCheck(github)) {
       box.append(element('p','該当するIssueはありません。GitHubでも確認してください。','muted'));
       const label=element('label',undefined,'confirmation'),checkbox=element('input');checkbox.type='checkbox';
       label.append(checkbox,element('span','GitHubに該当するIssueがないことを確認した'));box.append(label);
