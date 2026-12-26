@@ -1,7 +1,7 @@
 export const statusNames={received:'受付済み',working:'対応中',fixed:'修正済み・公開待ち',checking:'テスター確認待ち',complete:'確認完了'};
 export const nextStatusNames={received:'対応を始める',working:'修正済み・公開待ちにする',fixed:'公開してテスターへ確認を依頼する'};
 export function nextAction(report,role) {
-  return {received:'報告は保存済みです。開発側の対応をお待ちください。',working:'開発側が調査・修正しています。再確認の依頼をお待ちください。',fixed:'修正は完了し、公開を待っています。再確認の依頼をお待ちください。',checking:report.isOwn===false?'報告したテスターの確認結果を待っています。':'報告した操作を修正版で試し、結果を送ってください。',complete:report.isOwn===false?'報告したテスターが対象バージョンで解消を確認しました。':'対象バージョンでの解消を確認しました。'}[report.status];
+  return {received:'報告は保存済みです。開発側の対応をお待ちください。',working:'開発側が調査・修正しています。再確認の依頼をお待ちください。',fixed:'修正は完了し、公開を待っています。再確認の依頼をお待ちください。',checking:report.isOwn===false?'報告したテスターの確認結果を待っています。':'報告した操作を修正版で試し、結果を送ってください。',complete:report.isOwn===false?'報告したテスターが解消を確認しました。':'解消を確認しました。'}[report.status];
 }
 export const registrationNames={pending:'GitHub登録待ち',creating:'GitHub登録中',registered:'GitHub登録済み',failed:'GitHub登録失敗',unknown:'GitHub作成結果が未確認'};
 export function registrationName(report) {
@@ -105,12 +105,25 @@ export function contrastColor(color) {
 export function boardColumns(reports) {
   return Object.entries(statusNames).map(([status,name])=>({status,name,reports:reports.filter(report=>report.status===status)}));
 }
+// 数字と点だけの版（先頭の v は任意）を、桁数にかかわらず各項の整数で比較する。
+export function beforeFixVersion(version,fix) {
+  const parts=value=>/^v?\d+(?:\.\d+)*$/i.test(value)?value.replace(/^v/i,'').split('.').map(BigInt):null;
+  const actual=parts(version.trim()),target=parts(fix.trim());
+  if(!actual||!target)return false;
+  for(let i=0;i<target.length;i++) {
+    const part=actual[i]??0n;
+    if(part!==target[i])return part<target[i];
+  }
+  return false;
+}
 // 詳細の経過を、1本の流れの出来事に直す。出来事は1行（見出し・補足・日時と担当）で示し、開発側の連絡と確認の内容がある出来事だけ、枠に入れる文（note）を添える。
 export function threadEvents(history,formatTime) {
   return history.map(event=>{
     const status=event.kind==='status';
     const lead=status?statusNames[event.toStatus]:'確認結果：'+(event.result==='resolved'?'直った':'まだ起きる');
-    const extras=status?(event.toStatus==='checking'?['確認対象 '+event.targetVersion]:[]):[event.version,...(event.matchesTarget?[]:['確認対象 '+event.targetVersion+' と異なる'])];
+    const fix='修正が含まれたバージョン：'+event.targetVersion;
+    const extras=status?(event.toStatus==='checking'?[fix]:[]):[fix,'実際に確認したバージョン：'+event.version];
+    if(!status&&statusNames[event.toStatus])extras.push(statusNames[event.toStatus]);
     return {kind:event.kind,lead,meta:[...extras,formatTime(event.at),event.actorName].join(' · '),note:event.note||''};
   });
 }

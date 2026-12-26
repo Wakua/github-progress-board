@@ -1,4 +1,4 @@
-import {registrationName,registrationMark,registrationTarget,matchesFilters,roleMap,areaText,mainChoices,subChoices,statusNames,nextStatusNames,nextAction,threadEvents,tagAcquisitionFailed} from './view.mjs';
+import {registrationName,registrationMark,registrationTarget,matchesFilters,roleMap,areaText,mainChoices,subChoices,statusNames,nextStatusNames,nextAction,threadEvents,beforeFixVersion,tagAcquisitionFailed} from './view.mjs';
 import {mountTagRoles} from './tag-roles.mjs';
 import {mountFilterPanel} from './filter-panel.mjs';
 import {categoriesEditable,selectableCategories,kindNames,kindOf,boardColumns,decisionNames,decisionOf} from './view.mjs';
@@ -223,7 +223,7 @@ function confirmationSummary(report) {
   const event=currentConfirmation(report);
   const summary=element('div',undefined,'confirmation-summary');
   if(report.status==='checking') {
-    summary.append(element('strong','次はテスターが '+report.targetVersion+' で確認し、結果を送信'));
+    summary.append(element('strong','次はテスターが修正後の動作を確認し、結果を送信'));
   } else if(report.status==='fixed') {
     summary.append(element('strong','次は開発側が公開し、テスターに確認を依頼'));
   } else if(event&&report.status==='working') {
@@ -231,7 +231,8 @@ function confirmationSummary(report) {
   }
   if(event) {
     const outcome=event.result==='resolved'?'直った':'まだ起きる';
-    const reason=event.matchesTarget?'':' 確認対象と異なる版のため、確認は未完了です。';
+    // 以前の確認待ちを、現在の判定規則で完了に読み替えない。
+    const reason=event.toStatus==='checking'?' 当時は確認待ちのまま記録されました。':'';
     summary.append(element('p',event.version+' で「'+outcome+'」を記録しました。'+reason));
   }
   return summary;
@@ -408,7 +409,9 @@ function renderWorkflow(report) {
   const box=element('section',undefined,'workflow-panel'),line=element('div',undefined,'workflow-line');
   // 操作する人（共通の利用者・管理者）には、案内の文を出さない。ボタンの名前が、次の操作を示す。操作できない利用者にだけ、案内を出す。
   if(!actor.shared&&actor.role!=='admin'&&report.status!=='checking'&&!currentConfirmation(report))line.append(element('p',nextAction(report,actor.role),'next-action'));
-  if(report.targetVersion&&report.status!=='checking'&&!currentConfirmation(report))line.append(element('p','確認対象：'+report.targetVersion,'meta'));
+  const fixLabel='修正が含まれたバージョン：'+report.targetVersion;
+  const fix=element('p',fixLabel,'meta');
+  if(report.targetVersion&&(!currentConfirmation(report)||report.status==='checking'))line.append(fix);
   box.append(line);
   if(report.developerNote)box.append(element('p',report.developerNote,'developer-note'));
   const isAdmin=actor.role==='admin',canUpdate=isAdmin&&nextStatusNames[report.status],canConfirm=(actor.shared || actor.role==='tester'&&report.isOwn)&&report.status==='checking';
@@ -421,11 +424,11 @@ function renderWorkflow(report) {
     label.append(control);form.append(label);return control;
   }
   if(canUpdate) {
-    field('確認してほしいバージョン','targetVersion',report.targetVersion,{required:report.status==='fixed'});
+    field('修正が含まれたバージョン','targetVersion',report.targetVersion,{required:report.status==='fixed'});
     field('開発側からの連絡（任意）','developerNote',report.developerNote,{multiline:true,maxLength:4000});
   } else {
     const version=field('実際に確認したバージョン','version','',{required:true});
-    const target=element('strong','確認対象：'+report.targetVersion,'confirmation-target');
+    const target=element('strong',fixLabel,'confirmation-target');
     target.id='confirmation-target';version.setAttribute('aria-describedby',target.id);
     form.insertBefore(target,form.children[0]);
     const label=element('label','確認結果'),select=element('select');select.name='result';select.required=true;
@@ -435,14 +438,39 @@ function renderWorkflow(report) {
   }
   const label=canUpdate?nextStatusNames[report.status]:'確認結果を送る';
   const submit=element('button',label),close=element('button','閉じる','quiet');close.type='button';
-  form.append(submit,close);
+  form.append(submit);
+  let resetWarning=()=>{};
+  if(canConfirm) {
+    const warning=element('div',undefined,'version-warning'),message=element('p','','error-text');
+    const edit=element('button','版を訂正','quiet');
+    edit.type='button';const proceed=element('button','このまま送信');
+    message.setAttribute('role','alert');
+    warning.append(message,edit,proceed);warning.hidden=true;
+    form.append(warning);
+    resetWarning=()=>{warning.hidden=true;submit.hidden=false;message.textContent='';};
+    form.oninput=resetWarning;
+    edit.onclick=()=>{resetWarning();form.elements.version.focus();};
+    // Enter による通常の送信では警告を飛ばさない。入力し直したら新しい版で比較する。
+    form.onsubmit=event=>{
+      event.preventDefault();
+      const {version,result,note}=form.elements;
+      if(beforeFixVersion(version.value,report.targetVersion)&&
+          (event.submitter!==proceed||warning.hidden||warning.dataset.version!==version.value)) {
+        warning.dataset.version=version.value;
+        message.textContent=version.value.trim()+' は、修正が含まれた '+report.targetVersion+' より前の版です。';
+        submit.hidden=true;warning.hidden=false;edit.focus();return;
+      }
+      return send({version:version.value,result:result.value,note:note.value});
+    };
+  }
+  form.append(close);
   // 入力が要らない操作（受付済み・対応中）は、ボタン1回で進める。バージョンの指定や確認結果が要る操作は、入力欄を開く。
   const needsInput=canConfirm||report.status==='fixed';
   const main=element('button',canConfirm?'確認結果を入力する':needsInput?label+'…':label),more=needsInput?null:element('button','入力して進める','quiet');
   const actions=element('div',undefined,'workflow-actions');actions.append(...[main,more].filter(Boolean));line.append(actions);
   box.append(error,form);
   // 押したボタンを隠すため、開いたときは最初の入力欄へ、閉じたときはもとのボタンへ、フォーカスを移す。
-  const toggle=opened=>{form.hidden=!opened;main.hidden=opened;if(more)more.hidden=opened;(opened?form.elements[0]:main).focus();};
+  const toggle=opened=>{resetWarning();fix.hidden=opened;form.hidden=!opened;main.hidden=opened;if(more)more.hidden=opened;(opened?form.elements[0]:main).focus();};
   const controls=()=>[...form.elements,main,...(more?[more]:[])];
   async function send(input) {
     const current=actor,payload={...input,revision:report.revision,requestId};
@@ -484,7 +512,7 @@ function renderWorkflow(report) {
         if(detailReport.revision<result.report.revision)renderKnownDetail(result.report,false);
         const event=currentConfirmation(detailReport);
         const saved=event?.id===result.confirmationId?event:null;
-        const outcome=!saved?'':!saved.matchesTarget?' 対象と異なる版です。':saved.result==='unresolved'?' 「まだ起きる」を記録しました。':'';
+        const outcome=saved?.result==='unresolved'?' 「まだ起きる」を記録しました。':'';
         notice(confirmationSaved+outcome+(readError?' '+readError+' 「更新」で再確認してください。':''),Boolean(readError),classificationWarning());
         const state=$('#detail').querySelector('.status');
         state?.focus({preventScroll:true});
@@ -501,9 +529,9 @@ function renderWorkflow(report) {
   main.onclick=needsInput?()=>toggle(true):()=>send({targetVersion:report.targetVersion,developerNote:report.developerNote});
   if(more)more.onclick=()=>toggle(true);
   close.onclick=()=>toggle(false);
-  form.onsubmit=event=>{
+  if(canUpdate)form.onsubmit=event=>{
     event.preventDefault();
-    return send(canUpdate?{targetVersion:form.elements.targetVersion.value,developerNote:form.elements.developerNote.value}:{version:form.elements.version.value,result:form.elements.result.value,note:form.elements.note.value});
+    return send({targetVersion:form.elements.targetVersion.value,developerNote:form.elements.developerNote.value});
   };
   return box;
 }

@@ -412,7 +412,7 @@ export class BugStore {
   updateStatus(actor,id,input) {
     if(actor.role!=='admin')throw new BugError(403,'対応状況は管理者だけが更新できます。');
     this.validateAction(input);
-    if(typeof input.targetVersion!=='string'||input.targetVersion.length>200||typeof input.developerNote!=='string'||input.developerNote.length>4000)throw new BugError(400,'対象バージョンと開発側からの連絡を確認してください。');
+    if(typeof input.targetVersion!=='string'||input.targetVersion.length>200||typeof input.developerNote!=='string'||input.developerNote.length>4000)throw new BugError(400,'修正が含まれたバージョンと開発側からの連絡を確認してください。');
     const target=input.targetVersion.trim(),note=input.developerNote.trim();
     const fingerprint=digest(JSON.stringify(['status',input.revision,target,note]));
     return this.transaction(()=>{
@@ -421,7 +421,7 @@ export class BugStore {
       if(row.revision!==input.revision)throw new BugError(409,'報告が更新されています。「更新」で最新の状況を確認してください。');
       const next={received:'working',working:'fixed',fixed:'checking'}[row.status];
       if(!next)throw new BugError(409,'テスターからの確認結果を待ってください。');
-      if(next==='checking'&&!target)throw new BugError(400,'確認してほしいバージョンを入力してください。');
+      if(next==='checking'&&!target)throw new BugError(400,'修正が含まれたバージョンを入力してください。');
       const at=now();
       this.db.prepare('UPDATE reports SET status=?,target_version=?,developer_note=?,updated_at=?,revision=revision+1 WHERE id=?').run(next,target,note,at,id);
       this.db.prepare('INSERT INTO report_events(report_id,actor_id,kind,from_status,to_status,target_version,note,created_at,request_id,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,actor.id,'status',row.status,next,target,note,at,input.requestId,fingerprint);
@@ -438,9 +438,9 @@ export class BugStore {
       this.assertActive(actor);const row=this.reportRow(actor,id);
       const previous=this.previousEvent(actor,id,input,fingerprint);
       if(previous)return {report:this.getReport(actor,id),matchesTarget:Boolean(previous.matches_target),confirmationId:previous.id};
-      if(row.revision!==input.revision)throw new BugError(409,'報告が更新されています。「更新」で確認対象を読み直してください。');
+      if(row.revision!==input.revision)throw new BugError(409,'報告が更新されています。「更新」で最新の対応状況を確認してください。');
       if(row.status!=='checking')throw new BugError(409,'修正版の確認を依頼されている報告で送信してください。');
-      const matches=version===row.target_version,next=matches?(input.result==='resolved'?'complete':'working'):row.status,at=now();
+      const matches=version===row.target_version,next=input.result==='resolved'?'complete':'working',at=now();
       this.db.prepare('UPDATE reports SET status=?,updated_at=?,revision=revision+1 WHERE id=?').run(next,at,id);
       const result=this.db.prepare('INSERT INTO report_events(report_id,actor_id,kind,from_status,to_status,target_version,version,result,matches_target,note,created_at,request_id,request_hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(id,actor.id,'confirmation',row.status,next,row.target_version,version,input.result,Number(matches),note,at,input.requestId,fingerprint);
       return {report:this.getReport(actor,id),matchesTarget:matches,confirmationId:Number(result.lastInsertRowid)};

@@ -39,10 +39,18 @@ test('共通の利用者がキーなしで対応と確認を進め、確認待�
   const saved=(await answer.json()).report;assert.equal(saved.status,'complete');assert.equal(saved.history.at(-1).actorName,'共通の利用者');
 });
 
-test('older-version evidence stays waiting; unresolved returns to work and a new release can complete',async t=>{
+test('旧版で確認待ちのまま記録した結果は再送しても変わらず、新しい確認から判定を反映する',async t=>{
   const fx=await fixture(t);let report=await fx.checking();assert.equal(report.status,'checking');
-  const older=await fx.call('reports/'+report.id+'/confirmations',confirmation(report,{version:'v1'}),'a');assert.equal(older.status,200);
+  const route='reports/'+report.id+'/confirmations',input=confirmation(report,{version:'v1'});
+  const first=await(await fx.call(route,input,'a')).json();
+  // 旧版が保存した不一致の記録を再現する。要求の内容、キー、履歴IDは変えない。
+  fx.store.db.prepare("UPDATE report_events SET to_status='checking' WHERE id=?").run(first.confirmationId);
+  fx.store.db.prepare("UPDATE reports SET status='checking' WHERE id=?").run(report.id);
+  const original=(await(await fx.call('reports/'+report.id)).json()).report;
+  await fx.restart();
+  const older=await fx.call(route,input,'a');assert.equal(older.status,200);
   let result=await older.json();report=result.report;assert.equal(result.matchesTarget,false);assert.equal(report.status,'checking');
+  assert.equal(result.confirmationId,first.confirmationId);assert.deepEqual(report,original);
   const shared=(await(await fx.call('reports/'+report.id,undefined,'b')).json()).report;assert.equal(shared.isOwn,true);assert.deepEqual(shared.history,report.history);
   assert.equal(report.confirmations[0].targetVersion,'v2');assert.equal(report.confirmations[0].version,'v1');
   result=await(await fx.call('reports/'+report.id+'/confirmations',confirmation(report,{result:'unresolved'}),'a')).json();report=result.report;
@@ -54,6 +62,26 @@ test('older-version evidence stays waiting; unresolved returns to work and a new
   assert.equal(report.confirmations[1].targetVersion,'v2');assert.equal(report.confirmations[2].targetVersion,'v3');
   assert.equal((await fx.call('reports/'+report.id+'/status',fx.input(report))).status,409);
 });
+for(const [targetVersion,version] of [['v1.3','v1.3'],['v1.9','v1.10'],['QA-2','v1.5'],['v1.10','v1.9']]) {
+  test('修正が含まれた '+targetVersion+' と実際の '+version+' の一致とは独立して確認結果を反映する',async t=>{
+    const fx=await fixture(t);
+    for(const [result,status] of [['resolved','complete'],['unresolved','working']]) {
+      let report=await fx.create();report=await fx.advance(report);report=await fx.advance(report);
+      report=await fx.advance(report,{targetVersion});
+      const input=confirmation(report,{version:' '+version+' ',result}),route='reports/'+report.id+'/confirmations';
+      const response=await fx.call(route,input);assert.equal(response.status,200);
+      const saved=await response.json(),last=saved.report.history.at(-1);
+      assert.equal(saved.matchesTarget,version===targetVersion);assert.equal(last.matchesTarget,saved.matchesTarget);
+      assert.deepEqual([last.targetVersion,last.version,last.result,last.toStatus],[targetVersion,version,result,status]);
+      assert.equal(saved.report.status,status);assert.equal(saved.report.revision,report.revision+1);
+      assert.deepEqual(await(await fx.call(route,input)).json(),saved);
+      const listed=(await(await fx.call('reports')).json()).reports.find(row=>row.id===report.id);
+      assert.equal(listed.status,status);
+      assert.equal((await fx.call(route,confirmation(report,{version}))).status,409);
+    }
+  });
+}
+
 test('status and confirmation retries remain idempotent after success and restart',async t=>{
   const fx=await fixture(t);let report=await fx.create();const input=fx.input(report);
   const first=await fx.call('reports/'+report.id+'/status',input);report=(await first.json()).report;

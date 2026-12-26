@@ -19,9 +19,9 @@ test('経過の出来事は、見出しと日時・担当を1行にまとめ、�
   assert.deepEqual(view.threadEvents(history,time),[
     {kind:'status',lead:'対応中',meta:'T('+at+') · '+actorName,note:'送信キューを調べています。'},
     {kind:'status',lead:'修正済み・公開待ち',meta:'T('+at+') · '+actorName,note:''},
-    {kind:'status',lead:'テスター確認待ち',meta:'確認対象 S-2 · T('+at+') · '+actorName,note:'S-2で確認をお願いします。'},
-    {kind:'confirmation',lead:'確認結果：まだ起きる',meta:'S-2 · T('+at+') · '+actorName,note:''},
-    {kind:'confirmation',lead:'確認結果：直った',meta:'S-1 · 確認対象 S-2 と異なる · T('+at+') · '+actorName,note:'別の版で確認しました。'}
+    {kind:'status',lead:'テスター確認待ち',meta:'修正が含まれたバージョン：S-2 · T('+at+') · '+actorName,note:'S-2で確認をお願いします。'},
+    {kind:'confirmation',lead:'確認結果：まだ起きる',meta:'修正が含まれたバージョン：S-2 · 実際に確認したバージョン：S-2 · T('+at+') · '+actorName,note:''},
+    {kind:'confirmation',lead:'確認結果：直った',meta:'修正が含まれたバージョン：S-2 · 実際に確認したバージョン：S-1 · T('+at+') · '+actorName,note:'別の版で確認しました。'}
   ]);
   assert.deepEqual(view.threadEvents([],time),[]);
 });
@@ -268,8 +268,10 @@ test('作成中と結果未確認のカテゴリは別画面での変更を反�
 
 // 確認結果と後から届いた依頼を、詳細の上部では混ぜない。
 for(const [status,version,result,next,reason] of [
-  ['checking','1.5.0','resolved','次はテスターが QA-2 で確認し、結果を送信','1.5.0 で「直った」を記録しました。 確認対象と異なる版のため、確認は未完了です。'],
-  ['checking','1.5.0','unresolved','次はテスターが QA-2 で確認し、結果を送信','1.5.0 で「まだ起きる」を記録しました。 確認対象と異なる版のため、確認は未完了です。'],
+  ['checking','1.5.0','resolved','次はテスターが修正後の動作を確認し、結果を送信','1.5.0 で「直った」を記録しました。 当時は確認待ちのまま記録されました。'],
+  ['checking','1.5.0','unresolved','次はテスターが修正後の動作を確認し、結果を送信','1.5.0 で「まだ起きる」を記録しました。 当時は確認待ちのまま記録されました。'],
+  ['working','1.5.0','unresolved','次は開発側が再調査・修正','1.5.0 で「まだ起きる」を記録しました。'],
+  ['complete','1.5.0','resolved','','1.5.0 で「直った」を記録しました。'],
   ['working','QA-2','unresolved','次は開発側が再調査・修正','QA-2 で「まだ起きる」を記録しました。'],
   ['complete','QA-2','resolved','','QA-2 で「直った」を記録しました。']
 ])test('詳細を開くと'+version+'の'+(result==='resolved'?'解消':'未解消')+'について、'+view.statusNames[status]+'、残る操作、記録の順に読める',async()=>{
@@ -282,6 +284,8 @@ for(const [status,version,result,next,reason] of [
   assert.ok(box.children.indexOf(summary)<box.children.indexOf(box.querySelector('.thread')));
   assert.deepEqual(summary.children.map(item=>item.textContent),[next,reason].filter(Boolean));
   assert.equal(box.querySelector('.thread-list').children.length,history.length+1);
+  const [saved]=view.threadEvents([last],time);
+  assert.equal(saved.meta,'修正が含まれたバージョン：QA-2 · 実際に確認したバージョン：'+version+' · '+view.statusNames[status]+' · T('+at+') · '+actorName);
 });
 
 test('同じ版の再依頼、版の変更、対応状況の変更で過去の確認結果を現在の理由にしない',async()=>{
@@ -298,7 +302,7 @@ test('同じ版の再依頼、版の変更、対応状況の変更で過去の�
     await fx.show();
     const summary=fx.node('#detail').querySelector('.confirmation-summary');
     assert.doesNotMatch(fx.node('#notice').textContent,/保存しました/);
-    if(report.status==='checking')assert.deepEqual(summary.children.map(item=>item.textContent),['次はテスターが '+report.targetVersion+' で確認し、結果を送信']);
+    if(report.status==='checking')assert.deepEqual(summary.children.map(item=>item.textContent),['次はテスターが修正後の動作を確認し、結果を送信']);
     else assert.equal(summary,null);
   }
 });
@@ -313,7 +317,7 @@ test('再対応後の修正済み・公開待ちで開発側の公開と確認�
     const box=fx.node('#detail'),summary=box.querySelector('.confirmation-summary');
     assert.equal(box.querySelector('.status').textContent,'修正済み・公開待ち');
     assert.deepEqual(summary.children.map(item=>item.textContent),['次は開発側が公開し、テスターに確認を依頼']);
-    assert.equal(box.querySelector('.workflow-line').querySelector('.meta').textContent,'確認対象：QA-2');
+    assert.equal(box.querySelector('.workflow-line').querySelector('.meta').textContent,'修正が含まれたバージョン：QA-2');
     assert.equal(box.querySelector('.developer-note').textContent,fixed.note);
     assert.equal(box.querySelector('.thread-list').children.length,record.history.length);
     const action=box.querySelector('.workflow-actions');
@@ -323,9 +327,9 @@ test('再対応後の修正済み・公開待ちで開発側の公開と確認�
 });
 
 // 確認の送信中に手動更新や別の報告への移動があっても、保存応答を元の報告にだけ反映する。
-async function pendingConfirmation(version='S-2') {
+async function pendingConfirmation(version='S-2',status='complete') {
   const a=detail({status:'checking',history:history.slice(0,3)}),b=detail({...a,id:'r2',title:'別の報告'});
-  const matchesTarget=version===a.targetVersion,status=matchesTarget?'complete':'checking';
+  const matchesTarget=version===a.targetVersion;
   const event={...history[3],id:'c1',version,matchesTarget,result:'resolved',toStatus:status};
   const saved={...a,status,revision:4,history:[...a.history,event]};
   const {context,node}=fixture(a,{realRefresh:true}),post=Promise.withResolvers(),list=Promise.withResolvers();
@@ -397,7 +401,7 @@ test('保存応答より新しい確認依頼が表示済みなら一覧も詳�
   const fx=await pendingConfirmation();await fx.refresh({...fx.a,revision:5,targetVersion:'S-3'});
   fx.save();await fx.sent;
   assert.equal(fx.row(),'テスター確認待ち');assert.equal(fx.state(),'テスター確認待ち');
-  assert.match(fx.node('#detail').querySelector('.confirmation-summary').children[0].textContent,/S-3/);
+  assert.match(fx.node('#detail').querySelector('.confirmation-target').textContent,/S-3/);
   assert.equal(fx.notice(),'');
 });
 
@@ -425,7 +429,8 @@ test('保存前に同じ行を選び直して読み始めた詳細が保存後�
 });
 
 test('別のタブで確認完了になり詳細の再取得だけ失敗したら、一覧の状況と取得失敗を示し、古い未完了を出さない',async()=>{
-  const fx=await pendingConfirmation('S-1');
+  // 旧版が別の版で確認待ちのまま保存したときの遅延応答も扱う。
+  const fx=await pendingConfirmation('S-1','checking');
   const done={...fx.saved.history.at(-1),id:'c2',version:'S-2',matchesTarget:true,toStatus:'complete'};
   const latest={...fx.saved,status:'complete',revision:5,history:[...fx.saved.history,done]};
   fx.failDetail();fx.save(true);

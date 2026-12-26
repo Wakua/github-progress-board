@@ -154,7 +154,8 @@ attachmentはID、名前、容量、種類、SHA-256、保存状態を持つ。
 
 ## 対応状況と確認
 
-更新の順序と、対象版による状態の変更は[確認の仕様](bug-reporting.md#修正後の確認)に従う。両方のPOSTは、次の共通フィールドを使う。
+対応状況を更新する順序、テスターの判定の反映、以前の確認結果の扱いは[修正後の確認](bug-reporting.md#修正後の確認)に従う。
+両方のPOSTは、次の共通フィールドを使う。
 
 | フィールド | 内容 |
 | --- | --- |
@@ -162,13 +163,17 @@ attachmentはID、名前、容量、種類、SHA-256、保存状態を持つ。
 | requestId | 同じ要求の再送に使うキー。形式は報告のJSONと同じ |
 
 POST reports/:reportId/statusはtargetVersionとdeveloperNoteを文字列で送る。
-targetVersionは確認対象の版で、確認待ちへ進めるときに必須である。
+targetVersionは修正が含まれたバージョンで、テスター確認待ちへ進めるときに必須である。
 developerNoteは開発側からの連絡で、任意の場合は空文字を使う。
 成功時は200と {report: ...} を返す。
 
 POST reports/:reportId/confirmationsはversion、result、noteを送る。
-versionは実際に確認した版で必須、resultはresolved（直った）かunresolved（まだ起きる）、noteは任意の確認内容である。
+versionは実際に確認したバージョンで必須、noteは任意の確認内容である。
+resultはresolved（直った）かunresolved（まだ起きる）を指定する。
+report.statusはreceived（受付済み）、working（対応中）、fixed（修正済み・公開待ち）、checking（テスター確認待ち）、complete（確認完了）のいずれかである。
 成功時は200と {report: ..., matchesTarget: 真偽値, confirmationId: 履歴ID} を返す。
+matchesTargetは、前後の空白を除いたtargetVersionとversionの文字列が一致するときだけ真になる。
+たとえば v1.10 と 1.10 では偽になる。
 
 targetVersionとversionの長さは、報告のreportedVersionと同じ上限である。developerNoteとnoteは4,000文字以内とする。文字列の前後の空白は保存前に除く。
 
