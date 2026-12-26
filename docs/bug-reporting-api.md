@@ -154,7 +154,7 @@ attachmentはID、名前、容量、種類、SHA-256、保存状態を持つ。
 
 ## 対応状況と確認
 
-更新の順序と、テスターの判定による対応状況の変更は[確認の仕様](bug-reporting.md#修正後の確認)に従う。
+対応状況を更新する順序、テスターの判定の反映、以前の確認結果の扱いは[修正後の確認](bug-reporting.md#修正後の確認)に従う。
 両方のPOSTは、次の共通フィールドを使う。
 
 | フィールド | 内容 |
@@ -169,18 +169,16 @@ developerNoteは開発側からの連絡で、任意の場合は空文字を使�
 
 POST reports/:reportId/confirmationsはversion、result、noteを送る。
 versionは実際に確認したバージョンで必須、noteは任意の確認内容である。
-新規の確認では、resultがresolved（直った）ならcomplete（確認完了）、unresolved（まだ起きる）ならworking（対応中）に進む。
-版が異なる場合や新旧を判断できない場合も同じ規則を使う。
+resultはresolved（直った）かunresolved（まだ起きる）を指定する。
+report.statusはreceived（受付済み）、working（対応中）、fixed（修正済み・公開待ち）、checking（テスター確認待ち）、complete（確認完了）のいずれかである。
 成功時は200と {report: ..., matchesTarget: 真偽値, confirmationId: 履歴ID} を返す。
 matchesTargetは、前後の空白を除いたtargetVersionとversionの文字列が一致するときだけ真になる。
-たとえば v1.10 と 1.10 は、画面で古い版として注意を出さない場合でも偽になる。
-この値は対応状況の決定には使わない。
+たとえば v1.10 と 1.10 では偽になる。
 
 targetVersionとversionの長さは、報告のreportedVersionと同じ上限である。developerNoteとnoteは4,000文字以内とする。文字列の前後の空白は保存前に除く。
 
 同じ利用者が同じ報告に同じrequestIdと内容を再送すると、元の更新を再実行せずに現在の報告を返す。
 確認のmatchesTargetとconfirmationIdは元の結果を返す。
-以前の仕組みでテスター確認待ちのまま保存した確認結果も、再送で対応状況を変えない。
 同じキーで内容を変えると409になる。
 異なる要求の更新番号が古い場合も409を返す。
 保存失敗時は[対応状況と履歴の保存条件](bug-reporting.md#修正後の確認)に従う。
