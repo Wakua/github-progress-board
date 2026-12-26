@@ -74,18 +74,25 @@ function singleReleaseGroups(model, milestone) {
 // UI selections are scoped to the local project and this session, never written to a snapshot.
 export function createReleaseGantt(root) {
   const selections = new Map();
-  let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '', statusGantt;
+  let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '', statusGantt, visibleStatus;
   const destroy = () => { controller?.destroy(); controller = null; };
   function draw() {
     const selection = selections.get(projectId);
     const existingStatus = root.querySelector('.sg-scroll');
-    if(existingStatus) selection.status.scroll = existingStatus.scrollLeft;
+    if(visibleStatus && existingStatus) visibleStatus.scroll = existingStatus.scrollLeft;
     const showingStatus = statusGantt && !selection.status.detailed;
+    if(showingStatus && existingStatus && visibleStatus===selection.status){
+      root.querySelector('[data-local-github]').innerHTML = typeof status==='function' ? status(true) : status;
+      renderStatusGantt(root,statusGantt.config,statusGantt.snapshots,selection.baseDate,selection.status);
+      return;
+    }
+    visibleStatus = null;
     const view = selection.overview ? 'plan' : selection.release;
     const previous = mountedRelease === view ? controller?.capture() : null;
     destroy();
 
-    root.innerHTML = '<div data-local-github>' + (typeof status === 'function' ? status() : status) + '</div>';
+    root.innerHTML = '<div data-local-github'+(showingStatus?' data-status-gantt-sources':'')+'>' +
+      (typeof status === 'function' ? status(Boolean(showingStatus)) : status) + '</div>';
     if (statusGantt) {
       root.insertAdjacentHTML('beforeend','<div class="status-gantt-switch" role="group" aria-label="リリースの表示">'+
         '<button class="button" type="button" data-status-view="overview" aria-pressed="'+Boolean(showingStatus)+'">開発とテスト</button>'+
@@ -99,6 +106,7 @@ export function createReleaseGantt(root) {
       };
       if (showingStatus) {
         renderStatusGantt(root,statusGantt.config,statusGantt.snapshots,selection.baseDate,selection.status);
+        visibleStatus=selection.status;
         return;
       }
     }
@@ -217,7 +225,7 @@ export function createReleaseGantt(root) {
       const nextKey = JSON.stringify([nextProjectId,date,nextSnapshot,nextStatusGantt]);
       if (projectId !== nextProjectId) { destroy(); lastKey = ''; }
       snapshot = nextSnapshot; projectId = nextProjectId; status = localStatus; statusGantt = nextStatusGantt;
-      if(!selections.has(projectId)) selections.set(projectId,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date,status:{detailed:false,expanded:new Set(),scroll:0}});
+      if(!selections.has(projectId)) selections.set(projectId,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date,status:{detailed:false,expanded:new Set(),scroll:null}});
       selections.get(projectId).baseDate = date;
       if(nextKey !== lastKey) {
         const releaseFocus = root.contains(document.activeElement) && document.activeElement.dataset.release;

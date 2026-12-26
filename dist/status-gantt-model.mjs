@@ -1,7 +1,8 @@
 import { githubPlan } from './github-planning.mjs';
 import { todayInTokyo } from './engine.mjs';
 import { addDays, isoDate, parseDate } from './gantt-axis.mjs';
-import { capacityLimit, sumEstimates } from './capacity.mjs';
+import { capacityLimit } from './capacity.mjs';
+import { scheduleIterationRange } from './github-schedule-input.mjs';
 import { decimalMath } from './milestone-schedule-math.mjs';
 
 const key = value => String(value ?? '').toLowerCase();
@@ -22,16 +23,19 @@ function stateOf(task, project, config) {
   return project?.status ? 'todo' : 'unknown';
 }
 
-function summarize(tasks) {
+function summarize(tasks, math) {
   const counts = Object.fromEntries(statusKeys.map(state => [state,0]));
-  const points = Object.fromEntries(statusKeys.map(state => [state,0]));
+  const exactPoints = Object.fromEntries(statusKeys.map(state => [state,0n]));
+  let missing = 0;
   for (const task of tasks) {
     counts[task.state]++;
-    points[task.state] += task.points ?? 0;
+    if (task.points === null) missing++;
+    else exactPoints[task.state] += math.exact(task.points);
   }
-  const total = sumEstimates(tasks.map(task => task.points));
-  return { counts, points, total:total.knownPoints, missing:total.missingEstimates,
-    percent:!total.missingEstimates && total.knownPoints > 0 ? Math.round(100 * points.done / total.knownPoints) : null };
+  const total = Object.values(exactPoints).reduce((sum,points)=>sum+points,0n);
+  const points = Object.fromEntries(statusKeys.map(state=>[state,math.number(exactPoints[state])]));
+  const percent = !missing && total > 0n ? Number((200n * exactPoints.done + total) / (2n * total)) : null;
+  return { counts, points, total:math.number(total), missing, percent };
 }
 
 function addWorkdays(today, count) {
@@ -48,10 +52,9 @@ function addWorkdays(today, count) {
   return validDay(end) ? end : null;
 }
 
-function forecast(tasks, totals, today) {
+function forecast(tasks, totals, today, math) {
   const beginning = isoDate(addDays(parseDate(today),-13));
   const recent = tasks.filter(task => task.state === 'done' && task.closed && beginning <= task.closed && task.closed <= today);
-  const math = decimalMath(tasks.map(task=>task.points));
   const sum = records => records.reduce((total,task)=>total+math.exact(task.points ?? 0),0n);
   const completed = sum(recent);
   const remaining = sum(tasks.filter(task=>task.state!=='done'));
@@ -63,13 +66,23 @@ function forecast(tasks, totals, today) {
   return { count:recent.length, rate, predicted };
 }
 
-export function buildStatusGantt(config, snapshots, today) {
+export function statusGanttRepositoryUrls(config) {
+  return [...new Set([...config.rows.flatMap(row=>[row.milestoneUrl,...row.testIssueUrls]),
+    ...(config.unassignedTestIssueUrls ?? [])].map(repository))];
+}
+
+export function statusGanttSnapshotsByRepository(snapshots) {
   const sources = new Map();
   for (const snapshot of snapshots) {
     if (!snapshot?.repositoryUrl) continue;
     const repo = key(snapshot.repositoryUrl);
     if (!sources.has(repo) || sources.get(repo).fetchedAt < snapshot.fetchedAt) sources.set(repo,snapshot);
   }
+  return sources;
+}
+
+export function buildStatusGantt(config, snapshots, today) {
+  const sources=statusGanttSnapshotsByRepository(snapshots);
   const plans = new Map([...sources].map(([repo,snapshot]) => [repo,githubPlan(snapshot)]));
 
   function testTask(url) {
@@ -77,14 +90,15 @@ export function buildStatusGantt(config, snapshots, today) {
     const task = plans.get(repo)?.issues.find(issue=>key(issue.item.url)===key(url));
     if (!task) return {url,title:url.slice(url.lastIndexOf('/')+1),unavailable:true};
     const project = pickProject(task,config.testProjectUrl);
-    const schedule = sources.get(repo)?.planning.schedule?.issues.find(issue=>key(issue.key)===key(url))?.projects.find(entry=>entry.id===project?.id);
-    const range = schedule?.iteration?.problem === null ? schedule.iteration.value : null;
+    const schedule = sources.get(repo).planning.schedule;
+    const fields = schedule?.issues.find(issue=>key(issue.key)===key(url))?.projects.find(entry=>entry.id===project?.id);
+    const range = schedule ? fields?.iteration?.problem === null ? fields.iteration.value : null : scheduleIterationRange(project?.iteration);
     const start = validDay(range?.startDate) && validDay(range?.endDate) && range.startDate <= range.endDate ? range.startDate : null;
     const end = start ? range.endDate : null;
-    const value = schedule?.workProgressPercent?.problem === null ? schedule.workProgressPercent.value : null;
+    const value = fields?.workProgressPercent?.problem === null ? fields.workProgressPercent.value : null;
     const progress = Number.isInteger(value) && value>=0 && value<=100 ? value : null;
     const state = stateOf(task,project,config);
-    const point = start && progress===100 && positivePoints(schedule?.estimatePoints?.value)!==null && state!=='done' && state!=='cancelled';
+    const point = start && progress===100 && positivePoints(fields?.estimatePoints?.value)!==null && state!=='done' && state!=='cancelled';
     return {url,title:task.item.title,number:task.number,start,end:point ? start : end,deadline:end,progress,point,
       active:state==='active',overdue:state!=='done' && state!=='cancelled' && Boolean(end && end<today)};
   }
@@ -101,10 +115,11 @@ export function buildStatusGantt(config, snapshots, today) {
       const priority=priorityFetched && config.priorities.includes(project.statusGanttPriority) ? project.statusGanttPriority : null;
       return [{state,priority,priorityFetched,points:positivePoints(project?.estimatePoints),closed:dateInTokyo(task.item.closedAt)}];
     });
-    const totals=summarize(tasks);
-    const priorities=[...config.priorities,null].map(priority=>({priority,...summarize(tasks.filter(task=>task.priority===priority))}));
+    const math=decimalMath(tasks.map(task=>task.points));
+    const totals=summarize(tasks,math);
+    const priorities=[...config.priorities,null].map(priority=>({priority,...summarize(tasks.filter(task=>task.priority===priority),math)}));
     return {url:release.url,title:release.title,start:dateInTokyo(release.createdAt),due:release.dueOn?.slice(0,10) ?? null,tests,
-      ...totals,priorities,priorityMissing:tasks.filter(task=>!task.priorityFetched).length,forecast:forecast(tasks,totals,today)};
+      ...totals,priorities,priorityMissing:tasks.filter(task=>!task.priorityFetched).length,forecast:forecast(tasks,totals,today,math)};
   });
   return {today,rows,unassigned:(config.unassignedTestIssueUrls ?? []).map(testTask)};
 }

@@ -7,6 +7,7 @@ import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, upda
 import { MAX_IMPORT_BYTES, parseSnapshotImport, repositoryKey, snapshotAge, githubStateLabel, approvalQueue, approvalState, projectApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { createLocalGithubClient, applyRefreshedSnapshot, getStatusGanttConfig, localRepositoryKey, isLocalRuntime, REFRESH_INTERVAL_MS } from './local-github.mjs';
 import { createCloudWorkspaceStore, MAX_CLOUD_BYTES } from './cloud-workspace.mjs';
+import { statusGanttRepositoryUrls, statusGanttSnapshotsByRepository } from './status-gantt-model.mjs';
 import { planPreparedEstimates, applyPreparedEstimates, isProvisionalEstimate } from './estimate-proposals.mjs';
 import { registerProgressTools } from './progress-tools.mjs';
 import { workloadChipClass, workloadChipTitle, workloadChipLabel, workloadFigures, workloadLimitMarkup } from './workload-view.mjs';
@@ -205,19 +206,36 @@ function snapshotAgeMarkup(snapshot) {
   const age = snapshotAge(snapshot);
   return `<span class="snapshot-age ${age.stale ? 'stale' : ''}" data-fetched-at="${escape(snapshot.fetchedAt)}">${escape(age.label)}</span>`;
 }
-function localGithubMarkup(project) {
+function localGithubMarkup(project, scopeRepository = false) {
   const key = localRepositoryKey(project.repositoryUrl);
-  if (!key) return '';
+  if (!key && !scopeRepository) return '';
   const status = localGithub.state(key);
   if (!status.available) return '';
   const text = status.phase === 'loading' ? 'GitHubを取得中…' : status.message || (status.phase === 'updated' ? '自動更新済み。' : '登録済みrepositoryを自動更新します。');
   // 1画面目に作業が入るよう、取得の状態と再取得を1行にまとめる。
-  return `<p class="footnote local-github-line" role="status">${escape(text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
+  const scope = scopeRepository && key ? '選択中の取得先 '+key.slice(19)+' · ' : '';
+  return `<p class="footnote local-github-line" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
+}
+function statusGanttGithubMarkup(project) {
+  const config = getStatusGanttConfig();
+  if (!config) return localGithubMarkup(project);
+  const sources=statusGanttSnapshotsByRepository(workspace.projects.map(entry=>entry.githubSnapshot));
+  const notices=statusGanttRepositoryUrls(config).flatMap(repo=>{
+    const snapshot=sources.get(repo);
+    const failed=localGithub.state(localRepositoryKey(repo)).phase==='error';
+    const age=snapshot ? snapshotAge(snapshot) : null;
+    const detail=failed?'取得失敗':!age?'未取得':age.stale?age.label:null;
+    if (!detail) return [];
+    const timestamp=snapshot?' · 最終取得 '+utcTime(snapshot.fetchedAt):'';
+    return ['<p class="footnote sg-source-notice" role="status">'+escape(repo.slice(19)+' · '+detail+timestamp)+'</p>'];
+  });
+  return localGithubMarkup(project,true)+notices.join('');
 }
 function renderLocalGithubStatus() {
   const elements = document.querySelectorAll('[data-local-github]');
   const project = workspace?.selectedProjectId && workspace.projects.find(project => project.id === workspace.selectedProjectId);
-  if (project) for (const element of elements) element.innerHTML = localGithubMarkup(project);
+  if (project) for (const element of elements) element.innerHTML = element.hasAttribute('data-status-gantt-sources') ?
+    statusGanttGithubMarkup(project) : localGithubMarkup(project);
 }
 function renderGithubSnapshot(project) {
   const snapshot = project.githubSnapshot;
@@ -354,7 +372,7 @@ function renderViewTabs(project) {
   $('#iterations-panel').hidden = viewTab !== 'iterations';
   $('#attention-panel').hidden = viewTab !== 'attention';
   $('#release-panel').hidden = viewTab !== 'release';
-  releaseGantt.update(project.githubSnapshot, project.id, viewTab === 'release', () => localGithubMarkup(project), config &&
+  releaseGantt.update(project.githubSnapshot, project.id, viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
     {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)});
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');

@@ -25,6 +25,17 @@ test('予測日は十進数の境界を超えず平日を加える',()=>{
   }
 });
 
+test('開発と優先度別の12.5%を13%に丸める',()=>{
+  const [snapshot]=statusGanttSnapshots();
+  for(const [index,task] of snapshot.planning.issues.slice(0,40).entries()){
+    const project=task.projects[0];
+    project.statusGanttPriority='P0';
+    project.estimatePoints=index<10?.1:index===39?1.2:.2;
+  }
+  const [row]=buildStatusGantt(firstConfig,[snapshot],today).rows;
+  assert.deepEqual([row.points.done,row.total,row.percent,row.priorities[0].percent],[1,8,13,13]);
+});
+
 test('Estimate不足時は開発完了率と優先度別の率を未確定にする',()=>{
   const snapshot=decimalInput(null);
   for(const issue of snapshot.planning.issues.slice(0,3))issue.projects[0].estimatePoints=1;
@@ -80,4 +91,21 @@ test('設定されたテストの期間、0日、期限超過、未割当を読�
   assert.deepEqual(result.unassigned.map(task=>[task.number,task.progress,task.overdue]),[[17,60,true],[18,0,true]]);
   const active=result.rows[2].tests[0];
   assert.deepEqual([active.active,active.progress,active.overdue],[true,30,false]);
+});
+
+test('旧形式のテストでは指定ProjectのIterationだけを使い、進捗率は未取得を保つ',()=>{
+  const snapshots=statusGanttSnapshots();
+  const [,testing]=snapshots;
+  const schedule=testing.planning.schedule;
+  delete testing.planning.schedule;
+  const pending=()=>buildStatusGantt(statusGanttConfig,snapshots,today).unassigned[0];
+  const values=task=>[task.start,task.end,task.progress,task.overdue];
+  assert.deepEqual(values(pending()),['2026-11-10','2026-11-21',null,true]);
+  testing.planning.schedule=schedule;
+  const issue=schedule.issues.find(record=>record.key.endsWith('/17'));
+  issue.projects[0].iteration={value:null,problem:'failed'};
+  assert.deepEqual(values(pending()),[null,null,60,false]);
+  delete testing.planning.schedule;
+  testing.planning.issues.find(record=>record.number===17).projects[0].url='https://github.com/users/example/projects/99';
+  assert.deepEqual(values(pending()),[null,null,null,false]);
 });

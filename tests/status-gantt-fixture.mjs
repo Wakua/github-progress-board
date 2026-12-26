@@ -28,15 +28,15 @@ export const statusGanttConfig={
 const ref=value=>({value,problem:null});
 const links=keys=>({keys,complete:true,problem:null,totalCount:keys.length});
 const template=ganttSnapshot();
-function snapshot(repo) {
-  return {schemaVersion:1,source:'github',repositoryUrl:repo,fetchedAt:date(today),
+function snapshot(repo, fetchedAt=date(today)) {
+  return {schemaVersion:1,source:'github',repositoryUrl:repo,fetchedAt,
     sources:JSON.parse(JSON.stringify(template.sources).replaceAll('example/gantt-sample',repo.slice(19))),
     items:[],planning:{issues:[],milestones:[],sources:JSON.parse(JSON.stringify(template.planning.sources).replaceAll('example/gantt-sample',repo.slice(19)))}};
 }
 const fields=project=>Object.fromEntries(Object.entries(SCHEDULE_FIELDS).map(([field,name])=>[field,{id:project.id+'-'+field,name}]));
 
 function add(snapshot, {number,title,project,milestoneNumber=null,status='準備',estimatePoints=1,progress=0,closedAt=null,notPlanned=false,priority=null,blockedBy=[],range}) {
-  const url=issue(snapshot.repositoryUrl,number), updatedAt=date(today), state=closedAt?'closed':'open';
+  const url=issue(snapshot.repositoryUrl,number), updatedAt=snapshot.fetchedAt, state=closedAt?'closed':'open';
   snapshot.items.push({kind:'issue',number,url,title,state,updatedAt,closedAt:closedAt?date(closedAt):null,estimatePoints:null,deadline:null,
     ...(closedAt?{notPlanned}:{}),acceptancePending:false,acceptanceReleaseUrl:null});
   const iteration=range?{id:'iteration-'+range[0]+'-'+range[1],title:'予定',startDate:range[0],
@@ -52,21 +52,24 @@ function add(snapshot, {number,title,project,milestoneNumber=null,status='準備
   }
 }
 
-export function statusGanttSnapshots({latePoint=false} = {}) {
-  const development=snapshot(developmentRepo), testing=snapshot(testingRepo);
+export function statusGanttSnapshots({latePoint=false,longAxis=null,staleTesting=false} = {}) {
+  const development=snapshot(developmentRepo);
+  const testing=snapshot(testingRepo,staleTesting?'2026-12-13T03:00:00Z':date(today));
   for(const [number,title,start,due,total,done,recent,active,review] of releases){
     development.planning.milestones.push({number,url:milestone(number),title,description:null,state:'open',
       createdAt:date(start),dueOn:date(due),updatedAt:date(today),closedAt:null});
     const blocker={number:number*100+total,url:issue(developmentRepo,number*100+total),title:title+' 準備',state:'open',spec:false};
     for(let index=0;index<total;index++){
       const closed=index<done, priority=['P0','P1','P2','低'][index%4];
-      const status=closed?'Done':index<done+review?'レビュー中':index<done+review+active?'進行中':'準備';
+      const status=number===4 && index===37?null:closed?'Done':index<done+review?'レビュー中':index<done+review+active?'進行中':'準備';
       add(development,{number:number*100+index+1,title:title+' 作業 '+String(index+1),project:devProject,milestoneNumber:number,status,
         estimatePoints:number===4 && index===total-2 ? null : [2,1,1.5,3][index%4],
         closedAt:closed?(index<recent?'2026-12-11':'2026-11-25'):null,priority,
         blockedBy:index===done+review+active && index+1<total ? [blocker]:[]});
     }
   }
+  if(longAxis==='history')development.planning.milestones[0].createdAt=date('2025-01-01');
+  if(longAxis==='forecast')development.planning.issues.find(task=>task.number===140).projects[0].estimatePoints=900;
   testing.planning.schedule={schemaVersion:1,sourceUrl:'https://api.github.com/graphql',issues:[]};
   const tests=[
     [11,'ビルドを受け取る','準備',100,'2026-12-28','2026-12-28'],
