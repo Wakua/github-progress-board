@@ -5,7 +5,7 @@ import { attentionPanelMarkup, attentionCount, attentionReasons, manualEndedOn, 
 import { findTask, findGoal, findParentIssue, issueChildren, issuePath, issueProgress, iterationTiming, taskTiming, periodGoalDeadline, currentIterations, iterationWork, groupTasksByGoal, iterationWorkload, workloadForTasks, taskOwner, setOwner, overdueTasks, setIteration, blockers, blockingTasks, statusLabel, orderedTasks, goalProgress, criteriaProgress, nextWork, descendants, directSuccessors, transition, setCriterion, setWait, setEstimate, reorder, resolveDecision, myWork, todayInTokyo } from './engine.mjs';
 import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, projectsForRepository, sharedApprovalSetting, setNextAction } from './workspace.mjs';
 import { MAX_IMPORT_BYTES, parseSnapshotImport, repositoryKey, snapshotAge, githubStateLabel, approvalQueue, approvalState, projectApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
-import { createLocalGithubClient, applyRefreshedSnapshot, localRepositoryKey, isLocalRuntime, REFRESH_INTERVAL_MS } from './local-github.mjs';
+import { createLocalGithubClient, applyRefreshedSnapshot, getStatusGanttConfig, localRepositoryKey, isLocalRuntime, REFRESH_INTERVAL_MS } from './local-github.mjs';
 import { createCloudWorkspaceStore, MAX_CLOUD_BYTES } from './cloud-workspace.mjs';
 import { planPreparedEstimates, applyPreparedEstimates, isProvisionalEstimate } from './estimate-proposals.mjs';
 import { registerProgressTools } from './progress-tools.mjs';
@@ -342,7 +342,8 @@ function renderAttention(project) {
 }
 const releaseGantt = createReleaseGantt($('#release-panel'));
 function renderViewTabs(project) {
-  const hasRelease = !!githubPlan(project.githubSnapshot);
+  const config = getStatusGanttConfig();
+  const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
   $('#tab-release').hidden = !hasRelease;
   if (!hasRelease && viewTab === 'release') viewTab = 'my-work';
   for (const tab of document.querySelectorAll('.view-tab')) {
@@ -353,7 +354,8 @@ function renderViewTabs(project) {
   $('#iterations-panel').hidden = viewTab !== 'iterations';
   $('#attention-panel').hidden = viewTab !== 'attention';
   $('#release-panel').hidden = viewTab !== 'release';
-  releaseGantt.update(hasRelease ? project.githubSnapshot : null, project.id, viewTab === 'release', () => localGithubMarkup(project));
+  releaseGantt.update(project.githubSnapshot, project.id, viewTab === 'release', () => localGithubMarkup(project), config &&
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)});
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);

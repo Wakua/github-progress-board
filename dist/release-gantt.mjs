@@ -10,6 +10,7 @@ import { releaseTaskCounts } from './release-task-counts.mjs';
 import { itemButton } from './github-planning-view.mjs';
 import { releaseSummaries } from './release.mjs';
 import { todayInTokyo } from './engine.mjs';
+import { renderStatusGantt } from './status-gantt-view.mjs';
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 
 function taskCountsMarkup(release, acceptance, expanded) {
@@ -73,15 +74,34 @@ function singleReleaseGroups(model, milestone) {
 // UI selections are scoped to the local project and this session, never written to a snapshot.
 export function createReleaseGantt(root) {
   const selections = new Map();
-  let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '';
+  let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '', statusGantt;
   const destroy = () => { controller?.destroy(); controller = null; };
   function draw() {
     const selection = selections.get(projectId);
+    const existingStatus = root.querySelector('.sg-scroll');
+    if(existingStatus) selection.status.scroll = existingStatus.scrollLeft;
+    const showingStatus = statusGantt && !selection.status.detailed;
     const view = selection.overview ? 'plan' : selection.release;
     const previous = mountedRelease === view ? controller?.capture() : null;
     destroy();
 
     root.innerHTML = '<div data-local-github>' + (typeof status === 'function' ? status() : status) + '</div>';
+    if (statusGantt) {
+      root.insertAdjacentHTML('beforeend','<div class="status-gantt-switch" role="group" aria-label="リリースの表示">'+
+        '<button class="button" type="button" data-status-view="overview" aria-pressed="'+Boolean(showingStatus)+'">開発とテスト</button>'+
+        '<button class="button" type="button" data-status-view="details" aria-pressed="'+!showingStatus+'">リリース一覧・詳細ガント</button></div>');
+      root.querySelector('.status-gantt-switch').onclick = event=>{
+        const button = event.target.closest('[data-status-view]');
+        if(!button || button.getAttribute('aria-pressed')==='true') return;
+        selection.status.detailed = button.dataset.statusView==='details';
+        draw();
+        root.querySelector('.status-gantt-switch [aria-pressed=true]').focus();
+      };
+      if (showingStatus) {
+        renderStatusGantt(root,statusGantt.config,statusGantt.snapshots,selection.baseDate,selection.status);
+        return;
+      }
+    }
     if (!snapshot?.planning) { root.insertAdjacentHTML('beforeend','<p class="empty-message">GitHubの計画情報は未取得です。</p>'); return; }
     const plan = githubPlan(snapshot);
     const milestones = plan.releases;
@@ -191,13 +211,13 @@ export function createReleaseGantt(root) {
     if (previous) controller.restore(previous);
   }
   return {
-    update(nextSnapshot, nextProjectId, visible, localStatus = '') {
+    update(nextSnapshot, nextProjectId, visible, localStatus = '', nextStatusGantt = null) {
       if (!visible) { destroy(); lastKey=''; return; }
       const date = todayInTokyo();
-      const nextKey = JSON.stringify([nextProjectId,date,nextSnapshot]);
+      const nextKey = JSON.stringify([nextProjectId,date,nextSnapshot,nextStatusGantt]);
       if (projectId !== nextProjectId) { destroy(); lastKey = ''; }
-      snapshot = nextSnapshot; projectId = nextProjectId; status = localStatus;
-      if(!selections.has(projectId)) selections.set(projectId,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date});
+      snapshot = nextSnapshot; projectId = nextProjectId; status = localStatus; statusGantt = nextStatusGantt;
+      if(!selections.has(projectId)) selections.set(projectId,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date,status:{detailed:false,expanded:new Set(),scroll:0}});
       selections.get(projectId).baseDate = date;
       if(nextKey !== lastKey) {
         const releaseFocus = root.contains(document.activeElement) && document.activeElement.dataset.release;
