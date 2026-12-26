@@ -198,7 +198,9 @@ async function openReport(id,move=true) {
   if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(null,'',url);}
   renderDetail(report,move);
 }
+let detailReport=null;
 function renderDetail(report,move) {
+  detailReport=report;
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
   const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
@@ -336,19 +338,22 @@ function openBodyForm(report,mode) {
       busy(false);(compare.hidden?text:compare).focus();return;
     }
     dialog.close();busy(false);
-    // 本文だけ変わったときは、対応状況や添付の未送信入力を残す。
-    if(updated.revision===report.revision+1&&selected===report.id) {
+    if(selected!==report.id)return;
+    // 別画面の編集も含め、更新番号の増分がすべて本文の変更なら未送信の入力欄を残す。
+    const changes=updated.revision-report.revision;
+    if(changes===1||changes===updated.bodyChangeCount-report.bodyChangeCount) {
+      updateRegistration(updated);
       Object.assign(report,updated);
       $('#detail h2').textContent=report.title;
       $('#detail .report-body').textContent=report.body;
       $('#detail .body-actions').replaceWith(bodyActions(report));
-    } else if(selected===report.id)renderDetail(updated,false);
-    else return;
+    } else renderDetail(updated,false);
     const trigger=$('#body-'+mode);
     trigger.focus();trigger.scrollIntoView({block:'center'});
     const message=append?'追記を保存しました。':'報告文を保存しました。';
     try {
       await reload(await api('reports'),{deferRolesNotice:true});
+      updateRegistration(reports.find(item=>item.id===selected));
       notice(message,false,classificationWarning());
     } catch(failure) {notice(message+' '+readFailure('報告一覧',failure.message),true);}
     scheduleStatusRefresh();
@@ -485,11 +490,20 @@ function renderFormCategories() {
   holder.replaceChildren(...(boxes?[boxes]:[]));
   $('#report-categories').hidden=!boxes;
 }
-// 詳細のカテゴリの欄に出している、登録の状態。状態が変わったときだけ描き直し、選んでいる途中の欄を消さない。
-let categoryShown=null;
+// 登録状態が切り替わったときだけカテゴリ欄を描き直し、選んでいる途中の欄を残す。
+// 一覧の自動取得では詳細の更新番号を進めない。カテゴリの保存は、詳細で確認した版に対して行う。
+function updateRegistration(summary) {
+  if(!summary||summary.id!==selected||detailReport?.id!==summary.id)return;
+  // 既存のIssueとの照合後に入力した確認も、登録情報が同じなら残す。
+  if(JSON.stringify(detailReport.github)===JSON.stringify(summary.github))return;
+  const changed=detailReport.github.state!==summary.github.state;
+  detailReport.github=summary.github;
+  $('#github-status').replaceChildren(renderGitHub(detailReport));
+  if(changed)fillCategories($('#category-status'),detailReport);
+}
 // 登録前の報告のカテゴリ。登録待ちと登録失敗は選び直せる。作成中と結果未確認は、選んだカテゴリだけを示す。登録後はGitHubのタグが元なので、欄を出さない。
 function fillCategories(holder,report) {
-  categoryShown=report.github.state;holder.replaceChildren();
+  holder.replaceChildren();
   if(report.github.state==='registered')return;
   if(!categoriesEditable(report)) {
     const area=areaText(report,roleMap(tagRoles.tags()));
@@ -620,10 +634,7 @@ function scheduleStatusRefresh() {
     try {
       await reload(result,{deferRolesNotice:true});
       notice(currentNotice.message,currentNotice.error,classificationWarning());
-      const report=reports.find(item=>item.id===selected),box=$('#github-status');
-      if(report&&box)box.replaceChildren(renderGitHub(report));
-      const categoryBox=$('#category-status');
-      if(report&&categoryBox&&categoryShown!==report.github.state)fillCategories(categoryBox,report);
+      updateRegistration(reports.find(item=>item.id===selected));
     } catch(error) {notice(error.message,true);}
     scheduleStatusRefresh();
   },5000);

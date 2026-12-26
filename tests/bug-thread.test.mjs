@@ -129,3 +129,95 @@ for(const mode of ['edit','append']) {
     assert.equal(node('#notice').classList.contains('error'),mode==='append');
   });
 }
+
+// 本文の保存先と一覧の取得結果は別のオブジェクトとして返す。
+function bodyFixture(report) {
+  const fx=fixture(report),{node,context}=fx,form=node('#body-form');
+  form.elements=Object.assign([],{author:{value:'田中'},text:{focus(){}}});
+  form.reset=()=>{};
+  node('#body-original').querySelector=()=>({});
+  node('#detail .body-actions').replaceWith=()=>{};
+  const submitBody=async()=>{
+    context.openBodyForm(report,'append');
+    form.elements.text.value='補足';
+    await form.onsubmit({preventDefault(){}});
+  };
+  return {...fx,submitBody,submit:()=>form.onsubmit({preventDefault(){}})};
+}
+const reply=(data,status=200)=>({status,ok:status===200,json:async()=>data});
+
+test('別画面の本文と競合した追記を保存しても、確認欄と添付の選択を保持し、送信しない',async()=>{
+  const report=detail({status:'checking',bodyChangeCount:0});
+  const {node,context,show,submitBody,submit}=bodyFixture(report);
+  await show();
+  const fields=node('#detail').descendants().find(item=>item.tag==='form').elements;
+  fields.version.value='S-2';fields.note.value='再起動後も発生';fields.result.value='unresolved';
+  const input=node('#detail').descendants().find(item=>item.type==='file');
+  input.files=[{name:'手順.txt'}];
+  const latest={...report,revision:4,bodyChangeCount:1,body:'別画面の本文'};
+  const updated={...latest,revision:5,bodyChangeCount:2,body:latest.body+'\n補足'};
+  const posts=[];
+  context.fetch=async(url,options)=>{
+    if(options.method==='POST'){
+      const {revision}=JSON.parse(options.body);
+      posts.push([url,revision]);
+      return revision===3?reply({error:'競合'},409):reply({report:updated});
+    }
+    return reply(url.endsWith('/reports')?{reports:[updated]}:{report:latest});
+  };
+  await submitBody();
+  await node('#body-compare').click();
+  await submit();
+  assert.deepEqual(posts,[['/api/bugs/reports/r1/body',3],['/api/bugs/reports/r1/body',4]]);
+  assert.ok(node('#detail').contains(fields.note));
+  assert.equal(fields.note.value,'再起動後も発生');
+  assert.equal(fields.result.value,'unresolved');
+  assert.equal(fields.version.value,'S-2');
+  assert.ok(node('#detail').contains(input));
+  assert.equal(input.files[0].name,'手順.txt');
+  assert.equal(node('#detail .report-body').textContent,updated.body);
+});
+
+function creating() {
+  const report=detail({revision:1,bodyChangeCount:0});
+  report.github={...report.github,state:'creating',number:null,url:null};
+  return report;
+}
+
+test('最後の登録が本文の保存と一覧取得の間に完了しても、詳細に登録先のリンクを表示する',async()=>{
+  const report=creating(),{node,context,show,submitBody}=bodyFixture(report);
+  await show();
+  const updated={...report,body:'変更後',revision:2,bodyChangeCount:1};
+  const latest={...updated,github:detail().github};
+  context.fetch=async url=>reply(url.endsWith('/body')?{report:updated}:{reports:[latest]});
+  await submitBody();
+  const link=node('#github-status').descendants().find(item=>item.tag==='a');
+  assert.equal(link?.href,latest.github.url);
+  assert.equal(node('#category-status').childElementCount,0);
+});
+
+test('登録失敗の自動更新後のカテゴリは本文保存時の更新番号で送り、別画面の更新番号は採用しない',async()=>{
+  const report=creating(),{node,context,show,submitBody}=bodyFixture(report);
+  await show();
+  let tick,payload;
+  context.setTimeout=fn=>{tick=fn;return 1;};
+  vm.runInContext("tagRoles.tags=()=>[{name:'予約',role:'main',id:11}];scheduleStatusRefresh()",context);
+  const failed={...report,github:{...report.github,state:'failed'}};
+  const updated={...failed,body:'変更後',revision:2,bodyChangeCount:1};
+  let summary=failed;
+  context.fetch=async(url,options)=>{
+    if(url.endsWith('/categories')){
+      payload=JSON.parse(options.body);
+      return reply({error:'別画面で変更済み'},409);
+    }
+    return reply(url.endsWith('/body')?{report:updated}:{reports:[summary]});
+  };
+  await tick();
+  const holder=node('#category-status');
+  holder.querySelector('input').checked=true;
+  summary={...updated,revision:3};
+  await submitBody();
+  await holder.descendants().find(item=>item.tag==='button').click();
+  assert.deepEqual(payload,{categories:[11],revision:2});
+  assert.equal(holder.querySelector('.error-text').textContent,'別画面で変更済み');
+});
