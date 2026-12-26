@@ -6,7 +6,7 @@ import {createFilterPanelStub} from './filter-panel-stub.mjs';
 import {randomUUID} from 'node:crypto';
 
 // Run the actual form event handlers with an isolated DOM and failure-injecting API.
-function formFixture({pending=[],failFile,loseReply,failRead=false,failReportOnce=false,maxFiles=20}={}) {
+function formFixture({pending=[],failFile,loseReply,failRead=false,failReportOnce=false,maxFiles=20,refresh}={}) {
   const {node,document}=createBugDom();
   const form=node('#report-form'),files=new Element('input'),body=new Element('textarea'),version=new Element('input');
   files.files=[];body.value='架空の再現報告';version.value='QA';
@@ -35,6 +35,7 @@ function formFixture({pending=[],failFile,loseReply,failRead=false,failReportOnc
   const context=vm.createContext({document,fetch,URL,location:{href:'http://127.0.0.1:4327/bugs/'},crypto:{randomUUID},setTimeout,clearTimeout,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:async()=>{},tags:()=>[]})});
   loadBugApp(context);
   vm.runInContext('actor={id:"local-shared",role:"admin",shared:true,policy:{maxFiles:'+maxFiles+',maxBytes:1000}};refresh=async()=>{};openReport=async()=>{};notice=()=>{};',context);
+  if(refresh){vm.runInContext('selected="r1"',context);context.refresh=refresh;}
   return {
     node,requests,uploads,saved,
     remove(index){node('#selected-files').querySelectorAll('.quiet')[index].click();},
@@ -140,4 +141,32 @@ test('保存結果の取得も失敗したときは未確認のファイルを�
   drop(add.target,['A','B','C'].map(file));await add.submit();
   assert.match(add.form.querySelector('.file-status').textContent,/B.*更新.*選び直し/);
   await add.submit();assert.deepEqual(fx.uploads,['A','B','C']);
+});
+
+test('受付後の追加に成功してから再取得を終えるまで、次のファイルの選択と送信を受け付けない',async()=>{
+  const started=Promise.withResolvers(),finish=Promise.withResolvers();
+  const fx=formFixture({refresh:async()=>{started.resolve();await finish.promise;}});
+  const add=fx.addition();
+  drop(add.target,[file('A')]);
+  const saving=add.submit();
+  await started.promise;
+  assert.equal(add.form.elements.every(control=>control.disabled),true);
+  add.target.ondrop({preventDefault(){},dataTransfer:{files:[file('B'),file('C')]}});
+  await add.submit();
+  assert.equal(add.form.querySelectorAll('.file-choice').length,0);
+  assert.deepEqual(fx.uploads,['A']);
+  finish.resolve();await saving;
+  assert.equal(add.form.elements.every(control=>!control.disabled),true);
+});
+
+test('追加成功後の再取得に失敗しても保存済みIDを覚え、次に失敗したファイルと未送信分を残す',async()=>{
+  const fx=formFixture({refresh:async()=>{throw new Error('一覧の取得失敗');},failFile:'B',maxFiles:3});
+  const add=fx.addition();
+  drop(add.target,[file('A')]);await add.submit();
+  drop(add.target,[file('B'),file('C')]);await add.submit();
+  assert.equal(add.form.querySelector('.file-status').textContent,'架空の送信失敗');
+  assert.deepEqual(add.form.querySelectorAll('.file-choice').map(row=>row.children[0].textContent),['B','C']);
+  await add.submit();
+  assert.deepEqual(fx.uploads,['A','B','B','C']);
+  assert.deepEqual(fx.saved.map(item=>item.name),['A','B','C']);
 });

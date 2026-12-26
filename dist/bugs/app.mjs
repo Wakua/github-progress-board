@@ -497,30 +497,34 @@ function attachmentForm(report,showFiles) {
       while(files.length) {
         const file=files[0];
         status.textContent='保存中 '+(count-files.length+1)+' / '+count+' · '+file.name;
-        const saved=await upload(route+'/attachments',file);
+        let saved;
+        try {saved=await upload(route+'/attachments',file);}
+        catch(error) {
+          const completed=count-files.length;
+          const reason=await recoverFile(error,files,known,async()=>{
+            current=(await api(route)).report;
+            showFiles(current);
+            return current.attachments;
+          },'上の再現データ');
+          choice.render();
+          status.classList.add('error');
+          status.textContent=(completed?completed+'件は保存済みです。':'')+reason;
+          return;
+        }
         files.shift();known.add(saved.id);
-        current={...current,attachmentCount:current.attachmentCount+1,attachmentBytes:current.attachmentBytes+saved.size};
+        current={...current,attachments:[...current.attachments,saved],attachmentCount:current.attachmentCount+1,attachmentBytes:current.attachmentBytes+saved.size};
       }
-    } catch(error) {
-      const completed=count-files.length;
-      const reason=await recoverFile(error,files,known,async()=>{
-        current=(await api(route)).report;
-        showFiles(current);
-        return current.attachments;
-      },'上の再現データ');
-      status.classList.add('error');
-      status.textContent=(completed?completed+'件は保存済みです。':'')+reason;
-      return;
-    } finally {
       choice.render();
+      const message='再現データを '+count+'件追加しました。';
+      status.textContent=message;status.classList.remove('error');
+      try {
+        if(selected===report.id)await refresh();
+        notice(message);
+      } catch(error){notice(message+' '+readFailure('報告',error.message),true);}
+    } finally {
+      // 再取得で詳細を描き直すまで、次の選択を受け付けない。
       for(const control of form.elements)control.disabled=false;
     }
-    const message='再現データを '+count+'件追加しました。';
-    status.textContent=message;status.classList.remove('error');
-    try {
-      if(selected===report.id)await refresh();
-      notice(message);
-    } catch(error){notice(message+' '+readFailure('報告',error.message),true);}
   };
   return form;
 }
