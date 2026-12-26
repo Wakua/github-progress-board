@@ -41,7 +41,7 @@ function fixture({role='admin',shared=false,fail=null,loadRoles=async()=>null,re
 const buttons=box=>box.descendants().filter(child=>child.tag==='button');
 const named=(box,text)=>buttons(box).find(button=>button.textContent===text);
 const form=box=>box.children.find(child=>child.tag==='form');
-const visibleNames=box=>buttons(box).filter(button=>!button.hidden&&!(form(box).hidden&&form(box).descendants().includes(button))).map(button=>button.textContent);
+const visibleNames=box=>buttons(box).filter(button=>!button.hidden&&!box.descendants().some(parent=>parent.hidden&&parent.contains(button))&&!(form(box).hidden&&form(box).descendants().includes(button))).map(button=>button.textContent);
 
 test('受付済みと対応中は、入力欄を閉じたまま、ボタン1回で次へ進め、既存のバージョンと連絡を保つ',async()=>{
   for(const [status,label] of [['received','対応を始める'],['working','修正済み・公開待ちにする']]) {
@@ -219,7 +219,7 @@ test('操作できない利用者には、帯に案内だけを出し、ボタ�
   assert.equal(buttons(box).length,0);assert.equal(form(box),undefined);
   assert.ok(box.descendants().some(child=>child.className==='next-action'&&child.textContent.length>0));
 });
-test('操作する人には、案内の文を出さず、確認対象とボタンだけを、1行にまとめる',()=>{
+test('操作する人には、案内の文を出さず、修正が含まれたバージョンとボタンだけを、1行にまとめる',()=>{
   const box=fixture().build(report({status:'working',targetVersion:'QA-1'}));
   assert.equal(box.descendants().some(child=>child.tag==='h3'),false);
   const line=box.children[0];assert.equal(line.className,'workflow-line');
@@ -272,7 +272,7 @@ test('対象版と実際の版を隣接して表示し、確認の保存失敗�
   const box=fx.build(report({status:'checking',targetVersion:'QA-2'}));
   named(box,'確認結果を入力する').onclick();
   const input=form(box),{version,result}=input.elements;
-  assert.equal(input.children[0].textContent,'確認対象：QA-2');
+  assert.equal(input.children[0].textContent,'修正が含まれたバージョン：QA-2');
   assert.equal(input.children[0].id,version.attributes['aria-describedby']);
   assert.ok(input.children[1].contains(version));
   assert.equal(version.value,'');
@@ -284,6 +284,39 @@ test('対象版と実際の版を隣接して表示し、確認の保存失敗�
   assert.equal(version.disabled,false);assert.equal(input.hidden,false);
   assert.match(box.querySelector('.error-text').textContent,/入力は保持/);
   assert.doesNotMatch(fx.notice(),/確認完了|保存しました/);
+});
+
+test('版名は数字の項ごとに比較し、順序不明、同じ版、後続版に注意を出さない',()=>{
+  for(const [actual,fix] of [['v1.9','v1.10'],['1.2.0','v1.2.1'],['v2','V10'],[' 1.003 ','1.4'],['9007199254740992','9007199254740993']]) {
+    assert.equal(view.beforeFixVersion(actual,fix),true);
+    assert.equal(view.beforeFixVersion(fix,actual),false);
+  }
+  for(const [actual,fix] of [['v1.3','1.3.0'],['1.10','V1.010'],['QA-1','QA-2'],['v1.5','QA-2'],['1.0-rc','2.0'],['1..0','2'],['','1']]) {
+    assert.equal(view.beforeFixVersion(actual,fix),false);
+    assert.equal(view.beforeFixVersion(fix,actual),false);
+  }
+});
+
+test('修正前の版は警告後の明示送信だけを受け付け、訂正後は前の警告を引き継がない',async()=>{
+  for(const correct of [true,false]){
+    const fx=fixture({shared:true}),box=fx.build(report({status:'checking',targetVersion:'v1.10'}));
+    named(box,'確認結果を入力する').onclick();
+    const input=form(box),{version,result,note}=input.elements,warning=box.querySelector('.version-warning');
+    version.value='v1.9';result.value='unresolved';note.value='再現した';
+    const send=submitter=>input.onsubmit({preventDefault(){},submitter});
+    await send();await send();assert.equal(fx.requests.length,0);assert.equal(warning.hidden,false);
+    assert.equal(fx.document.activeElement,named(box,'版を訂正'));
+    if(correct){
+      named(box,'版を訂正').onclick();assert.equal(fx.document.activeElement,version);
+      version.value='v1.11';input.oninput();assert.equal(warning.hidden,true);await send();
+    }else{
+      version.value='v1.8';input.oninput();assert.equal(warning.hidden,true);
+      await send(named(box,'このまま送信'));assert.equal(fx.requests.length,0);assert.equal(warning.hidden,false);
+      await send(named(box,'このまま送信'));
+    }
+    assert.equal(fx.requests.length,1);
+    assert.deepEqual(fx.requests[0].body,{version:version.value,result:'unresolved',note:'再現した',revision:3,requestId:'request-1'});
+  }
 });
 
 test('他のテスターの報告では確認結果の送信操作を出さない',()=>{

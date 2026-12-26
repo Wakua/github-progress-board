@@ -100,14 +100,15 @@ try {
   await advance('対応を始める','working');
   await advance('修正済み・公開待ちにする','fixed');await advanceWith('公開してテスターへ確認を依頼する…','公開してテスターへ確認を依頼する','checking','QA-2');
   await openConfirmation();await capture(page,'05-confirmation.png');
-  async function confirm(version,result,status){await openConfirmation();await page.locator('[name=version]').fill(version);await page.locator('[name=result]').selectOption(result);await page.getByRole('button',{name:'確認結果を送る',exact:true}).click();await page.locator('#notice').filter({hasText:version==='QA-0'?'対象と異なる':'まだ起きる'}).waitFor();assert.equal((await read(id)).status,status);}
-  await confirm('QA-0','resolved','checking');await confirm('QA-2','unresolved','working');
+  async function confirm(version,result,status){await openConfirmation();await page.locator('[name=version]').fill(version);await page.locator('[name=result]').selectOption(result);await page.getByRole('button',{name:'確認結果を送る',exact:true}).click();await page.locator('#notice').filter({hasText:'まだ起きる'}).waitFor();assert.equal((await read(id)).status,status);}
+  await confirm('QA-0','unresolved','working');
   await advance('修正済み・公開待ちにする','fixed');await advanceWith('公開してテスターへ確認を依頼する…','公開してテスターへ確認を依頼する','checking','QA-2');
-  await openConfirmation();await page.locator('[name=version]').fill('QA-2');await page.locator('[name=result]').selectOption('resolved');await page.getByRole('button',{name:'確認結果を送る',exact:true}).click();await page.locator('#detail > .workflow-complete').waitFor();
-  report=await read(id);assert.equal(report.history.length,8);assert.equal(github.posts.length,1);await capture(page,'06-complete.png');
-  checks.push('異なる版の確認は状態を保ち、未解消は対応中へ戻し、対象版の解消で完了する');
+  await openConfirmation();await page.locator('[name=version]').fill('v1.5');await page.locator('[name=result]').selectOption('resolved');await page.getByRole('button',{name:'確認結果を送る',exact:true}).click();await page.locator('#detail > .workflow-complete').waitFor();
+  report=await read(id);assert.equal(report.history.length,7);assert.equal(github.posts.length,1);await capture(page,'06-complete.png');
+  assert.deepEqual(report.confirmations.map(item=>[item.version,item.matchesTarget,item.toStatus]),[['QA-0',false,'working'],['v1.5',false,'complete']]);
+  checks.push('新旧を判断できない版もテスターの判定で対応中と確認完了に進む');
   await stop();await start(github);await page.goto(base+'/bugs/?report='+id);await page.locator('#detail > .workflow-complete').waitFor();
-  report=await read(id);assert.equal(report.history.length,8);assert.equal(report.attachmentCount,2);assert.equal(github.posts.length,1);
+  report=await read(id);assert.equal(report.history.length,7);assert.equal(report.attachmentCount,2);assert.equal(github.posts.length,1);
   checks.push('再起動後も確認履歴・添付・Issueの関連付けを保持する');
   await stop();await checkBugList({browser,artifacts,checks,errors});
   assert.deepEqual(errors,[]);await writeFile(path.join(artifacts,'summary.json'),JSON.stringify({checks,errors},null,2));

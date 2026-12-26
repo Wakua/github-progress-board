@@ -77,5 +77,9 @@ button.board-title{cursor:pointer}
 .confirmation-summary{margin:10px 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);line-height:1.6;overflow-wrap:anywhere}
 .confirmation-summary strong{display:block;font-size:16px}
 .confirmation-summary p{margin:4px 0 0;color:#c6d1e5;font-size:14px}
+.workflow-line .meta,.version-warning{overflow-wrap:anywhere}
+.version-warning{border-left:3px solid #edc085;padding:4px 10px 10px;background:#342e23}
+.workflow-panel .version-warning p{color:#ffe0a8;margin:4px 0 10px}
+.version-warning button{margin-top:4px}
 .confirmation-target{color:#d1bdf2;overflow-wrap:anywhere;margin-bottom:-6px}
 .workflow-panel:has(.confirmation-target) form{margin-top:0}
