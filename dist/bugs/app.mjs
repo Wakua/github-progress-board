@@ -34,13 +34,12 @@ function renderNotice(listWarning='') {
   node.classList.toggle('error',error||Boolean(roles||listWarning||searchWarning));node.hidden=!text;
 }
 const tagRoles = mountTagRoles({api,json,element,notice,onSave:()=>{renderFilters();renderList();}});
-function clearDraft() { $('#report-form').reset(); uploaded.clear(); draftId=null; pending=[]; $('#selected-files').replaceChildren(); $('#pending-files').replaceChildren(); $('#form-error').textContent=''; }
+function clearDraft() { $('#report-form').reset(); uploaded.clear(); draftId=null; pending=[]; draftFiles.clear(); $('#pending-files').replaceChildren(); $('#form-error').textContent=''; }
 function savedDraftUploads() {
   return [...new Map([...pending,...uploaded.values()].map(file=>[file.id,file])).values()];
 }
 function renderDraftFiles() {
-  const files=[...$('#report-form').elements.files.files].filter(file=>!uploaded.has(file));
-  $('#selected-files').replaceChildren(...files.map(file=>element('div',file.name+' · '+bytes(file.size))));
+  draftFiles.render();
   const box=$('#pending-files'),choices=new Map([...box.querySelectorAll('input')].map(input=>[input.value,input.checked]));
   const completedIds=new Set([...uploaded.values()].map(file=>file.id));
   box.replaceChildren();
@@ -202,10 +201,11 @@ function renderDetail(report,move) {
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
   const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
+  const totals=element('h3');
   detail.append(back,element('span',statusNames[report.status],'status workflow-'+report.status),element('h2',report.title),
     element('p',(report.reporterName===actor.name?'':report.reporterName+' · ')+time(report.createdAt),'meta'),
     ...(report.reportedVersion?[element('p','発生したバージョン：'+report.reportedVersion,'meta')]:[]),
-    element('div',report.body,'report-body'),element('h3','再現データ · '+report.attachmentCount+'件 / '+bytes(report.attachmentBytes)));
+    element('div',report.body,'report-body'),totals);
   if (report.fromTest) {
     const source=element('a','元のテスト結果');
     source.href='/testing/plans.html?report='+encodeURIComponent(report.id);
@@ -218,34 +218,20 @@ function renderDetail(report,move) {
   const categoryBox=element('div');categoryBox.id='category-status';fillCategories(categoryBox,report);detail.insertBefore(categoryBox,detail.querySelector('.report-body'));
   detail.insertBefore(bodyActions(report),detail.querySelector('.report-body'));
   const files=element('ul',undefined,'file-list');
-  for(const file of report.attachments) {
-    const item=element('li');
-    if(file.state==='ready') { const link=element('a',file.name); link.href='/api/bugs/reports/'+id+'/attachments/'+file.id; item.append(link); }
-    else item.append(element('span',file.name+'（保存ファイルを確認できません）'));
-    item.append(element('span',bytes(file.size)+' · '+time(file.addedAt),'meta')); files.append(item);
+  function showFiles(itemReport) {
+    totals.textContent='再現データ · '+itemReport.attachmentCount+'件 / '+bytes(itemReport.attachmentBytes);
+    files.replaceChildren();
+    for(const file of itemReport.attachments) {
+      const item=element('li');
+      if(file.state==='ready') { const link=element('a',file.name); link.href='/api/bugs/reports/'+id+'/attachments/'+file.id; item.append(link); }
+      else item.append(element('span',file.name+'（保存ファイルを確認できません）'));
+      item.append(element('span',bytes(file.size)+' · '+time(file.addedAt),'meta')); files.append(item);
+    }
+    files.hidden=!itemReport.attachments.length;
   }
-  files.hidden=!report.attachments.length;
+  showFiles(report);
   detail.append(files,element('p','受付ID: '+report.id,'meta'),renderHistory(report));
-  if(actor.shared || actor.role==='tester'&&report.isOwn) {
-    const form=element('form'), label=element('label','再現データを追加'), input=element('input');
-    input.type='file'; input.multiple=true; input.required=true; label.append(input);
-    const status=element('p','', 'muted'), button=element('button','データを追加');
-    form.append(label,status,button); detail.append(form);
-    form.onsubmit=async event=>{
-      event.preventDefault(); const additions=[...input.files]; let completed=0;
-      try {
-        validateFiles(report.attachmentCount,report.attachmentBytes,additions);
-        input.disabled=button.disabled=true;
-        for(const file of additions) { status.textContent='保存中 '+(completed+1)+' / '+additions.length+' · '+file.name; await upload('reports/'+id+'/attachments',file); completed++; }
-        await refresh(); notice('再現データを '+completed+'件追加しました。');
-      } catch(error) {
-        status.textContent=error.message+' 保存結果は「更新」で確認できます。';
-        // Successful uploads stay attached even when a later upload fails.
-        input.disabled=button.disabled=false;
-        if(completed) { notice(completed+'件は保存済みです。報告を更新してから残りを追加してください。',true); button.disabled=true; }
-      }
-    };
-  }
+  if(actor.shared || actor.role==='tester'&&report.isOwn)detail.append(attachmentForm(report,showFiles));
   if(move){detail.scrollIntoView({block:'start'});back.focus?.({preventScroll:true});}
 }
 function bodyActions(report) {
@@ -437,6 +423,108 @@ function renderHistory(report) {
   if(report.history.length)section.append(list);else section.hidden=true;
   return section;
 }
+// 手元で選んだファイルと、サーバーが保存済みの添付を分ける。
+function fileSelection(input,target,list) {
+  const files=[];
+  function render() {
+    list.replaceChildren(...files.map((file,index)=>{
+      const row=element('div',undefined,'file-choice'),remove=element('button','外す','quiet');
+      remove.type='button';remove.setAttribute('aria-label',file.name+' を外す');
+      remove.onclick=()=>{
+        if(input.disabled)return;
+        files.splice(index,1);render();
+        const buttons=list.querySelectorAll('.quiet');
+        (buttons[Math.min(index,files.length-1)]??input).focus();
+      };
+      row.append(element('span',file.name),element('span',bytes(file.size),'muted'),remove);
+      return row;
+    }));
+  }
+  function add(items) {
+    if(input.disabled||!items.length)return;
+    const first=files.length;
+    for(const file of items)files.push(file);
+    input.value='';render();
+    // 欄が画面の下端にあっても、今回選んだファイルをその場で確かめられるようにする。
+    list.children[first].scrollIntoView({block:'nearest'});
+  }
+  input.onchange=()=>add(input.files);
+  target.ondragover=event=>{
+    if(!event.dataTransfer.types.includes('Files'))return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect=input.disabled?'none':'copy';
+    target.classList.toggle('is-dragging',!input.disabled);
+  };
+  target.ondragleave=()=>target.classList.remove('is-dragging');
+  target.ondrop=event=>{
+    event.preventDefault();target.classList.remove('is-dragging');
+    add(event.dataTransfer.files);
+  };
+  return {files,render,clear(){files.length=0;render();}};
+}
+
+// 保存済みのIDが増えたときは、名前や容量で今回の送信と決めつけない。
+// 応答がないときも、保存処理と照合が前後し得るので自動的に再送しない。
+async function recoverFile(error,files,known,readSaved,where) {
+  let latest;
+  try {latest=await readSaved();} catch { /* 保存先を確認できないときも選び直す */ }
+  if(error.status&&latest&&latest.every(item=>known.has(item.id)))return error.message;
+  const file=files.shift();
+  return '「'+file.name+'」の保存結果が不明です。'+(latest?'':'更新して')+where+'を確認し、未保存なら選び直してください。';
+}
+
+function attachmentForm(report,showFiles) {
+  const form=element('form'),label=element('label','再現データを追加'),input=element('input');
+  input.type='file';input.multiple=true;
+  const target=element('span',undefined,'file-target'),list=element('div');
+  target.append(element('strong','ファイルを選択'),element('span','またはここにドロップ'),input);
+  label.append(target);
+  const choice=fileSelection(input,target,list);
+  const status=element('p','','file-status muted'),button=element('button','データを追加');
+  status.setAttribute('role','status');form.append(label,list,status,button);
+  const route='reports/'+report.id;
+  let current=report;
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    if(input.disabled)return;
+    const files=choice.files,count=files.length;
+    if(!count){status.textContent='追加するファイルを選んでください。';input.focus();return;}
+    try {validateFiles(current.attachmentCount,current.attachmentBytes,files);}
+    catch(error){status.textContent=error.message;return;}
+    for(const control of form.elements)control.disabled=true;
+    const known=new Set(current.attachments.map(file=>file.id));
+    try {
+      while(files.length) {
+        const file=files[0];
+        status.textContent='保存中 '+(count-files.length+1)+' / '+count+' · '+file.name;
+        const saved=await upload(route+'/attachments',file);
+        files.shift();known.add(saved.id);
+        current={...current,attachmentCount:current.attachmentCount+1,attachmentBytes:current.attachmentBytes+saved.size};
+      }
+    } catch(error) {
+      const completed=count-files.length;
+      const reason=await recoverFile(error,files,known,async()=>{
+        current=(await api(route)).report;
+        showFiles(current);
+        return current.attachments;
+      },'上の再現データ');
+      status.classList.add('error');
+      status.textContent=(completed?completed+'件は保存済みです。':'')+reason;
+      return;
+    } finally {
+      choice.render();
+      for(const control of form.elements)control.disabled=false;
+    }
+    const message='再現データを '+count+'件追加しました。';
+    status.textContent=message;status.classList.remove('error');
+    try {
+      if(selected===report.id)await refresh();
+      notice(message);
+    } catch(error){notice(message+' '+readFailure('報告',error.message),true);}
+  };
+  return form;
+}
+
 function validateFiles(count,total,files) {
   if(count+files.length>actor.policy.maxFiles || total+files.reduce((sum,file)=>sum+file.size,0)>actor.policy.maxBytes) throw new Error('再現データが容量または件数の上限を超えています。');
 }
@@ -667,21 +755,33 @@ $('#new-report').onclick=async()=>{
   } catch(error) { notice(error.message,true); }
 };
 $('#close-form').onclick=()=>$('#report-dialog').close();
-$('#report-form').elements.files.onchange=()=>renderDraftFiles();
+const draftFiles=fileSelection($('#report-form').elements.files,$('#file-target'),$('#selected-files'));
 $('#report-dialog').addEventListener('cancel',event=>{ if($('#submit-report').disabled) event.preventDefault(); });
 $('#report-form').onsubmit=async event=>{
   event.preventDefault(); const form=event.currentTarget;
-  const files=[...form.elements.files.files].filter(file=>!uploaded.has(file));
+  if(form.elements.files.disabled)return;
+  const files=draftFiles.files;
   const saved=new Map(savedDraftUploads().map(file=>[file.id,file]));
   const confirmed=[...$('#pending-files').querySelectorAll('input:checked')].map(input=>saved.get(input.value));
   const completed=[];
   try {
     validateFiles(confirmed.length,confirmed.reduce((sum,file)=>sum+file.size,0),files);
     $('#form-error').textContent=''; for(const control of form.elements) control.disabled=true; $('#close-form').disabled=true;
-    for(let index=0;index<files.length;index++) {
-      const file=files[index];
-      $('#upload-progress').textContent='再現データを保存中 '+(index+1)+' / '+files.length+' · '+file.name;
-      const attachment=await upload('uploads',file);uploaded.set(file,attachment);completed.push(attachment.id);
+    const count=files.length;
+    while(files.length) {
+      const file=files[0];
+      $('#upload-progress').textContent='再現データを保存中 '+(completed.length+1)+' / '+count+' · '+file.name;
+      try {
+        const attachment=await upload('uploads',file);
+        uploaded.set(file,attachment);completed.push(attachment.id);files.shift();
+      } catch(error) {
+        const known=new Set(savedDraftUploads().map(item=>item.id));
+        $('#form-error').textContent=await recoverFile(error,files,known,async()=>{
+          pending=(await api('uploads')).attachments;
+          return pending;
+        },'未登録のデータ');
+        return;
+      }
     }
     const uploadIds=[...new Set([...confirmed.map(file=>file.id),...completed])];
     $('#upload-progress').textContent='報告を保存しています…';
@@ -691,5 +791,9 @@ $('#report-form').onsubmit=async event=>{
     await refresh(); await openReport(report.id); notice('報告を受け付けました。受付ID: '+report.id);
   } catch(error) { $('#form-error').textContent=error.message+' 入力と保存済みデータは保持しています。'; }
   finally { renderDraftFiles(); for(const control of form.elements) control.disabled=false; $('#close-form').disabled=false; $('#upload-progress').textContent=''; }
+};
+// 選択欄の外にファイルを落としても入力中の画面を置き換えない。
+document.ondragover=document.ondrop=event=>{
+  if(event.dataTransfer.types.includes('Files'))event.preventDefault();
 };
 try { showActor(await api('me')); await refresh(); } catch(error) { notice(error.message,true); }
