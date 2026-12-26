@@ -29,6 +29,12 @@ export function scheduleCompletion(state, projects, projectsComplete) {
   return { value: result.group === 'done' ? 'done' : 'not-done', reasons: result.reasons.filter(r => r.startsWith('状態が未確認')) };
 }
 
+export function scheduleIterationRange(iteration) {
+  if (!iteration) return null;
+  const end = Date.parse(iteration.startDate + 'T00:00:00Z') + (iteration.duration - 1) * 86400000;
+  return { startDate: iteration.startDate, endDate: new Date(end).toISOString().slice(0, 10) };
+}
+
 function legacyIssue(snapshot, item, metadata) {
   const all = snapshot.planning?.issues ?? [];
   const children = all.filter(i => i.parent && key(i.parent.url) === key(item.url))
@@ -42,10 +48,7 @@ function legacyIssue(snapshot, item, metadata) {
     projects: (metadata?.projects ?? []).map(p => ({
       id: p.id, status: read(p.status), owner: read(p.owner), estimatePoints: read(p.estimatePoints),
       workProgressPercent: missing(),
-      iteration: read(p.iteration ? {
-        startDate: p.iteration.startDate,
-        endDate: new Date(Date.parse(p.iteration.startDate + 'T00:00:00Z') + (p.iteration.duration - 1) * 86400000).toISOString().slice(0, 10),
-      } : null),
+      iteration: read(scheduleIterationRange(p.iteration)),
     })),
   };
 }

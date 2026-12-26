@@ -35,7 +35,11 @@ const connection = value => {
       value.totalCount !== value.nodes.length || value.pageInfo?.hasNextPage !== false) fail();
   return value.nodes;
 };
-export function buildPlanning({ repositoryUrl, issuePages, milestonePages, hierarchyPages }) {
+export function buildPlanning({ repositoryUrl, issuePages, milestonePages, hierarchyPages, statusGantt = null }) {
+  // 設定は取得済みのフィールドの選択だけに使う。既存の「優先度」と別に保持する。
+  const developmentProjects = new Set(statusGantt?.rows
+    .filter(row => row.milestoneUrl.toLowerCase().startsWith(repositoryUrl.toLowerCase() + '/milestone/'))
+    .map(row => row.projectUrl.toLowerCase()));
   const records = new Map(issuePages.flat().filter(i => !i.pull_request).map(i => [i.number, i]));
   if (!Array.isArray(milestonePages) || !milestonePages.length || milestonePages.some(p => !Array.isArray(p)) ||
     milestonePages.slice(0, -1).some(p => p.length !== 100) || milestonePages.at(-1).length >= 100 ||
@@ -58,9 +62,18 @@ export function buildPlanning({ repositoryUrl, issuePages, milestonePages, hiera
     const projects = connection(n.projectItems).map(item => {
       if (!item.project) fail();
       const p = { ...item.project, owner: null, status: null, priority: null, estimatePoints: null, iteration: null };
+      if (developmentProjects.has(p.url?.toLowerCase())) {
+        p.statusGanttPriorityField = statusGantt.priorityField;
+        p.statusGanttPriority = null;
+      }
       const seen = new Set();
       for (const value of connection(item.fieldValues)) {
         const field = value.field?.name;
+        if (p.statusGanttPriorityField && field === p.statusGanttPriorityField) {
+          if (value.__typename !== 'ProjectV2ItemFieldSingleSelectValue' || p.statusGanttPriority !== null ||
+              typeof value.name !== 'string') fail();
+          p.statusGanttPriority = value.name;
+        }
         if (!['担当', 'Status', '優先度', 'Estimate', 'Iteration'].includes(field)) continue;
         if (seen.has(field)) fail();
         seen.add(field);
@@ -99,6 +112,7 @@ export function buildPlanning({ repositoryUrl, issuePages, milestonePages, hiera
     milestones: { complete: true, urls: milestonePages.map((_, i) => `https://api.github.com/repos/${repositoryUrl.slice(19)}/milestones?state=all&per_page=100&sort=due_on&direction=asc&page=${i + 1}`) },
   }, issues, milestones: milestonePages.flat().map(m => ({
     number: m.number, url: m.html_url, title: m.title, description: m.description, state: m.state,
+    ...(m.created_at == null ? {} : { createdAt: m.created_at }),
     dueOn: m.due_on, updatedAt: m.updated_at, closedAt: m.closed_at,
   })) };
 }

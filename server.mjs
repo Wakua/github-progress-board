@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
-import { createGithubRefresher, configuredRepositories } from './scripts/local-github-refresh.mjs';
+import { createGithubRefresher, configuredRepositories, configuredStatusGantt } from './scripts/local-github-refresh.mjs';
 import { repositoryKey } from './dist/github-snapshot.mjs';
 import { TestStore } from './server/test-store.mjs';
 import { handleTestApi } from './server/test-api.mjs';
@@ -36,7 +36,9 @@ async function readRequest(req) {
   });
 }
 
-export function createProgressServer({ root = defaultRoot, repositories = configuredRepositories(), refresher = createGithubRefresher({ repositories }), dataDir = process.env.BUG_REPORTING_DATA_DIR || path.resolve('.bug-reporting-data'), githubRepository = process.env.BUG_REPORTING_GITHUB_REPO || null, githubClient, testBugRepository = process.env.TEST_BUG_REPOSITORY || null, testDataDir = process.env.TEST_MANAGEMENT_DATA_DIR || path.resolve('.test-management-data'),
+export function createProgressServer({ root = defaultRoot, repositories = configuredRepositories(),
+  statusGantt = configuredStatusGantt(repositories), refresher = createGithubRefresher({ repositories, statusGantt }),
+  dataDir = process.env.BUG_REPORTING_DATA_DIR || path.resolve('.bug-reporting-data'), githubRepository = process.env.BUG_REPORTING_GITHUB_REPO || null, githubClient, testBugRepository = process.env.TEST_BUG_REPOSITORY || null, testDataDir = process.env.TEST_MANAGEMENT_DATA_DIR || path.resolve('.test-management-data'),
   decisionTableDir = process.env.DECISION_TABLE_DATA_DIR || defaultDecisionTables } = {}) {
   const bugRepository = parseBugRepository(githubRepository);
   const relative = path.relative(root, path.resolve(dataDir));
@@ -79,7 +81,7 @@ export function createProgressServer({ root = defaultRoot, repositories = config
         if (pathname === '/api/local-github') {
           if (req.method !== 'GET') throw failure(405, 'invalid_request');
           if (req.headers['x-progress-client'] !== '1') throw failure(403, 'forbidden');
-          json(200, { schemaVersion: 1, repositories, csrfToken }); return;
+          json(200, { schemaVersion: 1, repositories, csrfToken, ...(statusGantt ? { statusGantt } : {}) }); return;
         }
         if (pathname === '/api/github/refresh') {
           if (req.method !== 'POST') throw failure(405, 'invalid_request');

@@ -9,6 +9,7 @@
 | 確認待ち | 手動の作業で成果を確認する | 作業の状態「確認待ち」 | [`statusLabel`](../dist/engine.mjs) の `review` | [自分の作業と要対応](specification.md#自分の作業と要対応) |
 | 承認待ちのPR | 承認待ちの件数を上限と比べる | 「承認待ちのPR」 | [`approvalQueue`](../dist/github-snapshot.mjs)（`state` が `open` で `draft` が `false`） | [承認待ちのPR](specification.md#承認待ちのpr) |
 | 確認待ち（GitHubの作業区分） | 作業に紐づくReadyのPRを探す | 「自分の作業」の「確認待ち」、理由「承認待ちのPR #12」 | [`githubWorkCategory`](../dist/github-work.mjs) の `group` が `review` | [GitHubから表示する計画](specification.md#githubから表示する計画) |
+| 確認待ち（開発とテストのガント） | 開発の行で確認を待つ作業を数える | 「確認待ち」 | [`buildStatusGantt`](../dist/status-gantt-model.mjs) の `counts.review` | [開発とテストのガント](milestone-gantt.md#開発とテストのガント) |
 | 受入待ち | 利用者が公開版で要求を確かめる | 要求のIssue本文に独立した1行 `受入: 確認待ち`、画面では「受入待ち」 | [`issueAcceptanceRecord`](../dist/release-lifecycle.mjs)、`acceptancePending`、`acceptanceReleaseUrl` | [公開版と進捗画面の記録](development.md#公開版と進捗画面の記録) |
 
 手動の作業では状態を、GitHubの作業では理由のPR番号を手掛かりにする。
@@ -34,6 +35,7 @@ Milestoneの説明の `受入: 確認中` は、リリース全体の「受入�
 | 用語 | 使い分け | 画面の表示 | コードの識別子 | 定義先 |
 | --- | --- | --- | --- | --- |
 | 作業進捗率 | 見積に対する残りの作業量を求める | Projectとガントの「作業進捗率」 | [`SCHEDULE_FIELDS.workProgressPercent`](../dist/github-schedule-data.mjs) | [作業進捗率](milestone-gantt.md#作業進捗率) |
+| 開発完了率 | Milestoneまたは優先度ごとに完了作業のEstimateの割合を見る | 「開発完了率」 | [`buildStatusGantt`](../dist/status-gantt-model.mjs) の `percent` | [開発とテストのガント](milestone-gantt.md#開発とテストのガント) |
 | 完了条件達成率 | 手動の作業で達成した条件の割合を見る | 「完了条件 50%」「達成 1/2件」 | [`criteriaProgress(task).percent`](../dist/engine.mjs) | [作業一覧の完了条件達成率](progress-visibility.md#表示) |
 
 ## テストレベル

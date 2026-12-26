@@ -1,17 +1,21 @@
+import { MAX_STATUS_GANTT_BYTES, validateStatusGanttConfig } from './status-gantt-config.mjs';
 import { attachSnapshot, repositoryKey, validateSnapshot, MAX_IMPORT_BYTES } from './github-snapshot.mjs';
 
 // The browser selects a registered project, never an arbitrary gh command/repo.
 // 自動取得してよいrepositoryは、ローカルサーバーの設定（PROGRESS_GITHUB_REPOS）から受け取る。既定は空。
 export const MAX_LOCAL_REPOSITORIES = 50;
-// normalizeRepositoryUrlはURLを500文字まで許可する。JSONの区切りとCSRFも含める。
-const MAX_CONFIG_BYTES = MAX_LOCAL_REPOSITORIES * 512 + 256;
+// 各URLは最大500文字。JSONの区切り・CSRFと任意のガント設定を含める。
+const MAX_CONFIG_BYTES = MAX_LOCAL_REPOSITORIES * 512 + 256 + MAX_STATUS_GANTT_BYTES;
 export const REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 let localRepositories = Object.freeze([]), allowed = new Set();
+let statusGantt = null;
+export const getStatusGanttConfig = () => statusGantt;
 export const getLocalRepositories = () => localRepositories;
-export function setLocalRepositories(urls) {
+export function setLocalRepositories(urls, gantt = null) {
   if (!Array.isArray(urls) || urls.length > MAX_LOCAL_REPOSITORIES) throw new Error('自動取得するrepositoryの一覧を確認してください。');
   const keys = urls.map(repositoryKey);
   if (new Set(keys).size !== keys.length) throw new Error('自動取得するrepositoryが重複しています。');
+  statusGantt = gantt === null ? null : validateStatusGanttConfig(gantt, urls);
   localRepositories = Object.freeze([...urls]); allowed = new Set(keys);
 }
 const repositoryKeyOrNull = url => { try { return repositoryKey(url); } catch { return null; } };
@@ -104,7 +108,7 @@ export function createLocalGithubClient({ fetchImpl = fetch, getWorkspace, canRe
       try {
         const value = await request('/api/local-github', { headers: { 'X-Progress-Client': '1' } }, MAX_CONFIG_BYTES, 5000);
         if (value.schemaVersion !== 1 || !/^[a-f0-9]{64}$/.test(value.csrfToken)) return false;
-        setLocalRepositories(value.repositories);
+        setLocalRepositories(value.repositories, value.statusGantt);
         config = value; onState(); return true;
       } catch { return false; }
       finally { connecting = null; }
