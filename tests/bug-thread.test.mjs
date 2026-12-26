@@ -323,15 +323,17 @@ test('再対応後の修正済み・公開待ちで開発側の公開と確認�
 });
 
 // 確認の送信中に手動更新や別の報告への移動があっても、保存応答を元の報告にだけ反映する。
-async function pendingConfirmation() {
+async function pendingConfirmation(version='S-2') {
   const a=detail({status:'checking',history:history.slice(0,3)}),b=detail({...a,id:'r2',title:'別の報告'});
-  const event={...history[3],id:'c1',result:'resolved',toStatus:'complete'};
-  const saved={...a,status:'complete',revision:4,history:[...a.history,event]};
+  const matchesTarget=version===a.targetVersion,status=matchesTarget?'complete':'checking';
+  const event={...history[3],id:'c1',version,matchesTarget,result:'resolved',toStatus:status};
+  const saved={...a,status,revision:4,history:[...a.history,event]};
   const {context,node}=fixture(a,{realRefresh:true}),post=Promise.withResolvers(),list=Promise.withResolvers();
-  let latest=a,holdList=false;
+  let latest=a,holdList=false,detailFails=false;
   context.fetch=async url=>{
     if(url.endsWith('/confirmations'))return post.promise;
     if(url.endsWith('/reports'))return holdList?list.promise:reply({reports:[latest,b]});
+    if(detailFails){detailFails=false;return reply({error:'詳細を取得できません。'},503);}
     return reply({report:{...(url.endsWith('/r2')?b:latest)}});
   };
   const show=id=>context.openReport(id);
@@ -339,16 +341,17 @@ async function pendingConfirmation() {
     const box=node('#detail').querySelector('.workflow-panel');
     box.querySelector('.workflow-actions').children[0].onclick();
     const form=box.children.find(item=>item.tag==='form');
-    form.elements.version.value='S-2';form.elements.result.value='resolved';
+    form.elements.version.value=version;form.elements.result.value='resolved';
     return form;
   };
   await context.refresh();await show(a.id);
   const sent=input().onsubmit({preventDefault(){}});
   return {
     node,show,input,sent,list,a,b,saved,
-    loadOldDetail:promise=>{
+    close:()=>context.closeReport(),failDetail:()=>{detailFails=true;},
+    loadOldDetail:(promise,move=false)=>{
       const fetch=context.fetch;context.fetch=()=>promise;
-      const loading=context.openReport(a.id,false);context.fetch=fetch;return loading;
+      const loading=context.openReport(a.id,move);context.fetch=fetch;return loading;
     },
     reloadOldList:()=>context.reload({reports:[a,b]}),
     refresh:async(report=a)=>{latest=report;await context.refresh();},
@@ -406,4 +409,34 @@ test('保存前に読み始めた一覧と詳細が遅れても保存後の確�
   old.resolve(reply({report:fx.a}));await loading;
   await fx.reloadOldList();
   assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+});
+
+test('保存前に同じ行を選び直して読み始めた詳細が保存後に届いても、前の未解消を現在の判定にしない',async()=>{
+  const fx=await pendingConfirmation(),old=Promise.withResolvers();
+  fx.close();
+  const loading=fx.loadOldDetail(old.promise,true);
+  fx.save();await fx.sent;
+  const previous={...history[4],result:'unresolved',toStatus:'checking'};
+  old.resolve(reply({report:{...fx.a,history:[...fx.a.history,previous]}}));
+  await loading;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+  const summary=fx.node('#detail').querySelector('.confirmation-summary');
+  assert.deepEqual(summary.children.map(line=>line.textContent),['S-2 で「直った」を記録しました。']);
+});
+
+test('別のタブで確認完了になり詳細の再取得だけ失敗したら、一覧の状況と取得失敗を示し、古い未完了を出さない',async()=>{
+  const fx=await pendingConfirmation('S-1');
+  const done={...fx.saved.history.at(-1),id:'c2',version:'S-2',matchesTarget:true,toStatus:'complete'};
+  const latest={...fx.saved,status:'complete',revision:5,history:[...fx.saved.history,done]};
+  fx.failDetail();fx.save(true);
+  fx.list.resolve(reply({reports:[latest,fx.b]}));await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+  const box=fx.node('#detail');
+  assert.equal(box.querySelector('.confirmation-summary'),null);
+  assert.equal(box.querySelector('.workflow-panel'),null);
+  assert.match(fx.notice(),/確認結果を保存.*報告の詳細.*更新/);
+  assert.doesNotMatch(fx.notice(),/対象と異なる|未完了/);
+  await fx.refresh(latest);
+  assert.equal(fx.state(),'確認完了');
+  assert.equal(box.querySelector('.confirmation-summary').children[0].textContent,'S-2 で「直った」を記録しました。');
 });

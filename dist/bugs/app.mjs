@@ -188,19 +188,27 @@ function closeReport() {
   if(active)globalThis.scrollTo?.(listPosition.x,listPosition.y);
   else target.scrollIntoView({block:'start'});
 }
+// 行を選んでから詳細が届くまでに保存された確認結果を、古い取得結果より優先する。
+let openingReport=null;
 async function openReport(id,move=true,allowDetail) {
   const request=allowDetail?reportRequest:++reportRequest,current=actor;
   const position=move&&!$('#detail').classList.contains('mobile-open')?{
     x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0,
     boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
   }:null;
-  const {report}=await api('reports/'+id);if(actor!==current||request!==reportRequest)return;
+  const opening=move?{id}:null;
+  if(move)openingReport=opening;
+  let report;
+  try { report=(await api('reports/'+id)).report; }
+  finally { if(openingReport===opening)openingReport=null; }
+  if(actor!==current||request!==reportRequest)return;
+  if(opening?.saved?.revision>report.revision)report=opening.saved;
   if(allowDetail&&!allowDetail())return;
   if(!move&&detailReport?.id===id&&detailReport.revision>report.revision)return;
   if(position)listPosition=position;
   selected=id;renderList();
   if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(null,'',url);}
-  renderDetail(report,move);
+  renderKnownDetail(report,move);
 }
 const confirmationSaved='確認結果を保存しました。';
 function clearConfirmationNotice() {
@@ -208,7 +216,7 @@ function clearConfirmationNotice() {
 }
 // 最新の依頼より前の結果は、同じ版を再び指定した場合も経過だけに残す。
 function currentConfirmation(report) {
-  const last=report.history?.at(-1);
+  const last=report?.history?.at(-1);
   return last?.kind==='confirmation'&&last.toStatus===report.status&&last.targetVersion===report.targetVersion?last:null;
 }
 function confirmationSummary(report) {
@@ -228,10 +236,17 @@ function confirmationSummary(report) {
   }
   return summary;
 }
+// 別の画面からの更新が一覧に届いたら、それより古い確認結果や操作を現在のものとして出さない。
+function renderKnownDetail(report,move) {
+  const row=reports.find(item=>item.id===report.id);
+  if(row?.revision>report.revision&&(report.status==='checking'||currentConfirmation(report))) {
+    renderDetail({...row,history:[]},move,true);
+  } else renderDetail(report,move);
+}
 let detailReport=null;
-function renderDetail(report,move) {
+function renderDetail(report,move,summaryOnly=false) {
   clearConfirmationNotice();
-  detailReport=report;
+  detailReport=summaryOnly?null:report;
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
   const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
@@ -241,7 +256,13 @@ function renderDetail(report,move) {
   detail.append(back,state);
   const summary=confirmationSummary(report);
   if(summary.children.length)detail.append(summary);
-  detail.append(element('h2',report.title),
+  detail.append(element('h2',report.title));
+  if(summaryOnly) {
+    detail.append(element('p','一覧の対応状況を表示しています。詳細は「更新」で確認してください。','meta'));
+    if(move){detail.scrollIntoView({block:'start'});back.focus?.({preventScroll:true});}
+    return;
+  }
+  detail.append(
     element('p',(report.reporterName===actor.name?'':report.reporterName+' · ')+time(report.createdAt),'meta'),
     ...(report.reportedVersion?[element('p','発生したバージョン：'+report.reportedVersion,'meta')]:[]),
     element('div',report.body,'report-body'),totals);
@@ -439,6 +460,9 @@ function renderWorkflow(report) {
       };
       if(!canUpdate) {
         // 別の報告を開いたときや一覧の再取得に失敗したときも、保存済みの行を古い状態にしない。
+        if(openingReport?.id===report.id&&(!openingReport.saved||openingReport.saved.revision<result.report.revision)) {
+          openingReport.saved=result.report;
+        }
         const row=reports.find(item=>item.id===report.id);
         if(row&&row.revision<result.report.revision) {
           reports=reports.map(item=>item===row?{...item,status:result.report.status,revision:result.report.revision}:item);
@@ -457,7 +481,7 @@ function renderWorkflow(report) {
         }
       } else if(allowDetail()) {
         // 保存後の再取得に失敗しても、保存応答の詳細を使い、再送を促さない。
-        if(detailReport.revision<result.report.revision)renderDetail(result.report,false);
+        if(detailReport.revision<result.report.revision)renderKnownDetail(result.report,false);
         const event=currentConfirmation(detailReport);
         const saved=event?.id===result.confirmationId?event:null;
         const outcome=!saved?'':!saved.matchesTarget?' 対象と異なる版です。':saved.result==='unresolved'?' 「まだ起きる」を記録しました。':'';
