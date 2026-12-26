@@ -29,7 +29,7 @@ test('経過の出来事は、見出しと日時・担当を1行にまとめ、�
 const detail=(over={})=>({id:'r1',title:'通知メールが届かない',body:'架空の本文',status:'complete',reporterName:actorName,createdAt:at,reportedVersion:'S-1',targetVersion:'S-2',developerNote:'',
   attachments:[],attachmentCount:0,attachmentBytes:0,history,isOwn:true,revision:3,categories:[],kind:'bug',
   github:{state:'registered',repository:'qa/booking-reports',number:101,url:'https://github.com/qa/booking-reports/issues/101',revision:1,tags:{state:'ok',labels:[],fetchedAt:null,error:null,missing:[]}},...over});
-function fixture(report) {
+function fixture(report,{realRefresh=false}={}) {
   const {node,document}=createBugDom();
   node('#report-form').elements={files:{files:[]}};
   const fetch=async url=>({ok:true,status:200,json:async()=>url.endsWith('/reports/'+report.id)?{report}:{reports:[report]}});
@@ -37,7 +37,8 @@ function fixture(report) {
   const context=vm.createContext({...view,mountFilterPanel:panel.mountFilterPanel,mountTagRoles:()=>({load:async()=>null,tags:()=>[]}),document,fetch,URL,
     location:{href:'http://127.0.0.1:4327/bugs/'},history:{replaceState(){}},crypto:{randomUUID:()=>'id'},matchMedia:()=>({matches:false}),setTimeout:()=>1,clearTimeout(){}});
   loadBugApp(context);
-  vm.runInContext('actor={id:"local-shared",role:"admin",shared:true,name:"共通の利用者",policy:{maxFiles:20,maxBytes:1000},github:{enabled:true,repository:"qa/booking-reports"}};var refresh=async()=>{};',context);
+  vm.runInContext('actor={id:"local-shared",role:"admin",shared:true,name:"共通の利用者",policy:{maxFiles:20,maxBytes:1000},github:{enabled:true,repository:"qa/booking-reports"}};',context);
+  if(!realRefresh)context.refresh=async()=>{};
   Object.assign(context,{__reports:[report]});vm.runInContext('reports=__reports;',context);
   return {node,context,show:async()=>{await vm.runInContext('openReport',context)(report.id,false);}};
 }
@@ -319,4 +320,90 @@ test('再対応後の修正済み・公開待ちで開発側の公開と確認�
     assert.equal(Boolean(action),!tester);
     if(!tester)assert.equal(action.children[0].textContent,'公開してテスターへ確認を依頼する…');
   }
+});
+
+// 確認の送信中に手動更新や別の報告への移動があっても、保存応答を元の報告にだけ反映する。
+async function pendingConfirmation() {
+  const a=detail({status:'checking',history:history.slice(0,3)}),b=detail({...a,id:'r2',title:'別の報告'});
+  const event={...history[3],id:'c1',result:'resolved',toStatus:'complete'};
+  const saved={...a,status:'complete',revision:4,history:[...a.history,event]};
+  const {context,node}=fixture(a,{realRefresh:true}),post=Promise.withResolvers(),list=Promise.withResolvers();
+  let latest=a,holdList=false;
+  context.fetch=async url=>{
+    if(url.endsWith('/confirmations'))return post.promise;
+    if(url.endsWith('/reports'))return holdList?list.promise:reply({reports:[latest,b]});
+    return reply({report:{...(url.endsWith('/r2')?b:latest)}});
+  };
+  const show=id=>context.openReport(id);
+  const input=()=>{
+    const box=node('#detail').querySelector('.workflow-panel');
+    box.querySelector('.workflow-actions').children[0].onclick();
+    const form=box.children.find(item=>item.tag==='form');
+    form.elements.version.value='S-2';form.elements.result.value='resolved';
+    return form;
+  };
+  await context.refresh();await show(a.id);
+  const sent=input().onsubmit({preventDefault(){}});
+  return {
+    node,show,input,sent,list,a,b,saved,
+    loadOldDetail:promise=>{
+      const fetch=context.fetch;context.fetch=()=>promise;
+      const loading=context.openReport(a.id,false);context.fetch=fetch;return loading;
+    },
+    reloadOldList:()=>context.reload({reports:[a,b]}),
+    refresh:async(report=a)=>{latest=report;await context.refresh();},
+    save:(hold=false)=>{latest=saved;holdList=hold;post.resolve(reply({report:saved,confirmationId:event.id}));},
+    row:()=>node('#reports').children[0].querySelector('.status').textContent,
+    state:()=>node('#detail').querySelector('.status').textContent,
+    notice:()=>node('#notice').textContent
+  };
+}
+
+for(const failed of [false,true])test('確認の送信中に同じ報告を更新してから保存に成功し、再取得が'+(failed?'失敗':'成功')+'しても詳細と一覧は確認完了になる',async()=>{
+  const fx=await pendingConfirmation();
+  await fx.refresh();assert.equal(fx.state(),'テスター確認待ち');
+  fx.save(failed);
+  if(failed)fx.list.resolve(reply({error:'一覧取得失敗'},503));
+  await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
+  assert.match(fx.notice(),/確認結果を保存/);
+  assert.equal(fx.notice().includes('一覧取得失敗'),failed);
+});
+
+for(const after of [false,true])test('確認保存の'+(after?'再取得中':'応答前')+'に別の報告を開くと元の行だけを更新し、別の入力を残す',async()=>{
+  const fx=await pendingConfirmation();
+  if(after){fx.save(true);await new Promise(resolve=>setImmediate(resolve));}
+  await fx.show('r2');
+  const form=fx.input();form.elements.note.value='別の入力';
+  if(after)fx.list.resolve(reply({reports:[fx.saved,fx.b]}));
+  else fx.save();
+  await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'テスター確認待ち');
+  assert.equal(fx.notice(),'');assert.ok(fx.node('#detail').contains(form));assert.equal(form.elements.note.value,'別の入力');
+});
+
+test('送信後に同じ報告の入力を開き直すと、遅れた確認の応答で入力と通知を置き換えない',async()=>{
+  const fx=await pendingConfirmation();await fx.refresh();
+  const form=fx.input();form.elements.note.value='次の確認';
+  fx.save();await fx.sent;
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.notice(),'');
+  assert.ok(fx.node('#detail').contains(form));assert.equal(form.elements.note.value,'次の確認');
+});
+
+test('保存応答より新しい確認依頼が表示済みなら一覧も詳細も前の確認完了に戻さない',async()=>{
+  const fx=await pendingConfirmation();await fx.refresh({...fx.a,revision:5,targetVersion:'S-3'});
+  fx.save();await fx.sent;
+  assert.equal(fx.row(),'テスター確認待ち');assert.equal(fx.state(),'テスター確認待ち');
+  assert.match(fx.node('#detail').querySelector('.confirmation-summary').children[0].textContent,/S-3/);
+  assert.equal(fx.notice(),'');
+});
+
+
+test('保存前に読み始めた一覧と詳細が遅れても保存後の確認完了を保つ',async()=>{
+  const fx=await pendingConfirmation(),old=Promise.withResolvers();
+  const loading=fx.loadOldDetail(old.promise);
+  fx.save();await fx.sent;
+  old.resolve(reply({report:fx.a}));await loading;
+  await fx.reloadOldList();
+  assert.equal(fx.row(),'確認完了');assert.equal(fx.state(),'確認完了');
 });

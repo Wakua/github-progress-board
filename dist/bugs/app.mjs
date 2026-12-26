@@ -85,12 +85,14 @@ function classificationWarning() {
   return rolesError?readFailure('タグの役割',rolesError)+' 分類は前回のままです。「更新」で再確認してください。':'';
 }
 async function reload(result,{deferRolesNotice=false}={}) {
-  reports=result.reports;
+  // 保存前に取得を始めた一覧が遅れても、確認結果を古い対応状況に戻さない。
+  const known=new Map(reports.map(item=>[item.id,item]));
+  reports=result.reports.map(item=>known.get(item.id)?.revision>item.revision?known.get(item.id):item);
   const failure=await tagRoles.load(); rolesError=failure?failure.message:'';
   if(!deferRolesNotice&&(failure||currentNotice.roles))notice('',false,failure?rolesNotice(failure.message):'');
   renderFilters(); await search();
 }
-async function refresh({afterStatusSave=false}={}) {
+async function refresh({afterStatusSave=false,allowDetail}={}) {
   const current=actor;
   let result;
   try { result=await api('reports'); }
@@ -101,7 +103,7 @@ async function refresh({afterStatusSave=false}={}) {
   if(actor!==current)return;
   await reload(result,{deferRolesNotice:afterStatusSave});
   if(selected && $('#detail').classList.contains('mobile-open') && reports.some(report=>report.id===selected)) {
-    try { await openReport(selected,false); }
+    try { if(!allowDetail||allowDetail())await openReport(selected,false,allowDetail); }
     catch(error) {
       if(!afterStatusSave)throw error;
       scheduleStatusRefresh();
@@ -186,13 +188,15 @@ function closeReport() {
   if(active)globalThis.scrollTo?.(listPosition.x,listPosition.y);
   else target.scrollIntoView({block:'start'});
 }
-async function openReport(id,move=true) {
-  const request=++reportRequest,current=actor;
+async function openReport(id,move=true,allowDetail) {
+  const request=allowDetail?reportRequest:++reportRequest,current=actor;
   const position=move&&!$('#detail').classList.contains('mobile-open')?{
     x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0,
     boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
   }:null;
   const {report}=await api('reports/'+id);if(actor!==current||request!==reportRequest)return;
+  if(allowDetail&&!allowDetail())return;
+  if(!move&&detailReport?.id===id&&detailReport.revision>report.revision)return;
   if(position)listPosition=position;
   selected=id;renderList();
   if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(null,'',url);}
@@ -389,7 +393,7 @@ function renderWorkflow(report) {
   const isAdmin=actor.role==='admin',canUpdate=isAdmin&&nextStatusNames[report.status],canConfirm=(actor.shared || actor.role==='tester'&&report.isOwn)&&report.status==='checking';
   if(!canUpdate&&!canConfirm){box.hidden=!line.children.length&&!report.developerNote;return box;}
   const form=element('form'),error=element('p','','error-text'),requestId=crypto.randomUUID();
-  form.hidden=true;
+  form.hidden=true;form.className='workflow-form';
   function field(labelText,name,value,{multiline=false,required=false,maxLength=200}={}) {
     const label=element('label',labelText),control=element(multiline?'textarea':'input');control.name=name;control.value=value;control.required=required;control.maxLength=maxLength;
     if(multiline)control.rows=3;
@@ -426,8 +430,23 @@ function renderWorkflow(report) {
     try {
       const result=await api('reports/'+report.id+(canUpdate?'/status':'/confirmations'),json(payload));
       if(actor!==current)return;
-      if(!canUpdate&&detailReport!==report)return;
-      const readError=await refresh({afterStatusSave:true});
+      // 同じ報告を「更新」しても保存結果を反映する。別の報告や新しい入力には割り込まない。
+      const allowDetail=()=>{
+        if(selected!==report.id||!$('#detail').classList.contains('mobile-open'))return false;
+        if(detailReport?.id!==report.id||detailReport.revision>result.report.revision)return false;
+        const next=$('#detail').querySelector('.workflow-form');
+        return !next||next===form||next.hidden;
+      };
+      if(!canUpdate) {
+        // 別の報告を開いたときや一覧の再取得に失敗したときも、保存済みの行を古い状態にしない。
+        const row=reports.find(item=>item.id===report.id);
+        if(row&&row.revision<result.report.revision) {
+          reports=reports.map(item=>item===row?{...item,status:result.report.status,revision:result.report.revision}:item);
+          renderList();
+        }
+        if(!allowDetail())return;
+      }
+      const readError=await refresh({afterStatusSave:true,allowDetail:canUpdate?undefined:allowDetail});
       if(actor!==current)return;
       if(canUpdate) {
         const warning=classificationWarning();
@@ -436,9 +455,9 @@ function renderWorkflow(report) {
         if((warning||readError)&&selected===report.id&&$('#detail').classList.contains('mobile-open')) {
           $('#workspace').scrollIntoView({block:'start'});
         }
-      } else if(selected===report.id&&$('#detail').classList.contains('mobile-open')) {
+      } else if(allowDetail()) {
         // 保存後の再取得に失敗しても、保存応答の詳細を使い、再送を促さない。
-        if(readError&&detailReport===report)renderDetail(result.report,false);
+        if(detailReport.revision<result.report.revision)renderDetail(result.report,false);
         const event=currentConfirmation(detailReport);
         const saved=event?.id===result.confirmationId?event:null;
         const outcome=!saved?'':!saved.matchesTarget?' 対象と異なる版です。':saved.result==='unresolved'?' 「まだ起きる」を記録しました。':'';
