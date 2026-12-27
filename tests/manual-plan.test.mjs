@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { addDecision, addGoal, addTask, createWorkspaceStore, emptyWorkspace, registerProject, STORAGE_KEY, updateProject } from '../dist/workspace.mjs';
+import { applyManualPlan, listManualPlan } from '../dist/manual-plan.mjs';
+import { availableTasks, resolveDecision } from '../dist/engine.mjs';
+import { createManualRelay } from '../server/manual-relay.mjs';
+
+function fixture() {
+  const initial = emptyWorkspace();
+  for (const id of ['one','two']) {
+    const {data} = registerProject(initial, {name:id}, () => id);
+    addGoal(data, id, {title:'会場の準備'}, () => 'g');
+    addTask(data, id, {title:'搬入', goalId:'g', status:'todo'}, () => 't');
+  }
+  const saved = new Map([[STORAGE_KEY, JSON.stringify(initial)]]);
+  const storage = {getItem:k => saved.get(k) ?? null, setItem:(k,v) => saved.set(k,v)};
+  const store = createWorkspaceStore(storage);
+  const list = () => listManualPlan(store.snapshot(), 'two');
+  const save = (...ops) => {
+    let ids;
+    store.transact(draft => { ids = applyManualPlan(draft, 'two', ops); });
+    return ids;
+  };
+  return {initial, store, storage, save, list};
+}
+
+const range = {op:'period.add', title:'準備', startDate:'2028-02-28', endDate:'2028-03-01'};
+
+test('うるう日を含む期間、同日への変更、未割当への変更を作業期限に反映する', async () => {
+  const {initial,store,save,list} = fixture();
+  const [id] = save(range);
+  assert.equal(store.snapshot().projects[1].data.iterations[0].durationDays,3);
+  save({op:'task.update',id:'t',iterationId:id,owner:'担当A',estimatePoints:1.5});
+  const assigned = await list();
+  assert.equal(assigned.tasks[0].deadline,range.endDate);
+  save({op:'period.update',id,endDate:range.startDate});
+  const edited = await list();
+  assert.notEqual(edited.revision,assigned.revision);
+  assert.deepEqual(edited.tasks[0],{...assigned.tasks[0], deadline:range.startDate});
+  assert.match(store.snapshot().projects[1].data.history[0].text,/2028-03-01 → 2028-02-28/);
+  save({op:'task.update',id:'t',iterationId:null,owner:null});
+  assert.equal((await list()).tasks[0].deadline,null);
+  assert.deepEqual(store.snapshot().projects[0],initial.projects[0]);
+});
+
+test('無効な日付、参照先、操作、指定外の項目は一括で取り消す', () => {
+  const {initial,store,save} = fixture();
+  for (const op of [
+    {...range,startDate:'2027-02-29'}, {...range,endDate:'2028-02-27'}, {...range,endDate:''},
+    {...range,title:' '}, {...range,op:'period.update',id:'missing'},
+    {op:'task.add',title:'設置',goalId:'missing'}, {op:'task.update',id:'t',projectId:'one'},
+    {op:'task.update',id:'t',estimatePoints:-1}, {op:'progress.set',id:'t',status:'done'},
+    {op:'task.update',id:'t'}, {op:'period.update',id:'i'}, {op:'project.update'}, {op:'constructor'}, null
+  ]) {
+    assert.throws(() => save({op:'goal.add',title:'追加されない'},op));
+    assert.deepEqual(store.snapshot(),initial);
+  }
+});
+
+test('作業は状態の省略時に未確認とし、未着手と明示した作業だけを着手候補にする', async () => {
+  const {save,list,store} = fixture();
+  const task = {op:'task.add',goalId:'g',title:'会場案内'};
+  const ids = save(task,{...task,status:'unknown'},{...task,status:'todo'});
+  const tasks = (await list()).tasks.filter(t=>ids.includes(t.id));
+  assert.deepEqual(tasks.map(t=>t.status),['unknown','unknown','todo']);
+  const available = availableTasks(store.snapshot().projects[1].data).map(t=>t.id);
+  assert.deepEqual(available.filter(id=>ids.includes(id)),[ids[2]]);
+  assert.throws(() => save({...task,status:'active'}),/登録時の状態/);
+  assert.throws(() => save({op:'progress.set',id:ids[0],status:'active'}));
+  save({op:'progress.set',id:ids[0],status:'todo'});
+  assert.equal((await list()).tasks.find(t=>t.id===ids[0]).status,'todo');
+});
+
+test('判断作業の条件と進捗をCLIで上書きせず、画面での判断によってだけ元の待ちが解ける', async () => {
+  const {save,list,store} = fixture();
+  const edit = action => store.transact(draft => updateProject(draft,'two',action));
+  edit(data => addDecision(data,'two','t',{title:'会場を決める',options:['東館','西館']}));
+  const {id,decisionId} = (await list()).tasks.find(t=>t.decisionId);
+  const original = store.snapshot();
+  for (const attempt of [
+    {op:'task.update',id,criteria:[]}, {op:'task.update',id,title:'別の判断'},
+    {op:'progress.set',id,criterion:0,checked:true}, {op:'progress.set',id,status:'active'},
+    {op:'progress.set',id,evidence:'仮'}
+  ]) {
+    assert.throws(()=>save({op:'task.update',id,owner:'担当A'},attempt),/判断作業/);
+    assert.deepEqual(store.snapshot(),original);
+  }
+  assert.throws(()=>save({op:'progress.set',id:'t',status:'active'}),/前提/);
+  edit(data=>resolveDecision(data,decisionId,'東館','搬入口が近い'));
+  assert.throws(()=>save({op:'progress.set',id,status:'todo'}),/判断作業/);
+  save({op:'progress.set',id:'t',status:'active'});
+  assert.equal((await list()).tasks.find(t=>t.id===id).status,'done');
+});
+
+test('完了条件と確認待ちを経て完了し、再開時に確認を戻す', async () => {
+  const {save,list} = fixture();
+  const status = status => ({op:'progress.set',id:'t',status});
+  save(status('active'));
+  assert.throws(() => save(status('review')),/完了条件/);
+  save({op:'task.update',id:'t',criteria:['搬入確認','片付け']});
+  save({op:'progress.set',id:'t',criterion:0,checked:true});
+  assert.equal((await list()).tasks[0].progress.percent,50);
+  assert.throws(() => save(status('review')),/完了条件/);
+  save({...status('review'),criterion:1,checked:true},status('done'));
+  assert.equal((await list()).tasks[0].status,'done');
+  assert.throws(() => save(status('active')));
+  save(status('todo'));
+  assert.equal((await list()).tasks[0].progress.achieved,0);
+});
+
+test('別タブが保存したらCLIの変更を保存せず、再読込まで停止する', async () => {
+  const {store,storage,save} = fixture();
+  const other = createWorkspaceStore(storage);
+  other.transact(draft => applyManualPlan(draft,'two',[range]));
+  assert.throws(() => save({op:'goal.add',title:'競合'}),/別のタブ/);
+  assert.equal(store.status().readOnly,true);
+  assert.deepEqual(createWorkspaceStore(storage).snapshot(),other.snapshot());
+});
+
+test('接続許可以前、別のキー、別の送信元からの操作を拒否する', async t => {
+  const relay = createManualRelay();
+  const server = createServer((req,res) => relay(req,res,req.url,origin));
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const origin = 'http://127.0.0.1:'+server.address().port;
+  const send = async (path,headers={},body='{}') => {
+    const response = await fetch(origin+'/api/manual-plan/'+path,{method:'POST',body,
+      headers:{'Content-Type':'application/json','X-Manual-Session':'a'.repeat(64),...headers}});
+    await response.text();
+    return response.status;
+  };
+  assert.equal(await send('command'),409);
+  assert.equal(await send('command',{origin}),403);
+  assert.equal(await send('command',{'X-Manual-Session':'invalid'}),403);
+  assert.equal(await send('poll',{origin:'http://example.invalid'}),403);
+  assert.equal(await send('result',{origin}),404);
+  assert.equal(await send('command',{},'x'.repeat(131073)),413);
+});
