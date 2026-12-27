@@ -1,3 +1,4 @@
+import { releaseReadiness } from './test-release-readiness.mjs';
 import { planScope } from './test-release-scope.mjs';
 import { TestStoreError } from './test-store.mjs';
 import { CASE_IMPORT_BODY_LIMIT } from '../dist/testing/case-import-model.mjs';
@@ -20,7 +21,7 @@ function readJson(req, limit = 262144, sizeError = 'invalid_request') {
   });
 }
 
-export async function handleTestApi(req, res, pathname, getStore, loadDecisionTables, bugs) {
+export async function handleTestApi(req, res, pathname, getStore, loadDecisionTables, bugs, params = new URLSearchParams()) {
   const send = (status, body) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
   const sendPlan = plan => {
     bugs?.annotate([plan]);
@@ -62,6 +63,12 @@ export async function handleTestApi(req, res, pathname, getStore, loadDecisionTa
       send(201, getStore().newCase()); return;
     }
     if (pathname === '/api/testing/cases' && req.method === 'PUT') { const body = await readJson(req); send(200, getStore().save(body)); return; }
+    if (pathname === '/api/testing/release-readiness') {
+      if (req.method !== 'GET') throw new TestStoreError(405,'invalid_request');
+      const result = releaseReadiness(getStore,bugs,params);
+      send(result.sources.scope === 'failed' ? 503 : 200,result);
+      return;
+    }
     const scope = pathname.match(/^\/api\/testing\/plans\/TP-([1-9]\d{0,9})\/release-scope$/);
     if (scope) {
       res.setHeader('Cache-Control','no-store');
