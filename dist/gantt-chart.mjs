@@ -1,10 +1,12 @@
+import { publicationLabel, drawCalendar } from './gantt-calendar.mjs';
+import { arrangeWideGantt, wideTask } from './gantt-wide.mjs';
 import { axisFor, calendarPosition, positionText, diagnosticText, diagnosticReason, parseDate, monthDay, addDays } from './gantt-axis.mjs';
 import { goalSchedule } from './gantt-groups.mjs';
 import { releaseDependencies, projectDependencies } from './gantt-dependencies.mjs';
 import { validWorkProgress } from './milestone-schedule.mjs';
 import { incompleteForecast } from './gantt-forecast-judgment.mjs';
 import { goalTaskCounts } from './release-task-counts.mjs';
-import { taskOwner, taskOwnerLabel, taskPhase } from './gantt-filter-model.mjs';
+import { taskOwner, taskOwnerLabel, taskPhase, testStage } from './gantt-filter-model.mjs';
 import { planRelationLabels } from './release-plan-relations.mjs';
 
 const boundFactors = { dependencies: '依存関係と開始条件', workload: '担当者の作業量', both: '依存関係と担当者の作業量' };
@@ -30,6 +32,7 @@ export function mountGanttChart(root, input, result, milestone, options = {}) {
 const $ = selector => root.querySelector(selector.startsWith('#') ? '[data-gantt="'+selector.slice(1)+'"]' : selector);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const fact = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
+let updateLines, calendarWidth;
 let selectedScale = options.scale, scale, fittedWidth, fittedFontSize, opener, history = [];
 const overlaps = result.overlaps.filter(item => item.taskKeys.some(key => milestone.taskKeys.includes(key)));
 const unchecked = result.overlapUnchecked.filter(item => milestone.taskKeys.includes(item.key));
@@ -37,6 +40,8 @@ const dialog = $('#details'), chart = $('#chart');
 const dates = $('#dates'), timeline = $('.timeline-scroll');
 const frame = $('.timeline-frame'), ruler = $('.timeline-ruler');
 const fold = options.fold;
+const scaleButtons = [...root.querySelectorAll('.scale-buttons button')];
+const publication = options.publication ?? {};
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
@@ -52,6 +57,15 @@ const releaseByTask = new Map(input.milestones.flatMap(m => m.tasks.keys.map(k =
 let projected = [];
 const sources = new Map(input.issues.map(issue => [issue.key, issue]));
 const source = key => sources.get(key);
+const waiting = new Set(dependencyData.allEdges
+  .filter(edge => source(edge.from)?.completion.value === 'not-done').map(edge => edge.to));
+const conflicts = new Map();
+for (const overlap of overlaps) {
+  for (const key of overlap.taskKeys) {
+    if (!conflicts.has(key)) conflicts.set(key, []);
+    conflicts.get(key).push(overlap);
+  }
+}
 const title = key => source(key)?.title || key;
 const taskLink = key => `<button class="plain-action" data-follow="${escape(key)}">${escape(title(key))}</button>`;
 const planningGapList = items => `<ul>${items.map(item => `<li>${taskLink(item.key)}<p>${item.reasons.map(reason => reason === 'owner-unknown' ? escape(taskOwnerLabel(taskOwner(source(item.key)))) : planningGapLabels[reason]).join('・')}</p></li>`).join('')}</ul>`;
@@ -91,11 +105,13 @@ function updateRelations() {
     $('#relations').innerHTML = links.join('');
     return;
   }
-  const shown = projected.slice(0,3);
+  const compact = options.wide && projected.length > 3 &&
+    options.groups.some(group => group.children && !fold.parents.has(group.key));
+  const shown = compact ? [] : projected.slice(0,3);
   const links = shown.map(p => relationButton(p.key,pairName(p)));
-  if (shown.length < projected.length) links.push(relationButton('dependencies','ほか'+(projected.length-shown.length)+'組'));
+  if (shown.length < projected.length) links.push(relationButton('dependencies',(compact ? '前提 ' : 'ほか')+(projected.length-shown.length)+'組'));
   if (displayedGaps.length) links.push(relationButton('dependency-gaps','前提未確認 '+displayedGaps.length+'件'));
-  $('#relations').innerHTML = links.length ? '<span>子作業の前提 → 後続</span>'+links.join('') : '取得した範囲に依存の登録なし';
+  $('#relations').innerHTML = links.length ? (compact ? '' : '<span>子作業の前提 → 後続</span>')+links.join('') : '取得した範囲に依存の登録なし';
 }
 function dependencyDetail(pair) {
   return '<ul>'+pair.edges.map(edge => {
@@ -166,7 +182,12 @@ function load() {
     const warning = item.iterationOverflow ? '期間外' : '';
     const phase = taskPhase(source(item.key));
     const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
-    return `<div class="row"><div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div><div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${point ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
+    const name = options.wide ? wideTask(item,taskOwnerLabel(taskOwner(source(item.key))),phase,
+      progressDisplay(source(item.key).planning.workProgressPercent).label,title(item.key),
+      [critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
+      { waiting:waiting.has(item.key), conflict:conflicts.has(item.key), stage:testStage(source(item.key)) })
+      : `<div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div>`;
+    return `<div class="row">${name}<div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${point ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
     const ids = plan?.byRow.get(key) ?? [];
@@ -182,6 +203,21 @@ function load() {
     return names?.size ? '<span class="gantt-plan-release">'+escape([...names].join('・'))+'</span>' : '';
   }
   let groupIndex = 0;
+  function groupProgress(group) {
+    let points = 0, weighted = 0;
+    function add(entry) {
+      if (!entry.task) return entry.children.every(add);
+      const fields = source(entry.key)?.planning;
+      const estimate = fields?.estimatePoints;
+      if (!estimate || estimate.problem || !Number.isFinite(estimate.value)) return false;
+      const progress = entry.task.completion.value === 'done' ? 100 : progressDisplay(fields.workProgressPercent).value;
+      if (progress === null) return false;
+      points += estimate.value;
+      weighted += estimate.value * progress;
+      return true;
+    }
+    return add(group) && points > 0 ? weighted/points : null;
+  }
   function scheduleTrack(key, range) {
     const { earliestStart, earliestFinish, scheduled, remaining, firstUnscheduled } = range;
     if (!scheduled) {
@@ -205,17 +241,21 @@ function load() {
       const goal = depth === 0 && entry.key !== 'other-work';
       const fullEntry = options.fullGroups?.get(entry.key) ?? entry;
       const range = goal || insideGoal ? goalSchedule(fullEntry) : null;
+      if (range && options.wide) {
+        const progress = groupProgress(fullEntry);
+        if (progress !== null) range.progress = progress;
+      }
       const counts = options.tasksByKey ? goalTaskCounts(fullEntry, options.tasksByKey) : null;
       const metrics = range ? completionCount(range, counts) : '';
       const parentLink = goal && source(entry.key) && !source(entry.key).external
-        ? '<a class="goal-issue" href="'+escape(entry.key)+'" target="_blank" rel="noopener noreferrer">子Issueの追加はGitHubで ↗</a>' : '';
-      const heading = `<div class="parent-heading ${goal?'goal-heading':entry.key==='other-work'?'other-heading':''}" style="--level:${Math.min(depth,3)}"><button type="button" class="fold-button" data-parent="${escape(entry.key)}" id="${id}-toggle" aria-expanded="${expanded}" aria-controls="${id}" ${range ? `aria-describedby="${id}-metrics"` : ''}>${escape(entry.title ?? title(entry.key))}</button>${range ? `<span class="goal-metrics" id="${id}-metrics">${metrics}</span>` : ''}${releaseNames(entry.key)}</div>`;
+        ? '<a class="goal-issue" href="'+escape(entry.key)+'" target="_blank" rel="noopener noreferrer" aria-label="子Issueの追加はGitHubで">'+(options.wide ? "↗" : "子Issueの追加はGitHubで ↗")+'</a>' : '';
+      const heading = `<div class="parent-heading ${goal?'goal-heading':entry.key==='other-work'?'other-heading':''}" style="--level:${Math.min(depth,3)}"><button type="button" class="fold-button" data-parent="${escape(entry.key)}" id="${id}-toggle" aria-expanded="${expanded}" aria-controls="${id}" ${range ? `aria-describedby="${id}-metrics"` : ''}>${escape(entry.title ?? title(entry.key))}</button>${range ? `<span class="goal-metrics" id="${id}-metrics">${metrics}</span>` : ''}${options.wide ? parentLink : ''}${releaseNames(entry.key)}</div>`;
       let row = heading;
       if (range) {
         goalSchedules.set(entry.key, range);
         row = `<div class="row gantt-goal-row">${heading}${scheduleTrack(entry.key,range)}</div>`;
       }
-      const content = `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
+      const content = `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${options.wide ? '' : parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
       return plan && depth === 0 ? '<div class="gantt-plan-goal">'+content+'</div>' : content;
     }).join('');
   }
@@ -234,22 +274,67 @@ function load() {
     const links = [...$('#relations').querySelectorAll('[data-relation]')];
     openDetails(key,links.find(b=>b.dataset.relation===key) ?? links.find(b=>b.dataset.relation==='dependencies'));
   };
+  if (options.wide) {
+    for (const toggle of chart.querySelectorAll('[data-parent]')) {
+      const key = toggle.dataset.parent;
+      if (!goalSchedules.has(key) || !source(key)) continue;
+      const button = document.createElement('button');
+      button.className = 'group-details';
+      button.type = 'button';
+      button.textContent = '内訳 ›';
+      button.setAttribute('aria-label',title(key)+'の内訳');
+      button.dataset.panel = key;
+      button.onclick = () => openDetails(key,button);
+      toggle.before(button);
+    }
+    for (const bar of chart.querySelectorAll('[data-bar]')) {
+      bar.onclick = () => bar.closest('.row').querySelector('[data-task]').click();
+    }
+  }
+  const parents = [...chart.querySelectorAll('[data-parent]')];
+  const toggleAll = document.createElement('button');
+  if (options.wide && parents.length) {
+    toggleAll.type = 'button';
+    toggleAll.className = 'wide-fold';
+    $('.timeline-toolbar').prepend(toggleAll);
+    toggleAll.onclick = () => {
+      const hide = !parents.some(button=>button.getAttribute('aria-expanded')==='false');
+      for (const button of parents) setFold(button,hide);
+      if (!hide) root.closest('.gantt').scrollIntoView({block:'start'});
+      updateOverview();
+      drawDependencies();
+    };
+  }
+  function setFold(button,hide) {
+    const key = button.dataset.parent;
+    document.getElementById(button.getAttribute('aria-controls')).hidden = hide;
+    if (hide) fold.parents.add(key);
+    else fold.parents.delete(key);
+    button.setAttribute('aria-expanded',String(!hide));
+  }
   function updateOverview() {
+    toggleAll.textContent = parents.some(button=>button.getAttribute('aria-expanded')==='false') ? 'すべて展開' : '折りたたむ';
     updateRelations();
     root.classList.toggle('goals-only', options.groups.every(entry => fold.parents.has(entry.key)));
   }
   updateOverview();
-  for (const button of chart.querySelectorAll('[data-parent]')) button.onclick = () => {
-    const key = button.dataset.parent;
-    const group = document.getElementById(button.getAttribute('aria-controls'));
-    group.hidden = !group.hidden;
-    if (group.hidden) fold.parents.add(key);
-    else fold.parents.delete(key);
-    button.setAttribute('aria-expanded', String(!group.hidden));
+  for (const button of parents) button.onclick = () => {
+    setFold(button,button.getAttribute('aria-expanded')==='true');
     updateOverview();
     drawDependencies();
   };
-  for (const button of chart.querySelectorAll('[data-task]')) button.onclick = () => openDetails(button.dataset.task, button);
+  for (const button of chart.querySelectorAll('[data-task]')) button.onclick = event => {
+    const key = button.dataset.task;
+    openDetails(event.target.closest('.wide-owner') ? 'owner:'+key : key, button);
+  };
+  if (options.wide) for (const button of chart.querySelectorAll('[data-task]')) {
+    button.setAttribute('aria-keyshortcuts','Alt+Enter');
+    button.onkeydown = event => {
+      if (!event.altKey || event.key !== 'Enter') return;
+      event.preventDefault();
+      openDetails('owner:'+button.dataset.task,button);
+    };
+  }
   const empty = options.groups.length === 0;
   $('.legend').hidden = empty;
   const releaseToggle = $('#release-toggle'), schedule = $('.card');
@@ -258,10 +343,15 @@ function load() {
   releaseToggle.disabled = empty;
   function displayRelease() {
     schedule.hidden = empty || fold.collapsed;
+    if (options.wide) {
+      root.classList.toggle('wide-closed',schedule.hidden);
+      (schedule.hidden ? $('.title-row') : $('.legend')).append($('#release-details'));
+    }
     releaseToggle.setAttribute('aria-expanded', String(!schedule.hidden));
   }
   releaseToggle.onclick = () => { fold.collapsed = !fold.collapsed; displayRelease(); redraw(); };
   displayRelease();
+  if (options.wide) updateLines = arrangeWideGantt(root, options.selection, input.baseDate, options.theme, publication, drawDependencies, options.unfilteredGroups);
   renderScale();
 }
 function openDetails(key, button) {
@@ -272,11 +362,37 @@ function showDetails(key) {
   history.push(key);
   $('#back').hidden = history.length < 2;
   let heading, body;
-  if (key === 'release') {
+  dialog.classList.toggle('owner-summary',key.startsWith('owner:'));
+  if (key.startsWith('owner:')) {
+    const taskKey = key.slice(6);
+    const issue = source(taskKey);
+    const item = task(taskKey);
+    const progress = progressDisplay(issue.planning.workProgressPercent);
+    const owner = taskOwnerLabel(taskOwner(issue));
+    const busy = conflicts.get(taskKey) ?? [];
+    const period = item?.earliestStart ? positionText(item.earliestStart)+' → '+positionText(item.earliestFinish) :
+      issue.completion.value === 'done' ? '完了済み（実績日不明）' : '未算出';
+    heading = title(taskKey);
+    body = '<p>'+escape(testStage(issue) ?? taskPhase(issue))+'　'+escape(issue.category)+'　進捗 '+escape(progress.label)+'</p>'+
+      '<dl class="facts">'+fact('担当',escape(owner))+fact('期間',period)+'</dl>';
+    const unknown = unchecked.some(row=>row.key===taskKey) || !item?.earliestStart || !taskOwner(issue) || typeof taskOwner(issue) !== 'string';
+    body += '<section class="busy"><h3>担当の重複</h3>'+
+      (busy.length ? busy.map(group=>'<p>'+positionText(group.start)+' → '+positionText(group.finish)+'</p>'+
+        group.taskKeys.filter(other=>other!==taskKey).map(taskLink).join(' ')).join('')
+        : unknown ? '未確認' : '取得した範囲に重複なし')+'</section>'+
+      '<button class="plain-action" data-follow="'+escape(taskKey)+'">作業の詳細</button>';
+  } else if (key === 'release') {
     heading = input.milestones.find(item => item.key === milestone.key).title;
     const bounds = milestone.completionBounds;
     body = '<dl class="facts completion-facts">' + fact('基準日', input.baseDate) + fact('取得時点', input.fetchedAt)
       + fact('完了までの下限', bounds?.bound?.display ?? '未算出');
+    if (options.wide) {
+      body += fact('凡例','青緑は完了分、灰色は残り、◆は0日、CPと太枠はクリティカルパス。担当の強調は日程の重複。') +
+        fact('公開予定',publicationLabel(publication.planned)) +
+        fact('公開見込み（算出結果）',publicationLabel(publication.calculated)) +
+        fact('マージ期限',milestone.dueDate ?? '未設定') +
+        fact('日付の根拠','公開予定と見込みは受け取った日付のみ。空欄は未設定、未取得は不明。マージ期限はMilestoneの期日。');
+    }
     if (bounds) {
       const { workload, workloadPartial, owners } = bounds;
       const label = workload && workloadPartial ? '担当者の作業量（判明分）' : '担当者の作業量';
@@ -343,6 +459,15 @@ function showDetails(key) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
       body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
       body += taskDependencyDetails(key, original);
+    } else if (options.wide && goalSchedules.has(key)) {
+      const group = options.fullGroups.get(key);
+      const range = goalSchedules.get(key);
+      const counts = options.tasksByKey && goalTaskCounts(group,options.tasksByKey);
+      body = '<p>'+completionCount(range,counts)+'</p><dl class="facts">'+
+        fact('日程',positionText(range.earliestStart)+' → '+positionText(range.earliestFinish))+
+        fact('算出済み',range.scheduled+' / '+range.remaining+'件')+
+        fact('進捗',range.progress == null ? '不明' : Number(range.progress.toFixed(2))+'%（見積で加重）')+
+        '</dl><ul>'+group.children.map(child=>'<li>'+taskLink(child.key)+'</li>').join('')+'</ul>';
     } else if (!item) {
       body = `<p>${original ? (original.state.value ?? '状態未取得') : 'Issue未取得'}・${original?.children.keys.length ? '集約Issue' : original?.completion.value === 'done' ? '完了済み' : '日程未算出'}</p><ul>${(original?.children.keys || []).map(k => `<li>${taskLink(k)}</li>`).join('')}</ul>`;
       if (original?.children.complete && original.children.totalCount === 0) {
@@ -355,6 +480,17 @@ function showDetails(key) {
       const progressText = escape(progress.label) + (progress.value === 100 && item.completion.value !== 'done' ? '・未完了' : '');
       const meter = progress.value === null ? '' : `<span class="progress-track" role="progressbar" aria-label="${escape(heading)}の作業進捗率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.value}"><span style="width:${progress.value}%"></span></span>`;
       body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', owner)}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
+      if (options.wide) {
+        body += '<p>工程　'+escape(testStage(original) ?? taskPhase(original))+'</p>';
+        const stage = testStage(original);
+        const path = reverse?.critical ? '<span class="detail-cp"> CP · クリティカルパス</span>' : '';
+        if (stage || path) body += '<p>'+escape(stage ?? '')+path+'</p>';
+        if (conflicts.has(key)) {
+          body += '<section class="conflicts"><h3>担当の重複 · '+owner+'</h3>' +
+            conflicts.get(key).map(group => '<p>'+positionText(group.start)+' → '+positionText(group.finish)+'</p>' +
+              group.taskKeys.filter(other => other !== key).map(taskLink).join(' ')).join('') + '</section>';
+        }
+      }
       if (item.iterationOverflow) body += `<p class="warn">Iteration終了 ${original.planning.iteration.value.endDate} を${item.iterationOverflow.display}超過</p>`;
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
       body += taskDependencyDetails(key, original);
@@ -394,24 +530,33 @@ function taskDependencyDetails(key, original) {
     body += aggregates.map(key => `<details open><summary>${escape(title(key))} · ${source(key).state.value === 'closed' ? 'Closed' : 'Open'}</summary>${hierarchyHtml(key)}</details>`).join('');
   }
   if (!aggregates.length || unlisted.length || !original.blockedBy.complete) {
-    body += `<h3>前提</h3>${relationsHtml(unlisted, 'from', !original.blockedBy.complete)}`;
+    body += `<h3>${options.wide && waiting.has(key) ? '前提待ち' : '前提'}</h3>${relationsHtml(unlisted, 'from', !original.blockedBy.complete)}`;
   }
   return body+`<h3>後続</h3>${relationsHtml(outgoing, 'to')}`;
 }
 function diagnosticsHtml(ids) {
   return `<ul>${ids.map(id => diagnosticsById.get(id)).filter(Boolean).map(item => `<li>${source(item.key) && item.code !== 'dependency-cycle' ? taskLink(item.key) : ''}<span>${escape(diagnosticText(item))}</span>${item.code === 'dependency-cycle' ? `<ul>${result.cycles.find(c => c.diagnosticId === item.id)?.taskKeys.map(k => `<li>${taskLink(k)}</li>`).join('') || ''}</ul>` : ''}</li>`).join('')}</ul>`;
 }
+function prerequisiteStatus(key) {
+  const state = source(key)?.completion.value;
+  return state === 'done' ? ' 完了' : state === 'not-done' ? ' 未完了' : ' 完了状態未確認';
+}
 function relationsHtml(edges, direction, incomplete = false) {
-  return (edges.length ? `<ul>${edges.map(edge => `<li>${edge.criticalByMilestone[milestone.key] ? '<span class="critical-mark" role="img" aria-label="クリティカルな接続"></span> ' : ''}${taskLink(edge[direction])}<span class="hint"> ${task(edge[direction])?.durationDisplay ?? '未算出'}</span></li>`).join('')}</ul>` : (incomplete ? '' : '<p>取得した範囲に登録なし</p>')) + (incomplete ? '<p>前提の取得が不完全</p>' : '');
+  return (edges.length ? `<ul>${edges.map(edge => `<li>${edge.criticalByMilestone[milestone.key] ? '<span class="critical-mark" role="img" aria-label="クリティカルな接続"></span> ' : ''}${taskLink(edge[direction])}<span class="hint">${options.wide && direction === 'from' ? prerequisiteStatus(edge.from) : ''} ${task(edge[direction])?.durationDisplay ?? '未算出'}</span></li>`).join('')}</ul>` : (incomplete ? '' : '<p>取得した範囲に登録なし</p>')) + (incomplete ? '<p>前提の取得が不完全</p>' : '');
 }
 $('#back').onclick = () => { history.pop(); const previous = history.pop(); showDetails(previous); $('#details-title').focus(); };
 $('#release-details').onclick = event => openDetails('release', event.currentTarget);
-$('#close').onclick = () => dialog.close();
+$('#close').onclick = () => { dialog.close(); restoreDetailsFocus(); };
 function restoreDetailsFocus() {
   const target = opener?.getClientRects().length ? opener : options.filterFocus;
   target?.focus({ preventScroll: true });
 }
-dialog.addEventListener('close', restoreDetailsFocus);
+dialog.addEventListener('cancel', event => {
+  event.preventDefault();
+  dialog.close();
+  restoreDetailsFocus();
+});
+
 dialog.addEventListener('keydown', event => {
   if (event.key !== 'Tab') return;
   const controls = [...dialog.querySelectorAll('button:not([hidden]), summary, a[href], select')].filter(item => item.getClientRects().length);
@@ -429,7 +574,7 @@ function renderScale() {
   fittedWidth = width;
   const fontSize = fitToDeadline ? parseFloat(getComputedStyle(dates).fontSize) : null;
   fittedFontSize = fontSize;
-  const axis = axisFor(result, milestone, selectedScale ?? (fitToDeadline ? 'fit' : 'day'), { width, fontSize });
+  const axis = axisFor(result, milestone, selectedScale ?? (fitToDeadline ? 'fit' : 'day'), { width, fontSize, publication: options.wide && selectedScale ? publication : null });
   scale = axis.scale;
   const span = axis.end - axis.start;
   const percentage = timestamp => (timestamp - axis.start.getTime()) / span * 100;
@@ -450,7 +595,25 @@ function renderScale() {
     return `<span class="${weekend ? 'weekend' : ''}" style="width:${(end-start)/span*100}%">${monthLabel ? `<span class="month-label">${label}</span>` : label}</span>`;
   }).join('');
   chart.dataset.scale = scale;
-  if (!fitToDeadline) frame.style.setProperty('--axis-width', `${axis.width}px`);
+  if (options.wide) {
+    const ticks = [...dates.children].map(tick=>tick.style.width);
+    const grid = document.createElement('div');
+    grid.className = 'wide-grid';
+    grid.setAttribute('aria-hidden','true');
+    grid.classList.toggle('week-grid', scale === 'week');
+    for (const width of ticks) {
+      const cell = document.createElement('span');
+      cell.style.width = width;
+      grid.append(cell);
+    }
+    chart.querySelector('.wide-grid')?.remove();
+    chart.prepend(grid);
+  }
+  if (!fitToDeadline) frame.style.setProperty('--axis-width', `${options.wide && scale === 'week' ? Math.max(504, axis.ticks.length * 112) : axis.width}px`);
+  if (options.wide) {
+    calendarWidth = dates.clientWidth;
+    drawCalendar(dates, chart, axis, input.baseDate, publication.planned);
+  }
   for (const bar of chart.querySelectorAll('[data-bar], [data-goal-bar]')) {
     const key = bar.dataset.goalBar ?? bar.dataset.bar;
     const range = goalSchedules.get(key);
@@ -459,11 +622,22 @@ function renderScale() {
     bar.style.setProperty('--start', `${percentage(start)}%`);
     bar.style.setProperty('--span', `${(end-start)/span*100}%`);
     const detail = range ? (range.scheduled < range.remaining ? `、一部算出 ${range.scheduled}/${range.remaining}件` : '') : `、${item.durationDisplay}`;
+    if (options.wide && !range && item.durationDays === 0) {
+      const badge = bar.nextElementSibling ?? document.createElement('span');
+      badge.className = 'point-label';
+      badge.textContent = monthDay(parseDate(item.earliestStart.date));
+      badge.style.left = percentage(start)+'%';
+      badge.classList.toggle('near-end',percentage(start)>90);
+      bar.after(badge);
+    }
+    const progress = options.wide && !range ? progressDisplay(source(key).planning.workProgressPercent) : null;
+    if (range?.progress != null) bar.style.setProperty('--progress',range.progress+'%');
+    if (progress?.value != null) bar.style.setProperty('--progress',progress.value+'%');
     const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';
-    const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}`;
+    const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}${progress ? "、進捗"+progress.label : ""}`;
     bar.setAttribute('aria-label', description); bar.title = description;
   }
-  for (const button of root.querySelectorAll('.scale-buttons button')) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));
+  for (const button of scaleButtons) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));
   const lastDay = addDays(axis.end, -1);
   $('#visible-range').textContent = `${axis.start.getUTCFullYear()}/${monthDay(axis.start)}–${lastDay.getUTCFullYear()}/${monthDay(lastDay)}`;
   const due = $('#due-marker');
@@ -476,8 +650,8 @@ function renderScale() {
   drawDependencies();
 }
 function redraw() {
-  if (chart.hasAttribute('data-fit') &&
-    (dates.clientWidth !== fittedWidth || parseFloat(getComputedStyle(dates).fontSize) !== fittedFontSize)) renderScale();
+  if ((options.wide && calendarWidth !== dates.clientWidth) || (chart.hasAttribute('data-fit') &&
+    (dates.clientWidth !== fittedWidth || parseFloat(getComputedStyle(dates).fontSize) !== fittedFontSize))) renderScale();
   else drawDependencies();
 }
 function drawDependencies() {
@@ -506,10 +680,11 @@ function drawDependencies() {
     const turn = x1 + Math.max(7, Math.min(14, (x2-x1)/2));
     const d = x2 < axisLeft+12
       ? `M ${x1} ${y1} H ${turn} V ${to.top-origin.top-8} H ${x2+Math.min(14,to.width/2)} V ${to.top-origin.top}`
-      : x2-x1 > 16 ? `M ${x1} ${y1} H ${turn} V ${y2} H ${x2}` : `M ${x1} ${y1} H ${turn} V ${y2-22} H ${x2-10} V ${y2} H ${x2}`;
-    return `<path d="${d}" data-pair="${escape(pair.key)}" class="${critical ? 'critical-edge' : ''}" marker-end="url(#${options.arrowId})"><title>${escape(pairName(pair))}</title></path>`;
+      : x2-x1 > 16 ? `M ${x1} ${y1} H ${turn} V ${y2} H ${x2}` : `M ${x1} ${y1} H ${turn} V ${y2-(options.wide ? 10 : 22)} H ${x2-10} V ${y2} H ${x2}`;
+    return `<path d="${d}" data-pair="${escape(pair.key)}" data-from="${escape(pair.from)}" data-to="${escape(pair.to)}" class="${critical ? 'critical-edge' : ''}" marker-end="url(#${options.arrowId})"><title>${escape(pairName(pair))}</title></path>`;
   }).join('');
   $('#connections').innerHTML = `<defs><marker id="${options.arrowId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 Z"/></marker></defs>`+paths;
+  updateLines?.();
   $('#connections').setAttribute('aria-label', drawn.join('、') || 'この時間軸に描ける依存線なし');
 }
 let syncedRulerScroll = ruler.scrollLeft;
@@ -531,7 +706,7 @@ const observer = new ResizeObserver(() => {
 });
 observer.observe(chart);
 observer.observe(ruler);
-for (const button of root.querySelectorAll('.scale-buttons button')) button.onclick = () => {
+for (const button of scaleButtons) button.onclick = () => {
   if (scale === button.dataset.scale) return;
   selectedScale = button.dataset.scale;
   options.onScale?.(selectedScale);
@@ -564,7 +739,8 @@ return {
     }
     if (saved.history.length) {
       const valid = saved.history.filter(key => ['release','overlaps','diagnostics','unchecked','dependencies','dependency-gaps'].includes(key) ||
-        projected.some(p=>p.key===key) || plan?.relations.has(key) || source(key));
+        projected.some(p=>p.key===key) || plan?.relations.has(key) || source(key) ||
+        (key.startsWith('owner:') && source(key.slice(6))?.planning));
       if (valid.length) { history = []; for(const key of valid) showDetails(key); dialog.showModal();
         opener = [...root.querySelectorAll('button')].find(b => b.dataset.task === saved.opener || b.dataset.panel === saved.opener || b.dataset.relation === saved.opener) || $('[data-gantt="release-details"]');
       }
@@ -574,7 +750,6 @@ return {
     timeline.removeEventListener('scroll', syncRuler);
     ruler.removeEventListener('scroll', syncTimeline);
     observer.disconnect();
-    dialog.removeEventListener('close', restoreDetailsFocus);
     if (dialog.open) dialog.close();
   }
 };

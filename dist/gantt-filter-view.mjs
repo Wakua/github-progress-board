@@ -1,19 +1,78 @@
-import { filterGanttGroups, PHASE_NAMES, taskOwner, taskOwnerLabel, UNKNOWN_OWNER } from './gantt-filter-model.mjs';
+import { taskPhase, filterGanttGroups, PHASE_NAMES, taskOwner, taskOwnerLabel, UNKNOWN_OWNER } from './gantt-filter-model.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 import { releaseDependencies } from './gantt-dependencies.mjs';
+
+function wideFilters(host, selection, update) {
+  const search = host.querySelector('input[type=search]');
+  const owner = host.querySelector('select');
+  const phases = host.querySelector('.gantt-phases');
+  const checks = [...phases.querySelectorAll('input')];
+  const menu = document.createElement('button');
+  menu.type = 'button';
+  menu.className = 'phase-menu';
+  menu.setAttribute('aria-label','工程');
+  phases.popover = 'auto';
+  menu.popoverTargetElement = phases;
+  phases.addEventListener('beforetoggle', event => {
+    if (event.newState !== 'open') return;
+    const rect = menu.getBoundingClientRect();
+    phases.style.left = Math.max(0,Math.min(rect.left,innerWidth-185))+'px';
+    phases.style.top = Math.max(0,Math.min(rect.bottom,innerHeight-230))+'px';
+  });
+  host.append(menu);
+  const modes = document.createElement('div');
+  modes.className = 'segment modes';
+  modes.innerHTML = '<button data-f="all">全体</button><button data-f="route"><span class="num">CP</span>クリティカルパス</button><button data-f="risk">要調整</button><button data-f="test">テストと前提</button>';
+  modes.querySelector('[data-f=risk]').title = '担当の重複・期間外・未完了で日程未算出';
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.textContent = '解除';
+  host.prepend(modes);
+  host.append(clear);
+  function reset() {
+    owner.value = search.value = selection.query = '';
+    selection.owner = undefined;
+    selection.phases = new Set(PHASE_NAMES);
+    for (const check of checks) check.checked = true;
+  }
+  for (const control of [...modes.children,clear]) {
+    control.type = 'button';
+    control.onclick = () => {
+      selection.mode = control.dataset.f ?? 'all';
+      if (['all','route'].includes(selection.mode)) reset();
+      update();
+    };
+  }
+  selection.mode ??= 'all';
+  return () => {
+    for (const control of modes.children) control.setAttribute('aria-pressed',String(selection.mode === control.dataset.f));
+    const count = selection.phases.size;
+    menu.textContent = count === PHASE_NAMES.length ? '全工程' : count === 1 ? [...selection.phases][0] : '工程 '+count+'件';
+    clear.hidden = selection.mode === 'all' && !search.value && !owner.value && count === PHASE_NAMES.length;
+  };
+}
 
 export function mountFilteredGantt(chart, input, result, milestone, options, { host, selection }) {
   const { groups, fold } = options;
   host.hidden = groups.length === 0;
   const issues = new Map(input.issues.map(issue => [issue.key, issue]));
   const dependencyData = releaseDependencies(input, result, milestone, groups);
-  const incoming = new Map();
-  for (const { from, to } of dependencyData.allEdges) {
-    if (!incoming.has(to)) incoming.set(to, new Set());
-    incoming.get(to).add(from);
+  const wide = !options.plan && groups.length > 0;
+  const incoming = new Map(), criticalIncoming = new Map();
+  function connect(index, from, to) {
+    if (!index.has(to)) index.set(to, new Set());
+    index.get(to).add(from);
   }
-  const dependencies = { incoming, tasks: new Map(result.tasks.map(task => [task.key, task])) };
+  for (const { from, to, criticalByMilestone } of dependencyData.allEdges) {
+    connect(incoming, from, to);
+    if (wide && criticalByMilestone[milestone.key]) connect(criticalIncoming, from, to);
+  }
+  const dependencies = {
+    incoming, tasks: new Map(result.tasks.map(task => [task.key, task])),
+    searchIncoming: wide ? incoming : undefined,
+  };
+  const route = { ...dependencies, incoming: criticalIncoming };
   const fullGroups = new Map();
   const owners = new Set();
   function index(entries) {
@@ -34,7 +93,25 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   host.innerHTML = '<label class="gantt-search">作業名 <input type="search" data-gantt-filter="search" autocomplete="off"></label>' +
     '<fieldset class="gantt-phases"><legend>工程</legend><div></div></fieldset>' +
     '<label class="gantt-owner">担当 <select data-gantt-filter="owner"><option value="">すべて</option></select></label>';
+  if (wide) {
+    const card = chart.closest('.gantt');
+    card.classList.add('gantt-wide');
+    const theme = document.createElement('button');
+    theme.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" aria-hidden="true"><path class="moon" d="M21 13a9 9 0 1 1-10-10 8 8 0 0 0 10 10Z"/><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></g></svg>';
+    theme.setAttribute('aria-label','ダークモード');
+    theme.type = 'button';
+    theme.className = 'wide-theme';
+    const updateTheme = () => {
+      card.classList.toggle('wide-dark', Boolean(selection.dark));
+      theme.setAttribute('aria-pressed',String(Boolean(selection.dark)));
+      theme.title = selection.dark ? 'ライトモード' : 'ダークモード';
+    };
+    theme.onclick = () => { selection.dark = !selection.dark; updateTheme(); };
+    updateTheme();
+    options.theme = theme;
+  }
   const search = host.querySelector('[type="search"]');
+  if (wide) search.placeholder = '作業名を検索';
   search.value = selection.query ?? '';
   const phases = host.querySelector('.gantt-phases div');
   for (const name of PHASE_NAMES) {
@@ -50,6 +127,15 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   const owner = host.querySelector('select');
   for (const [index, name] of ownerNames.entries()) {
     owner.add(new Option(taskOwnerLabel(name), String(index), false, name === selection.owner));
+  }
+  const syncFilters = wide && wideFilters(host,selection,update);
+  const conflict = new Set(result.overlaps.flatMap(entry=>entry.taskKeys));
+  function include(entry,issue) {
+    if (selection.mode === 'test') return taskPhase(issue) === '検証';
+    if (selection.mode === 'route') return milestone.criticalTaskKeys.includes(entry.key);
+    if (selection.mode === 'risk') return conflict.has(entry.key) || entry.task.iterationOverflow ||
+      (!entry.task.earliestStart && issue?.completion.value !== 'done');
+    return true;
   }
   const retainedOwnerOption = retainOwner ? owner.lastElementChild : null;
   const status = document.createElement('p');
@@ -80,10 +166,12 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   }
   function draw(previous, filterChanged = false) {
     const query = search.value.trim();
-    const keepPrerequisites = Boolean(query || selection.phases.size !== PHASE_NAMES.length);
-    const filtered = keepPrerequisites || selection.owner !== undefined;
+    const filtered = Boolean((wide && selection.mode !== 'all') || query ||
+      selection.phases.size !== PHASE_NAMES.length || selection.owner !== undefined);
+    const keepPrerequisites = filtered && (wide || query || selection.phases.size !== PHASE_NAMES.length);
+    const links = wide && selection.mode === 'route' ? route : dependencies;
     const visible = filtered
-      ? filterGanttGroups(groups, issues, query, selection.owner, selection.phases, keepPrerequisites ? dependencies : undefined)
+      ? filterGanttGroups(groups, issues, query, selection.owner, selection.phases, keepPrerequisites ? links : undefined, include)
       : groups;
     const filteredRows = filtered ? selectedRows(visible) : null;
     const noMatches = groups.length > 0 && visible.length === 0;
@@ -99,13 +187,18 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
       ? '一致 ' + filteredRows.matched + '件' + (filteredRows.prerequisites ? '・条件外の前提 ' + filteredRows.prerequisites + '件' : '')
       : '';
     // The details dialog remains available when the filtered chart has no rows.
+    if (wide) {
+      syncFilters();
+      host.querySelector('.timeline-toolbar')?.remove();
+    }
     chart.innerHTML = ganttTemplate;
     controller = mountGanttChart(chart, input, result, milestone, {
-      ...options, groups: visible, fullGroups, unfilteredGroups: groups, dependencyData,
+      ...options, wide, selection, groups: visible, fullGroups, unfilteredGroups: groups, dependencyData,
       filteredRowKeys: keepPrerequisites ? filteredRows.keys : null,
       fold: filtered ? filteredFold : fold, filterFocus: owner,
       onScale: scale => { options.scale = scale; options.onScale?.(scale); },
     });
+    if (wide && !noMatches) host.append(chart.querySelector('.timeline-toolbar'));
     if (previous) controller.restore(previous);
   }
   function update() {

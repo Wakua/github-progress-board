@@ -2,6 +2,7 @@ import { ganttProjects, releaseGanttModel } from './release-gantt-model.mjs';
 import { releaseGoalGroups } from './gantt-groups.mjs';
 import { releasePlanGantt } from './release-plan-gantt.mjs';
 import { mountFilteredGantt } from './gantt-filter-view.mjs';
+import { publicationDates } from './gantt-calendar.mjs';
 import { addGanttExport } from './gantt-export.mjs';
 import { githubPlan, milestoneSources } from './github-planning.mjs';
 import { releaseLifecycle } from './release-lifecycle.mjs';
@@ -39,6 +40,7 @@ function releaseList(plan, repositoryUrl, selectedUrl, expanded) {
       <button type="button" class="release-choose" data-release="${esc(m.url)}" aria-pressed="${m.url === selectedUrl}" aria-label="${esc(m.title)}の詳細">${esc(m.title)}</button>
       <span class="badge ${accepted ? 'done' : 'review'}">${esc(label)}</span>
       <span class="release-facts">${due}${version ? ' · ' + version : ''}</span>
+      ${m.state === 'open' && m.tasks.length ? `<button type="button" class="text-button" data-release="${esc(m.url)}" data-show-all aria-label="${esc(m.title)}の全作業">全作業</button>` : ''}
       ${taskCountsMarkup(m, releaseAcceptance(plan.issues, published, repositoryUrl), expanded)}
     </li>`);
   }
@@ -72,7 +74,7 @@ function singleReleaseGroups(model, milestone) {
 }
 
 // UI selections are scoped to the local project and this session, never written to a snapshot.
-export function createReleaseGantt(root) {
+export function createReleaseGantt(root, publicationByRelease = new Map()) {
   const selections = new Map();
   let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '', statusGantt, visibleStatus;
   const destroy = () => { controller?.destroy(); controller = null; };
@@ -159,10 +161,15 @@ export function createReleaseGantt(root) {
       };
       list.onclick = event => {
         const button = event.target.closest('button[data-release]');
-        if (!button || button.dataset.release === selection.release) return;
+        if (!button) return;
+        if (button.dataset.release === selection.release && !button.hasAttribute('data-show-all')) {
+          focusRelease();
+          return;
+        }
+        selection.showAll = button.hasAttribute('data-show-all');
         selection.release = button.dataset.release;
         draw();
-        root.querySelector('.release-choose[aria-pressed="true"]').focus();
+        focusRelease();
       };
       if (!selected) return;
       if (selected.state === 'closed') { root.insertAdjacentHTML('beforeend', closedRelease(snapshot, selected)); return; }
@@ -179,7 +186,11 @@ export function createReleaseGantt(root) {
     if (!selection.overview || choices.length > 1 || (!model.result && choices.length === 1)) {
       root.insertAdjacentHTML('beforeend','<label class="gantt-source">計算に使うProject <select aria-label="計算に使うProject"><option value="">選択してください</option>'+choices.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===model.selectedProjectId?' selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label>');
       const picker = root.querySelector('[aria-label="計算に使うProject"]');
-      picker.onchange = () => { selection.selectedProjectId = picker.value || null; draw(); root.querySelector('[aria-label="計算に使うProject"]').focus(); };
+      picker.onchange = () => {
+        selection.selectedProjectId = picker.value || null;
+        draw();
+        focusRelease();
+      };
     }
     if (!model.result) { if (!choices.length) root.insertAdjacentHTML('beforeend','<p class="empty-message">Projectの計画情報を取得してください。</p>'); return; }
     const overview = selection.overview ? releasePlanGantt(snapshot, model, selection.planReleases) : null;
@@ -206,8 +217,18 @@ export function createReleaseGantt(root) {
     for (const group of groups) {
       if (!fold.known.has(group.key)) { fold.known.add(group.key); fold.parents.add(group.key); }
     }
+    if (!overview && selection.showAll && groups.length) {
+      fold.parents.clear();
+      fold.collapsed = false;
+      const dark = selection.filters.get(milestone.key)?.dark;
+      selection.filters.set(milestone.key, { dark });
+      selection.scales[milestone.key] ??= 'week';
+      selection.showAll = false;
+    }
     const releaseTasks = overview ? plan.tasks : selected.tasks;
-    const chartOptions = { arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
+    const chartOptions = {
+      publication: overview ? undefined : publicationDates(publicationByRelease.get(selected.url)),
+      arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
       scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },
       onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } };
     if (!selection.filters.has(milestone.key)) selection.filters.set(milestone.key, {});
@@ -217,6 +238,16 @@ export function createReleaseGantt(root) {
     addGanttExport(card, model.input, model.result, milestone, chartOptions);
     mountedRelease = view;
     if (previous) controller.restore(previous);
+  }
+  function focusRelease() {
+    const chart = root.querySelector('.gantt-wide');
+    const entry = chart?.querySelector('.wide-theme') ?? chart?.querySelector('.wide-fold');
+    if (entry) {
+      entry.focus({ preventScroll: true });
+      chart.scrollIntoView({ block: 'start' });
+    } else {
+      (root.querySelector('.gantt-source select') ?? root.querySelector('.release-choose[aria-pressed="true"]'))?.focus();
+    }
   }
   return {
     update(nextSnapshot, nextProjectId, visible, localStatus = '', nextStatusGantt = null) {

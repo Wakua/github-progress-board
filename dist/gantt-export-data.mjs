@@ -89,7 +89,7 @@ export function exportData(input, result, milestone, options) {
     milestone: { ...milestone, title: milestone.title ?? milestones.find(release => release.key === milestone.key).title },
     options: {
       arrowId: 'export-gantt-arrow',
-      groups, scale, allAcceptancePending,
+      groups, scale, allAcceptancePending, publication: options.publication,
       releaseSummary: summary,
       fold: { collapsed: fold.collapsed, parents: [...fold.parents].filter(key => rows.has(key)) },
       taskCounts: [...tasksByKey].filter(([key]) => rows.has(key)).map(([key, task]) => {
