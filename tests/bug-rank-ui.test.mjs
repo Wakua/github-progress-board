@@ -4,7 +4,7 @@ import {createBugDom,Element} from './support/bug-ui.mjs';
 import {mountReportRanks} from '../dist/bugs/report-rank.mjs';
 
 const report={id:'book',title:'書名が重なる',revision:3,rank:null};
-function screen(t,send) {
+function screen(t,send,rank=null) {
   const {document}=createBugDom();
   document.body=new Element('body',document);
   const create=document.createElement;
@@ -20,7 +20,7 @@ function screen(t,send) {
   t.after(()=>{delete globalThis.document;delete globalThis.Option;});
   const calls=[],saved=[];
   const api=async(route,input)=>{
-    if(!input)return {revision:3,history:[]};
+    if(!input)return {revision:3,rank,history:[]};
     calls.push({route,input});
     return send(input);
   };
@@ -51,6 +51,17 @@ test('未設定は空欄で名前を読み取れ、変更を取り消すと送�
   cancel.click();
   assert.equal(dialog.open,false);
   assert.deepEqual(calls,[]);
+});
+
+// 確認の保存などで更新番号だけが先にそろっても、古い表示から別のランクを上書きしない。
+test('履歴とランクが違うときは更新番号が同じでも変更できない',async t=>{
+  const {open,calls}=screen(t,undefined,'A');
+  const {dialog,save,select,submit}=await open();
+  select('B','確認係');
+  assert.match(dialog.querySelector('.rank-message').textContent,/更新/);
+  assert.equal(save.disabled,true);
+  await submit();
+  assert.equal(calls.length,0);
 });
 
 test('競合時は選択を保持し、古い画面で再送できない',async t=>{

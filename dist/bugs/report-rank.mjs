@@ -15,18 +15,29 @@ function node(tag,text,style) {
 export function mountReportRanks({api,json,actor,onSave}) {
   function row(report,open,ref='') {
     const group=node('div',null,'ranked-row');
-    const button=node('button',report.rank,'report-rank');
-    const editable=actor.role==='admin'||report.isOwn;
+    const button=node('button',null,'report-rank');
     button.type='button';
-    button.dataset.rank=report.rank??'';
     button.dataset.rankFor=report.id;
     button.dataset.origin=ref;
+    bind(button,report);
+    group.append(button,open);
+    return group;
+  }
+
+  function bind(button,report) {
+    const editable=actor.role==='admin'||report.isOwn;
+    button.textContent=button.dataset.rank=report.rank??'';
     button.title='ランク '+(report.rank??'未設定')+'・'+(editable?'変更と履歴':'履歴');
     button.setAttribute('aria-label',report.title+' '+button.title);
     button.setAttribute('aria-haspopup','dialog');
     button.onclick=()=>show(report,button,editable);
-    group.append(button,open);
-    return group;
+  }
+
+  // 保存応答が届いたら、フォーカスを動かさず表示と次の編集元を一緒に更新する。
+  function refresh(root,report) {
+    for(const button of root.querySelectorAll('.report-rank')){
+      if(button.dataset.rankFor===report.id)bind(button,report);
+    }
   }
 
   async function show({id,title,rank,revision},origin,editable) {
@@ -105,7 +116,7 @@ export function mountReportRanks({api,json,actor,onSave}) {
       const data=await api(route);
       if(!dialog.open)return;
       if(!pending&&!request) {
-        if(data.revision!==revision)conflict();
+        if(data.revision!==revision||data.rank!==rank)conflict();
         else message.textContent='';
       }
       if(!data.history.length)history.append(node('li','変更なし'));
@@ -120,5 +131,5 @@ export function mountReportRanks({api,json,actor,onSave}) {
       if(!pending&&!request)message.textContent='';
     }
   }
-  return {row};
+  return {row,refresh};
 }

@@ -46,7 +46,7 @@ JSONの要求は `Content-Type: application/json` を使い、最大2MiBまで�
 
 ## 報告のランク
 
-ランクの基準と変更権限は[報告のランク](bug-reporting.md#報告のランク)に従う。
+ランクの基準、履歴の閲覧権限とランクの変更権限は[報告のランク](bug-reporting.md#報告のランク)に従う。
 報告一覧・詳細とランクAPIの要求・応答で、`rank` と履歴の `previousRank` は `A`、`B`、`C` の文字列または `null`（未設定）である。
 
 `GET reports/:reportId/rank` は200と `{revision, rank, history}` を返す。

@@ -262,7 +262,9 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   select.onchange=()=>load(scopes[select.selectedIndex]);
   retry.onclick=()=>refresh(true);
   // 返事を待つ間に別の組で始めた操作を失わないよう、同じ報告の表示だけを更新する。
-  function updateStatus({id,status}) {
+  function updateStatus(report) {
+    const {id,status}=report;
+    rankControls?.refresh(content,report);
     for(const button of reportButtons.values()){
       if(button.dataset.reportId===id)button.querySelector('span').textContent=statusNames[status];
     }

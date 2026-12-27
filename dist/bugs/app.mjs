@@ -506,7 +506,7 @@ function renderWorkflow(report) {
         }
         const row=reports.find(item=>item.id===report.id);
         if(row&&row.revision<result.report.revision) {
-          reports=reports.map(item=>item===row?{...item,status:result.report.status,revision:result.report.revision}:item);
+          reports=reports.map(item=>item===row?{...item,status:result.report.status,rank:result.report.rank,revision:result.report.revision}:item);
           renderList();
           readiness?.updateStatus(result.report);
         }
