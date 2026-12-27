@@ -4,6 +4,30 @@ import { pathToFileURL } from 'node:url';
 import { STORAGE_KEY } from '../dist/workspace.mjs';
 import { densityWorkspace } from './gantt-density-fixture.mjs';
 
+async function compareGoals(page) {
+  const dialog=page.locator('.deck-dialog[open]');
+  await page.locator('.sim-compare').click();
+  for(const goal of ['due','load','launch']) {
+    const tab=dialog.locator('[data-goal='+goal+']');
+    await tab.click();
+    assert.equal(await tab.getAttribute('aria-pressed'),'true');
+    if(goal==='load')assert.equal(await dialog.locator('[data-cut]').count(),0);
+    if(goal==='due')assert.match(await dialog.innerText(),/超過/);
+    if(goal==='launch'){
+      const more=dialog.locator('[data-more]').first();
+      await more.click();
+      assert.equal(await more.getAttribute('aria-expanded'),'true');
+      await more.click();
+      assert.equal(await dialog.locator('[data-extra]:visible').count(),0);
+    }
+  }
+  await dialog.locator('.deck-back').click();
+  assert.match(await dialog.innerText(),/固定順の作業と前提/);
+  await dialog.locator('[data-next=back]').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.sim-undo').isDisabled(),true);
+}
+
 export async function verifyAdjustment(browser,base,folder,errors) {
   const workspace=densityWorkspace(false);
   const project=workspace.projects[0];
@@ -86,6 +110,7 @@ export async function verifyAdjustment(browser,base,folder,errors) {
     assert.equal(before[0],saved[0]);
     const dates=await pub(page);
     assert.notEqual(dates[1],'不明');
+    await compareGoals(page);
     await verifyRecheck(page,open,task,save,offline);
     assert.deepEqual(await state(page),saved);
     const change=async p=>{
@@ -188,7 +213,7 @@ async function verifyRecheck(page,open,task,save,offline) {
   delete legacy.asOf;
   for(const t of legacy.tasks)delete t.source;
   await reload(JSON.stringify(legacy));
-  assert.equal(await loc('.sim-history').count(),0);
+  assert.equal(await loc('.sim-compare').count(),0);
   await button.click();
   assert.match(await conditions.innerText(),/旧形式/);
   await escape();
@@ -236,7 +261,7 @@ async function verifyRecheck(page,open,task,save,offline) {
     await status.getByText(/別の画面/).waitFor();
     await conditions.locator('[type=submit]').click();
     assert.equal(await read(),otherValue);await escape();
-    await page.locator('.sim-history').waitFor({state:'detached'});
+    await page.locator('.sim-compare').waitFor({state:'detached'});
   } finally {await other.close();}
   await reload(stored);
   const current=JSON.parse(stored);
@@ -293,7 +318,7 @@ async function verifyChanges(page,snapshot,task) {
     await reload(next);
     assert.equal(await conditions.count(),0);
     assert.match(await button.innerText(),/要確認/);
-    assert.equal(await page.locator('.sim-history').count(),0);
+    assert.equal(await page.locator('.sim-compare').count(),0);
     await button.click();
     const work=conditions.locator('.sim-work').filter({hasText:'#508'});
     if(field==='base')assert.match(await conditions.locator('[role=status]').innerText(),/基準日/);
@@ -304,6 +329,6 @@ async function verifyChanges(page,snapshot,task) {
     await page.keyboard.press('Escape');
     if(field==='base')await page.clock.setFixedTime(new Date('2027-03-10T01:00:00Z'));
     await reload(base);
-    assert.equal(await page.locator('.sim-history').count(),1);
+    assert.equal(await page.locator('.sim-compare').count(),1);
   }
 }

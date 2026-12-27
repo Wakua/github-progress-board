@@ -329,6 +329,10 @@ function load() {
   };
   for (const button of chart.querySelectorAll('[data-task]')) button.onclick = event => {
     const key = button.dataset.task;
+    if (event.target.closest('.sim-effect')) {
+      const change=options.sim?.compare?.reduction(key);
+      if (change && options.sim.adjust(key,change)) return;
+    }
     if (event.target.closest('.wide-owner') && options.sim?.adjust(key)) return;
     openDetails(event.target.closest('.wide-owner') ? 'owner:'+key : key, button);
   };
@@ -512,12 +516,14 @@ function showDetails(key) {
   if (options.wide && options.dates && key === 'release') body = releaseNotes({...options.dates,calculated:publication.calculated},title,escape,taskLink) + body;
   if (options.sim?.state && dateRows.has(key)) {
     body = (options.sim.editable(key)?'<button type="button" class="sim-change">日程・担当を調整</button>':'') +
-      options.sim.details(key) + body;
+      options.sim.compare.link(key) + options.sim.details(key) + body;
   }
   $('#details-title').textContent = heading;
   $('#details-body').innerHTML = body;
   const adjust=dialog.querySelector('.sim-change');
   if(adjust) adjust.onclick=()=>{ dialog.close(); options.sim.adjust(key); };
+  const compare=dialog.querySelector('.sim-focus');
+  if(compare) compare.onclick=()=>{dialog.close(); options.sim.compare.focus(key);};
   const edit = dialog.querySelector('[data-edit-due]');
   if (edit) edit.onclick = () => options.editDate(key);
   const sourcePicker = dialog.querySelector('[data-source-project]');
