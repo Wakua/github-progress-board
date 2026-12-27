@@ -1,6 +1,7 @@
 import { publicationLabel, drawCalendar } from './gantt-calendar.mjs';
 import { annotateDates, notePanel, paintDeadline, releaseNotes } from './gantt-date-view.mjs';
 import { arrangeWideGantt, wideTask } from './gantt-wide.mjs';
+import { drawWaits, labelPoint } from './gantt-wait-view.mjs';
 import { axisFor, calendarPosition, positionText, diagnosticText, diagnosticReason, parseDate, monthDay, addDays } from './gantt-axis.mjs';
 import { goalSchedule } from './gantt-groups.mjs';
 import { releaseDependencies, projectDependencies } from './gantt-dependencies.mjs';
@@ -183,11 +184,12 @@ function load() {
     const point = item.durationDays === 0;
     const warning = item.iterationOverflow ? '期間外' : '';
     const phase = taskPhase(source(item.key));
-    const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
+    const unavailable = item.simulation?.reasons?.[0] || (item.completion.value === 'done' ? '完了' : scheduleGap(item.key));
     const name = options.wide ? wideTask(item,taskOwnerLabel(taskOwner(source(item.key))),phase,
       progressDisplay(source(item.key).planning.workProgressPercent).label,title(item.key),
       [critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
-      { waiting:waiting.has(item.key), conflict:conflicts.has(item.key), stage:testStage(source(item.key)) })
+      { waiting:waiting.has(item.key), conflict:conflicts.has(item.key) &&
+        (!options.sim?.state || options.sim.state.original.tasks.find(t=>t.key===item.key)?.owner===item.simulation?.owner), stage:testStage(source(item.key)) })
       : `<div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div>`;
     return `<div class="row">${name}<div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${point ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
@@ -327,6 +329,7 @@ function load() {
   };
   for (const button of chart.querySelectorAll('[data-task]')) button.onclick = event => {
     const key = button.dataset.task;
+    if (event.target.closest('.wide-owner') && options.sim?.adjust(key)) return;
     openDetails(event.target.closest('.wide-owner') ? 'owner:'+key : key, button);
   };
   if (options.wide) for (const button of chart.querySelectorAll('[data-task]')) {
@@ -334,7 +337,7 @@ function load() {
     button.onkeydown = event => {
       if (!event.altKey || event.key !== 'Enter') return;
       event.preventDefault();
-      openDetails('owner:'+button.dataset.task,button);
+      if (!options.sim?.adjust(button.dataset.task)) openDetails('owner:'+button.dataset.task,button);
     };
   }
   const empty = options.groups.length === 0;
@@ -354,7 +357,8 @@ function load() {
   releaseToggle.onclick = () => { fold.collapsed = !fold.collapsed; displayRelease(); redraw(); };
   displayRelease();
   if (options.wide) updateLines = arrangeWideGantt(root, options.selection, input.baseDate, options.theme, publication, drawDependencies, options.unfilteredGroups);
-  if (options.wide) annotateDates(root,options.dates,dateRows,options.editDate,button=>openDetails('release',button));
+  if (options.wide) annotateDates(root,options.dates,dateRows,options.sim?.state?.changes.size ? null : options.editDate,button=>openDetails('release',button));
+  if (options.wide) options.sim?.header(root);
   renderScale();
 }
 function openDetails(key, button) {
@@ -482,14 +486,14 @@ function showDetails(key) {
       const progress = progressDisplay(original.planning.workProgressPercent);
       const progressText = escape(progress.label) + (progress.value === 100 && item.completion.value !== 'done' ? '・未完了' : '');
       const meter = progress.value === null ? '' : `<span class="progress-track" role="progressbar" aria-label="${escape(heading)}の作業進捗率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.value}"><span style="width:${progress.value}%"></span></span>`;
-      body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', owner)}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
+      body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', owner)}${fact(options.sim?.state?'割当順を固定した余裕':dateRows.get(key)?.note?'経路の余裕':'余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
       if (options.wide) {
         body += '<p>工程　'+escape(testStage(original) ?? taskPhase(original))+'</p>';
         const stage = testStage(original);
         const path = reverse?.critical ? '<span class="detail-cp"> CP · クリティカルパス</span>' : '';
         if (stage || path) body += '<p>'+escape(stage ?? '')+path+'</p>';
         if (conflicts.has(key)) {
-          body += '<section class="conflicts"><h3>担当の重複 · '+owner+'</h3>' +
+          body += '<section class="conflicts"><h3>'+(options.sim?.state?'試算前の':'')+'担当の重複 · '+(options.sim?.state?escape(options.sim.state.original.tasks.find(t=>t.key===key)?.owner):owner)+'</h3>' +
             conflicts.get(key).map(group => '<p>'+positionText(group.start)+' → '+positionText(group.finish)+'</p>' +
               group.taskKeys.filter(other => other !== key).map(taskLink).join(' ')).join('') + '</section>';
         }
@@ -504,10 +508,16 @@ function showDetails(key) {
   if (original?.projects.length && (original.external || !original.projects.some(p => p.id === input.selectedProjectId) || original.projects.length > 1)) {
     body += '<label class="gantt-source">出典Project <select data-source-project aria-label="出典Project"><option value="">未指定</option>' + original.projects.map(p => '<option value="'+escape(p.id)+'"'+(p.id===original.planning.sourceProjectId?' selected':'')+'>'+escape(p.title)+'</option>').join('')+'</select></label>';
   }
-  if (options.wide && dateRows.has(key)) body = notePanel(dateRows.get(key),options.editDate,escape) + body;
+  if (options.wide && dateRows.has(key)) body = notePanel(dateRows.get(key),options.sim?.state?.changes.size ? null : options.editDate,escape) + body;
   if (options.wide && options.dates && key === 'release') body = releaseNotes({...options.dates,calculated:publication.calculated},title,escape,taskLink) + body;
+  if (options.sim?.state && dateRows.has(key)) {
+    body = (options.sim.editable(key)?'<button type="button" class="sim-change">日程・担当を調整</button>':'') +
+      options.sim.details(key) + body;
+  }
   $('#details-title').textContent = heading;
   $('#details-body').innerHTML = body;
+  const adjust=dialog.querySelector('.sim-change');
+  if(adjust) adjust.onclick=()=>{ dialog.close(); options.sim.adjust(key); };
   const edit = dialog.querySelector('[data-edit-due]');
   if (edit) edit.onclick = () => options.editDate(key);
   const sourcePicker = dialog.querySelector('[data-source-project]');
@@ -581,7 +591,7 @@ function renderScale() {
   fittedWidth = width;
   const fontSize = fitToDeadline ? parseFloat(getComputedStyle(dates).fontSize) : null;
   fittedFontSize = fontSize;
-  const axis = axisFor(result, milestone, selectedScale ?? (fitToDeadline ? 'fit' : 'day'), { width, fontSize, publication: options.wide && selectedScale ? publication : null });
+  const axis = axisFor(result, milestone, selectedScale ?? (fitToDeadline ? 'fit' : 'day'), { width, fontSize, simulation:Boolean(options.sim?.state), publication: options.wide && selectedScale ? publication : null });
   scale = axis.scale;
   const span = axis.end - axis.start;
   const percentage = timestamp => (timestamp - axis.start.getTime()) / span * 100;
@@ -643,6 +653,10 @@ function renderScale() {
     const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';
     const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}${progress ? "、進捗"+progress.label : ""}`;
     bar.setAttribute('aria-label', description); bar.title = description;
+    if (item.simulation) {
+      if(item.durationDays===0) labelPoint(bar,item,options.dates.shipKey);
+      drawWaits(bar,item.simulation,percentage);
+    }
     if (options.wide) paintDeadline(bar,dateRows.get(key),start,end);
   }
   for (const button of scaleButtons) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));

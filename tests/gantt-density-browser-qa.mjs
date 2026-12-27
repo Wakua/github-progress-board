@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { STORAGE_KEY } from '../dist/workspace.mjs';
+import { verifyAdjustment } from './gantt-adjustment-browser-qa.mjs';
 import { verifyLocalDates } from './gantt-dates-browser-qa.mjs';
 import { verifyCalendar } from './gantt-calendar-browser-qa.mjs';
 import { densityWorkspace, pathsWorkspace } from './gantt-density-fixture.mjs';
@@ -239,6 +240,7 @@ try {
   }
   await verifyCalendar(browser,base,folder,errors);
   await verifyLocalDates(browser,base,folder,errors);
+  await verifyAdjustment(browser,base,folder,errors);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

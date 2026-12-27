@@ -6,7 +6,7 @@ import { buildGanttHtml } from './gantt-file.mjs';
 const runtime = document.currentScript.textContent;
 const css = document.getElementById('gantt-css').textContent;
 const data = JSON.parse(document.getElementById('gantt-data').textContent);
-const initialHtml = buildGanttHtml(data, css, runtime);
+const html = () => buildGanttHtml(data, css, runtime);
 const { input, result, milestone, options } = data;
 const { plan } = options;
 const chart = document.getElementById('export-chart');
@@ -18,7 +18,7 @@ if (!plan && options.groups.length) {
   save.firstChild.onclick = () => {
     const link = document.createElement('a');
     link.download = 'ガント-' + milestone.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0,80) + '.html';
-    link.href = URL.createObjectURL(new Blob([initialHtml],{type:'text/html;charset=utf-8'}));
+    link.href = URL.createObjectURL(new Blob([html()],{type:'text/html;charset=utf-8'}));
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };

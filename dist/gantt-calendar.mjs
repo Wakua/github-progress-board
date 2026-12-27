@@ -15,14 +15,14 @@ export function publicationLabel(date) {
   return date ?? (date === null ? '未設定' : '不明');
 }
 
-export function releaseComparison({planned, calculated, certainty}, baseDate) {
+export function releaseComparison({planned, calculated, certainty, published}, baseDate) {
   const format = value => value && value.slice(0,4) === baseDate.slice(0,4)
     ? monthDay(parseDate(value)) : publicationLabel(value);
   const tentative = certainty && certainty !== '確定' && planned;
   const days = !tentative && planned && calculated ? (parseDate(calculated) - parseDate(planned)) / 86400000 : null;
   const difference = days === null ? '' : days > 0 ? days+'日超過' : days === 0 ? '予定日どおり' : -days+'日早い';
   return '<div class="publication"><span>公開予定'+(tentative ? (certainty === '仮置き' ? '（仮）' : '（確度不明）') : '')+' <b>'+format(planned)+'</b></span>'+
-    '<span>公開見込み <b>'+format(calculated)+'</b></span>'+
+    (published?'<span><b>公開済み</b></span>':'<span>公開見込み <b>'+format(calculated)+'</b></span>')+
     (difference ? '<strong class="diff'+(days > 0 ? ' late' : '')+'">'+difference+'</strong>' : '')+'</div>';
 }
 

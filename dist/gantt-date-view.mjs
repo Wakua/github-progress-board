@@ -87,7 +87,7 @@ export function notePanel(record, edit, escape) {
 
 export function releaseNotes(dates, title, escape, taskLink) {
   if (!dates) return '';
-  if (dates.unavailable) return '<p>このブラウザーの日付を取得できません。保存設定と保存内容を確認してください。</p>';
+  if (dates.unavailable) return '<p>このブラウザーの日付を取得できません。保存設定と保存内容を確認してください。試算条件も開けません。</p>';
   const ship = dates.shipKey ? escape(title(dates.shipKey)) : dates.missingShip ? '指定した作業を取得できません' : '未設定';
   const late = dates.rows.filter(row=>row.late);
   return '<section class="date-summary"><h3>公開予定と作業期日</h3><p>公開予定　'+noteLabel(dates.release)+

@@ -1,3 +1,4 @@
+import { mountAdjustment } from './gantt-adjust-host.mjs';
 import { taskPhase, filterGanttGroups, PHASE_NAMES, taskOwner, taskOwnerLabel, UNKNOWN_OWNER } from './gantt-filter-model.mjs';
 import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
@@ -53,7 +54,12 @@ function wideFilters(host, selection, update) {
   };
 }
 
-export function mountFilteredGantt(chart, input, result, milestone, options, { host, selection }) {
+export function mountFilteredGantt(chart,input,result,milestone,options,ui) {
+  return options.scenario ? mountAdjustment(mount,chart,input,result,milestone,options,ui) :
+    mount(chart,input,result,milestone,options,ui);
+}
+
+function mount(chart, input, result, milestone, options, { host, selection }) {
   const { groups, fold } = options;
   host.hidden = groups.length === 0;
   const issues = new Map(input.issues.map(issue => [issue.key, issue]));
@@ -72,6 +78,9 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     incoming, tasks: new Map(result.tasks.map(task => [task.key, task])),
     searchIncoming: wide ? incoming : undefined,
   };
+  for(const item of options.sim?.state?.current.schedule.tasks ?? []) {
+    for(const p of item.via) connect(criticalIncoming,p.key,item.key);
+  }
   const route = { ...dependencies, incoming: criticalIncoming };
   const fullGroups = new Map();
   const owners = new Set();

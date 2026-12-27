@@ -1,5 +1,7 @@
 import { compareDates, dateStorageKey, openDateStore, simulationDates, readForecast } from './gantt-date-model.mjs';
 import { publicationDates } from './gantt-calendar.mjs';
+import { adjustmentSeed, readConditions } from './gantt-adjustment.mjs';
+import { reviewReason } from './gantt-adjust-validation.mjs';
 import { isLocalRuntime } from './local-github.mjs';
 
 // Date edits live outside the workspace, server, GitHub and the exported viewer.
@@ -86,5 +88,63 @@ export function localDateOptions(card, scope, input, result, milestone, forecast
     card.append(dialog);
     dialog.showModal();
   }
-  return {publication,dates,editDate};
+  const seed=adjustmentSeed(input,result,milestone,dates,scope.order,scope.projectUrl);
+  if(!seed.tasks.length) return {publication,dates,editDate};
+  const storageKey=name.replace('release-dates.v1','adjustment.v1');
+  let saved,settings=null,datesBefore,unreadable=false,blocked=false;
+  try {
+    saved=localStorage.getItem(storageKey);
+    datesBefore=localStorage.getItem(name);
+    if(saved!==null) {
+      const raw=JSON.parse(saved);
+      if(!raw)throw Error('空の保存値');
+      settings=readConditions(raw,seed);
+    }
+  } catch {
+    blocked=saved===undefined || datesBefore===undefined;
+    unreadable=!blocked;
+  }
+  const reason=blocked?'試算条件を読み取れません。ブラウザーの保存設定を確認し、再読み込みしてください。':
+    unreadable?'試算条件を読み取れません。作り直すと以前の条件を置き換えます。':reviewReason(seed,settings);
+  const identity=JSON.stringify([input.fetchedAt,seed,settings]);
+  const prior=scope.sessions.get(name);
+  const scenario={seed,settings,history:!reason && prior?.identity===identity ? prior.scenario.history : []};
+  if(reason&&settings)settings.enabled=false;
+  scope.sessions.set(name,{identity,scenario});
+  const warning={reason,unreadable,blocked};
+  const changed='別の画面で条件または日付が変わりました。再読み込みしてください。';
+  async function saveConditions(value,dialog) {
+    const save=()=>{
+      if(!dialog.open || !card.isConnected || scope.sessions.get(name)?.scenario!==scenario)throw Error('画面が更新されました。条件を開き直してください。');
+      if(blocked)throw Error(reason);
+      if(saved!==localStorage.getItem(storageKey)||datesBefore!==localStorage.getItem(name))throw Error(changed);
+      const rows=unreadable?[]:JSON.parse(saved)?.tasks??[];
+      const retained=rows.filter(t=>!seed.tasks.some(row=>row.key===t.key));
+      const text=JSON.stringify({...value,tasks:[...value.tasks,...retained]});
+      localStorage.setItem(storageKey,text);
+      saved=text;
+      unreadable=false;
+      warning.reason='';
+      warning.unreadable=false;
+      scope.sessions.set(name,{identity:JSON.stringify([input.fetchedAt,seed,value]),scenario});
+    };
+    if(navigator.locks) await navigator.locks.request(storageKey,save);
+    else save();
+  }
+  function listen() {
+    const update=event=>{
+      if(!card.isConnected || (event.key!==null && event.key!==name && event.key!==storageKey))return;
+      const form=card.querySelector('dialog[open].sim-dialog [name=person]')?.form;
+      if(!form){redraw();return;}
+      const notice=form.querySelector('[role=alert]')??document.createElement('p');
+      if(!notice.parentNode)form.prepend(notice);
+      notice.hidden=false;
+      notice.textContent=changed;
+      form.addEventListener('submit',e=>{e.preventDefault();e.stopImmediatePropagation();},{capture:true});
+      form.closest('dialog').addEventListener('close',()=>{if(card.isConnected)redraw();},{once:true});
+    };
+    window.addEventListener('storage',update);
+    return ()=>window.removeEventListener('storage',update);
+  }
+  return {publication,dates,editDate,scenario,saveConditions,warning,listen};
 }

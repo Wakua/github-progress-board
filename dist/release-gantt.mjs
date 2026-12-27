@@ -76,6 +76,7 @@ function singleReleaseGroups(model, milestone) {
 // UI selections are scoped to the local project and this session, never written to a snapshot.
 export function createReleaseGantt(root, publicationByRelease = new Map()) {
   const selections = new Map();
+  const sessions = new Map();
   let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '', statusGantt, visibleStatus;
   const destroy = () => { controller?.destroy(); controller = null; };
   function draw() {
@@ -228,7 +229,8 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     const releaseTasks = overview ? plan.tasks : selected.tasks;
     const chartOptions = {
       ...(!overview && groups.length ? localDateOptions(card,
-        {projectId,repositoryUrl:snapshot.repositoryUrl,title:selected.title,
+        {sessions,projectId,repositoryUrl:snapshot.repositoryUrl,title:selected.title,
+          order:new Map(issues.map((issue,i)=>[snapshot.repositoryUrl.toLowerCase()+'/issues/'+issue.number,i+1])),
           projectUrl:choices.find(p=>p.id===model.selectedProjectId)?.url},
         model.input, model.result, milestone, publicationByRelease.get(selected.url), draw) : {}),
       arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
