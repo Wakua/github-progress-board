@@ -18,13 +18,18 @@ let browser,server,store;
 try {
   const bugs=new BugStore(dataDir,{initialize:true});
   const actor=bugs.sharedActor();
-  const reports=['予約の変更','予約の取消','予約通知'].map(body=>{
+  const reports=['予約の変更','予約の取消','予約通知','予約の延長'].map(body=>{
     let report=bugs.createReport(actor,{body,reportedVersion:'1.4',requestId:crypto.randomUUID(),uploadIds:[]});
     for(let i=0;i<3;i++)report=bugs.updateStatus(actor,report.id,{
       revision:report.revision,requestId:crypto.randomUUID(),targetVersion:'1.4',developerNote:''
     });
     return report;
   });
+  const shared=reports[3];
+  const changeRank=(store,revision,rank)=>store.changeRank(store.sharedActor(),shared.id,{
+    requestId:crypto.randomUUID(),name:'確認係',revision,rank
+  });
+  const initial=changeRank(bugs,shared.revision,'C');
   bugs.close();
   store=new TestStore(testDataDir);
   const cases=Array.from({length:12},(_,i)=>seedCase(store,'予約条件 '+(i+1)));
@@ -33,7 +38,7 @@ try {
     let plan=save(store,{...draft,state:'In Progress'});
     if(plan.id==='TP-1') {
       // 一つの報告を二つの組から開ける。別の報告には未送信の入力を残す。
-      for(const [i,report] of [reports[0],...reports].entries()){
+      for(const [i,report] of [reports[0],...reports,shared].entries()){
         const {caseId,envId}=plan.results[i];
         plan=store.recordFailure({planId:plan.id,revision:plan.revision,requestId:crypto.randomUUID(),
           caseId,envId,performer:'受付',build:'rc1',actual:report.title});
@@ -125,6 +130,8 @@ try {
   await confirm(reports[2]);
   await page.locator('#notice').filter({hasText:'一覧取得失敗'}).waitFor();
   await assertSaved(reports[2],1);
+  assert.equal(await page.locator('.deadline-summary,.deadline-note').count(),0);
+  assert.match(await page.locator('.schedule-heading').textContent(),/日程保留/);
   await page.locator('.back').click();
   assert.match(await page.locator('.release-totals strong').innerText(),/残り 12組/);
 
@@ -141,6 +148,36 @@ try {
   await retry.click();
   await page.locator('.release-totals strong').filter({hasText:'残り 12組'}).waitFor();
   await assertSaved(other,1);
+
+  // 別画面で変わったランクを、確認の保存応答から通常一覧と両方の組に反映する。
+  const ranks=page.locator('[data-rank-for="'+shared.id+'"]');
+  assert.deepEqual(await ranks.allTextContents(),['C','C','C']);
+  changeRank(server.bugStore,initial.revision,'A');
+  await page.locator('.deadline-summary').waitFor({state:'attached'});
+  const delayed=Promise.withResolvers();
+  const url=origin+'/api/bugs/reports/'+shared.id+'/confirmations';
+  await page.route(url,r=>delayed.resolve(r),{times:1});
+  await open(shared);
+  await form.locator('[name=version]').fill('1.4');
+  await form.locator('[name=result]').selectOption('unresolved');
+  await Promise.all([page.waitForRequest(url),form.getByRole('button',{name:'確認結果を送る'}).click()]);
+  await page.locator('.back').click();
+  const firstButton=await ranks.first().elementHandle();
+  await (await delayed.promise).continue();
+  await page.locator('.report-row').filter({hasText:shared.title}).getByText('対応中').waitFor({state:'attached'});
+  assert.deepEqual(await ranks.allTextContents(),['A','A','A']);
+  assert.equal(await page.locator('.deadline-summary,.deadline-note').count(),0);
+  assert.match(await page.locator('.schedule-heading').textContent(),/日程保留/);
+  assert.ok(await firstButton.evaluate(el=>el.isConnected));
+  for(const button of [ranks.first(),ranks.last()]){
+    assert.match(await button.getAttribute('aria-label'),/ランク A/);
+    await button.click();
+    await page.locator('.rank-dialog li').first().waitFor();
+    assert.equal(await page.locator('.rank-dialog select').inputValue(),'A');
+    assert.equal(await page.locator('.rank-message').innerText(),'');
+    await page.keyboard.press('Escape');
+    await page.locator('.rank-dialog').waitFor({state:'detached'});
+  }
 
   planScope(store.db,1,{...first,candidateBuild:'rc2'});
   await page.reload();

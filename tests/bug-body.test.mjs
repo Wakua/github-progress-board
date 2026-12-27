@@ -29,7 +29,7 @@ test('版8の原文、以前の報告者、添付と修正版の確認を残し�
     report=store.updateStatus(actor,id,{requestId,revision:report.revision,targetVersion:'S-2',developerNote:'連絡'});
   }
   const before=store.recordConfirmation(actor,id,{revision:report.revision,requestId:'confirm',version:'S-2',result:'resolved',note:'確認済み'}).report;
-  store.db.exec('DROP TABLE report_body_changes; PRAGMA user_version=8;');
+  store.db.exec('DROP TABLE report_rank_changes; DROP TABLE report_body_changes; PRAGMA user_version=8;');
   fx.restart();
   assert.deepEqual(fx.store.getReport(actor,id),before);
   const first=fx.store.changeBody(actor,id,{...edit,revision:before.revision});
@@ -87,7 +87,7 @@ test('旧版が受け付けたNULを含む報告は原文を再送でき、編�
   const {id}=fx.store.createReport(actor,original);
   const hash=digest(JSON.stringify([legacy.body,legacy.reportedVersion,legacy.uploadIds]));
   fx.store.db.prepare('UPDATE reports SET body=?,request_hash=? WHERE id=?').run(legacy.body,hash,id);
-  fx.store.db.exec('DROP TABLE report_body_changes; PRAGMA user_version=8;');
+  fx.store.db.exec('DROP TABLE report_rank_changes; DROP TABLE report_body_changes; PRAGMA user_version=8;');
   fx.restart();
   const {store}=fx;
   const before=store.getReport(actor,id);
