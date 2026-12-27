@@ -506,6 +506,7 @@ function renderWorkflow(report) {
         if(row&&row.revision<result.report.revision) {
           reports=reports.map(item=>item===row?{...item,status:result.report.status,revision:result.report.revision}:item);
           renderList();
+          readiness?.updateStatus(result.report);
         }
         if(!allowDetail())return;
       }
@@ -951,6 +952,11 @@ document.ondragover=document.ondrop=event=>{
 try { showActor(await api('me'));
   readiness=mountReadiness($('#release-readiness'),{
     getReports:()=>reports,
+    refreshReports:async active=>{
+      const current=actor;
+      const result=await api('reports');
+      if(current===actor && active())await reload(result);
+    },
     openReport:(id,ref)=>openReport(id,true,undefined,ref).catch(error=>notice(error.message,true))
   });
   await refresh();

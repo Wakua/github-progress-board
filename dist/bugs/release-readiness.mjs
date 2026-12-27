@@ -113,7 +113,7 @@ function mountPaging(root,content) {
   };
 }
 
-export function mountReadiness(root,{openReport,getReports}) {
+export function mountReadiness(root,{openReport,getReports,refreshReports}) {
   const heading=node('div',null,'release-heading');
   const select=node('select');
   select.setAttribute('aria-label','計画・対象版・候補ビルド');
@@ -226,11 +226,16 @@ export function mountReadiness(root,{openReport,getReports}) {
       display();
     }catch{if(token===serial)failure();}
   }
-  async function refresh() {
+  async function refresh(withReports=false) {
     const token=++serial;
     pending();
     select.disabled=true;select.replaceChildren();caption.textContent='計画を取得中…';
     try{
+      // 計画から返るのは関連報告のIDだけ。手動の再取得では表示する報告の状態も読み直す。
+      if(withReports){
+        await refreshReports(()=>token===serial);
+        if(token!==serial)return;
+      }
       const data=await request('');
       if(token!==serial)return;
       if(data.sources.scope!=='complete')throw Error('missing');
@@ -253,6 +258,12 @@ export function mountReadiness(root,{openReport,getReports}) {
     }catch{if(token===serial)failure();}
   }
   select.onchange=()=>load(scopes[select.selectedIndex]);
-  retry.onclick=refresh;
-  return {refresh,display,returnTo:ref=>reportButtons.get(ref)??retry};
+  retry.onclick=()=>refresh(true);
+  // 返事を待つ間に別の組で始めた操作を失わないよう、同じ報告の表示だけを更新する。
+  function updateStatus({id,status}) {
+    for(const button of reportButtons.values()){
+      if(button.dataset.reportId===id)button.querySelector('span').textContent=statusNames[status];
+    }
+  }
+  return {refresh,display,updateStatus,returnTo:ref=>reportButtons.get(ref)??retry};
 }

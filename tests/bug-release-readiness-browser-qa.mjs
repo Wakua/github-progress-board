@@ -16,12 +16,31 @@ const dir=await mkdtemp(path.join(tmpdir(),'remaining-work-'));
 const dataDir=path.join(dir,'bugs'),testDataDir=path.join(dir,'tests');
 let browser,server,store;
 try {
-  new BugStore(dataDir,{initialize:true}).close();
+  const bugs=new BugStore(dataDir,{initialize:true});
+  const actor=bugs.sharedActor();
+  const reports=['予約の変更','予約の取消','予約通知'].map(body=>{
+    let report=bugs.createReport(actor,{body,reportedVersion:'1.4',requestId:crypto.randomUUID(),uploadIds:[]});
+    for(let i=0;i<3;i++)report=bugs.updateStatus(actor,report.id,{
+      revision:report.revision,requestId:crypto.randomUUID(),targetVersion:'1.4',developerNote:''
+    });
+    return report;
+  });
+  bugs.close();
   store=new TestStore(testDataDir);
   const cases=Array.from({length:12},(_,i)=>seedCase(store,'予約条件 '+(i+1)));
   function seed(name,items) {
     const draft=save(store,{...proposal(store,items),name});
-    const plan=save(store,{...draft,state:'In Progress'});
+    let plan=save(store,{...draft,state:'In Progress'});
+    if(plan.id==='TP-1') {
+      // 一つの報告を二つの組から開ける。別の報告には未送信の入力を残す。
+      for(const [i,report] of [reports[0],...reports].entries()){
+        const {caseId,envId}=plan.results[i];
+        plan=store.recordFailure({planId:plan.id,revision:plan.revision,requestId:crypto.randomUUID(),
+          caseId,envId,performer:'受付',build:'rc1',actual:report.title});
+        store.db.prepare('INSERT INTO plan_bug_links VALUES(?,?,?,?)')
+          .run(plan.history[0].id,report.id,'example/booking',100+reports.indexOf(report));
+      }
+    }
     const id=Number(plan.id.slice(3));
     return planScope(store.db,id,{...planScope(store.db,id),candidateBuild:'rc1',
       units:plan.results.map(({caseId,envId})=>({caseId,envId}))});
@@ -67,6 +86,62 @@ try {
   const last=page.locator('.release-unit').last();
   assert.ok(await last.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('#remaining-units').getBoundingClientRect().bottom+1));
 
+  const open=async report=>{
+    await region.locator('[data-report-id="'+report.id+'"]').first().click();
+    await page.getByRole('button',{name:'確認結果を入力する'}).click();
+  };
+  const form=page.locator('.workflow-form');
+  const confirm=async report=>{
+    await open(report);
+    await form.locator('[name=version]').fill('1.4');
+    await form.locator('[name=result]').selectOption('resolved');
+    await form.getByRole('button',{name:'確認結果を送る'}).click();
+  };
+  const assertSaved=async (report,n)=>{
+    await page.locator('.report-row').filter({hasText:report.title}).getByText('確認完了').waitFor({state:'attached'});
+    const statuses=region.locator('[data-report-id="'+report.id+'"] > span');
+    assert.deepEqual(await statuses.allTextContents(),Array(n).fill('確認完了'));
+  };
+
+  // 保存応答が遅れても、別の報告で入力している内容と、元の報告を共有する両方の組を保つ。
+  const pending=Promise.withResolvers();
+  await page.route(origin+'/api/bugs/reports/'+reports[0].id+'/confirmations',r=>pending.resolve(r),{times:1});
+  await Promise.all([page.waitForRequest(origin+'/api/bugs/reports/'+reports[0].id+'/confirmations'),confirm(reports[0])]);
+  const post=await pending.promise;
+  await page.locator('.back').click();
+  await open(reports[1]);
+  const note=form.locator('[name=note]');
+  await note.fill('未送信の確認内容');
+  const original=await region.locator('[data-report-id="'+reports[0].id+'"]').first().elementHandle();
+  await post.continue();
+  await assertSaved(reports[0],2);
+  assert.equal(await note.inputValue(),'未送信の確認内容');
+  assert.ok(await original.evaluate(el=>el.isConnected));
+  await page.locator('.back').click();
+
+  // 保存後の一覧を取得できないときも、保存応答の状態を通常一覧と残りの組に反映する。
+  await page.route(origin+'/api/bugs/reports',r=>r.fulfill({status:503,json:{error:'一覧取得失敗'}}),{times:1});
+  await page.route(origin+'/api/bugs/reports/'+reports[2].id+'/confirmations',r=>r.continue(),{times:1});
+  await confirm(reports[2]);
+  await page.locator('#notice').filter({hasText:'一覧取得失敗'}).waitFor();
+  await assertSaved(reports[2],1);
+  await page.locator('.back').click();
+  assert.match(await page.locator('.release-totals strong').innerText(),/残り 12組/);
+
+  // 別の画面で更新された報告は、一覧で「再取得」すると読み直せる。
+  const other=reports[1];
+  server.bugStore.recordConfirmation(server.bugStore.sharedActor(),other.id,{
+    revision:other.revision,version:'1.4',requestId:crypto.randomUUID(),result:'resolved',note:''
+  });
+  const retry=page.locator('.release-heading button');
+  await page.route(origin+'/api/bugs/reports',r=>r.fulfill({status:503,json:{error:'一覧取得失敗'}}),{times:1});
+  await retry.click();
+  await page.locator('.release-totals strong').filter({hasText:'再取得してください'}).waitFor();
+  assert.equal(await page.locator('.release-unit').count(),0);
+  await retry.click();
+  await page.locator('.release-totals strong').filter({hasText:'残り 12組'}).waitFor();
+  await assertSaved(other,1);
+
   planScope(store.db,1,{...first,candidateBuild:'rc2'});
   await page.reload();
   await page.getByText(/計画を選び直してください/).waitFor();
@@ -74,7 +149,7 @@ try {
   assert.equal(await page.locator('.release-unit').count(),0);
   assert.ok(await next.isHidden());
   assert.deepEqual(errors,[]);
-  console.log('再読込、狭幅の続き、末尾、候補変更時の選び直しを確認');
+  console.log('再読込、狭幅の続き、末尾、確認保存と再取得、候補変更時の選び直しを確認');
 } finally {
   await browser?.close();
   if(server?.listening){server.close();await server.bugClosed;}
