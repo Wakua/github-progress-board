@@ -90,6 +90,7 @@ export function exportData(input, result, milestone, options) {
     options: {
       arrowId: 'export-gantt-arrow',
       groups, scale, allAcceptancePending, publication: options.publication,
+      scenario: options.scenario?.settings?.enabled ? options.scenario : undefined,
       dates: options.dates && { ...options.dates, rows:options.dates.rows.filter(row=>rows.has(row.key)),
         shipKey:rows.has(options.dates.shipKey) ? options.dates.shipKey : undefined },
       releaseSummary: summary,

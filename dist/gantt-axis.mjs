@@ -10,7 +10,7 @@ export function positionText(position) {
 }
 // Fractions are positions in a workday, not clock times. Weekends retain calendar width.
 export const calendarPosition = position => parseDate(position.date).getTime() + position.fraction * dayMs;
-export function axisFor(result, milestone, scale, { width, fontSize, publication } = {}) {
+export function axisFor(result, milestone, scale, { width, fontSize, publication, simulation } = {}) {
   const tasks = result.tasks.filter(task => milestone.taskKeys.includes(task.key));
   const values = [parseDate(result.calculationStartDate).getTime(), ...tasks.flatMap(task => [task.earliestStart, task.earliestFinish].filter(Boolean).map(calendarPosition))];
   if (milestone.dueDate) {
@@ -39,6 +39,7 @@ export function axisFor(result, milestone, scale, { width, fontSize, publication
     while (end.getTime() <= last) end = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth() + 1, 1));
   } else {
     while (end.getTime() <= last) end = addDays(end, 7);
+    if(simulation && scale==='week' && end.getTime()-last<4*dayMs) end=addDays(end,7);
   }
   const ticks = [];
   for (let tick = start; tick < end;) {
