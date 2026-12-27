@@ -56,12 +56,14 @@ function scheduleItems(detail, reportStore) {
     items.push({key,stage,...fields});
   }
   add('publish',[planId],{});
+  const remaining = detail.units.filter(unit=>unit.required && unit.reason!=='passed');
+  const related = new Set(remaining.flatMap(unit=>unit.reportIds));
   for (const [reportId,{cycle,status}] of cycles) {
+    if (!related.has(reportId)) continue;
     if (status === 'received' || status === 'working') add('fix',[reportId,cycle],{reportId});
     if (['received','working','fixed'].includes(status)) add('provide',[reportId,cycle],{reportId});
   }
-  for (const unit of detail.units) {
-    if (unit.required !== true || unit.reason === 'passed') continue;
+  for (const unit of remaining) {
     const {caseId,envId,caseTitle,condition,reportIds} = unit;
     // 候補での新しい実施と再発だけを区切りにする。関連報告の追加だけでは増やさない。
     const cycle = reportIds.reduce((value,id)=>Math.max(value,cycles.get(id).cycle ?? 0),0);
@@ -86,6 +88,8 @@ function saveItem(db, items, change) {
     if (item.revision === change.revision + 1 && item.assignee === assignee && item.at === at) return;
     conflict();
   }
+  // 公開予定の更新番号は負荷の対象期間も区別する。同じ日時の再保存で期間を切り替えない。
+  if (item.stage === 'publish' && item.at === at) return;
   db.exec('CREATE TABLE IF NOT EXISTS release_schedule(item_key TEXT PRIMARY KEY, revision INTEGER NOT NULL, assignee TEXT, at TEXT) STRICT');
   db.prepare('INSERT INTO release_schedule(item_key,revision,assignee,at) VALUES(?,1,?,?) ' +
     'ON CONFLICT(item_key) DO UPDATE SET revision=revision+1,assignee=excluded.assignee,at=excluded.at')

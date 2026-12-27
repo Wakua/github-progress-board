@@ -24,7 +24,7 @@ function summary(load) {
 
 function judgement(row) {
   const parts = [];
-  if (row.excess != null) parts.push('過負荷 '+(row.remaining.missing?'少なくとも':'')+pt(row.excess));
+  if (row.excess != null) parts.push('過負荷 '+(row.remaining.missing || row.other==null?'少なくとも':'')+pt(row.excess));
   else if (row.margin != null) parts.push('余力 '+pt(row.margin));
   else parts.push('余力不明');
   if (row.mismatch) parts.push('役割外の作業あり');

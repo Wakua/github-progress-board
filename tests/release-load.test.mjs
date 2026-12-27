@@ -21,16 +21,30 @@ test('0ptと不明を区別し、分かる量が既に超過している場合�
   for (const field of ['available','other','role']) assert.equal(testOne([task('a',0)],{[field]:null}).margin,null);
   assert.equal(testOne([task('a',0)],{},null).capacity,null);
   assert.equal(testOne([task('a',null)]).margin,null);
+  const lower=testOne([task('a',3)],{available:1,other:null});
+  assert.deepEqual([lower.excess,lower.margin,lower.capacity],[2,null,null]);
   const row=testOne([task('a',3),task('b',null)]);
   assert.deepEqual([row.remaining.missing,row.excess,row.margin],[1,0.25,null]);
   assert.equal(testOne([task('a',1)],{role:'テスト'}).mismatch,true);
   assert.equal(testOne([task('a',0.1),task('b',0.2)],{available:0.3,other:0}).margin,0);
 });
 
+test('必須の残りに関係しない修正を除き、対象を戻せば同じ残ptを読める',async t=>{
+  const {load,select,scope,units,schedule}=await setup(t);
+  await schedule((await schedule()).items[0]);
+  const saved=await load(changeFor(await load()));
+  Object.assign(scope,select('rc1',[units[2]]));
+  assert.deepEqual((await load()).tasks.map(x=>x.caseId),['TC-3']);
+  Object.assign(scope,select('rc1',[]));
+  assert.equal((await load()).tasks.length,0);
+  Object.assign(scope,select());
+  assert.deepEqual((await load()).tasks,saved.tasks);
+});
+
 async function setup(t) {
   const f=await fixture(t);
-  const {planId,version,candidateBuild,revision}=f.scope;
   async function send(endpoint,change) {
+    const {planId,version,candidateBuild,revision}=f.scope;
     const url=f.origin+'/api/testing/release-'+endpoint+'?'+new URLSearchParams({planId,version,candidateBuild,revision});
     return fetch(url,{method:change?'PUT':'GET',headers:{Origin:f.origin,'X-Test-Client':'1','Content-Type':'application/json'},
       body:change?JSON.stringify(change):undefined});
@@ -61,6 +75,8 @@ test('候補版の公開予定変更で別期間の上限を使わず、予定�
   await load(change);
   const saved=await load();
   assert.deepEqual(saved.people,[person]);
+  await schedule(unchanged[0].items[0]);
+  assert.deepEqual(await load(),saved);
   assert.deepEqual(saved.tasks.map(x=>x.points),[0,null,1.5,1.5,1.5]);
   assert.deepEqual([await schedule(),store.loadPlans(),bugs.db.prepare('SELECT * FROM reports').all()],unchanged);
   assert.equal((await send('load',change)).status,409);

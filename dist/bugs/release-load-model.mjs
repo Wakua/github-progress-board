@@ -34,7 +34,8 @@ export function compareLoad(tasks,people,publishAt) {
       tasks.some(task=>role !== (task.stage==='fix'?'開発':'テスト'));
     const capacity = publishAt && available != null && other != null ? round(available-other) : null;
     const balance = capacity == null ? null : round(capacity-remaining.known);
-    const excess = balance != null && balance < 0 ? -balance : null;
+    const minimum = publishAt && available != null ? round(remaining.known+(other ?? 0)-available) : null;
+    const excess = minimum > 0 ? minimum : null;
     const margin = balance == null || excess || remaining.missing || mismatch || !role ? null : balance;
     return {...person,remaining,mismatch,capacity,margin,excess};
   });

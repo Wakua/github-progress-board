@@ -48,6 +48,11 @@ try {
   await dialog.waitFor({state:'hidden'});
   await button.click();
   const other=group('青木').getByLabel(/既存割当/);
+  const available=group('青木').getByLabel(/引受可能/);
+  await available.fill('1');
+  await other.fill('');
+  assert.match(await group('青木').innerText(),/過負荷 少なくとも2pt/);
+  await available.fill('4');
   await other.fill('1');
   assert.match(await group('青木').innerText(),/余力 0pt/);
   await group('担当未定').locator('.load-task input').fill('0');
