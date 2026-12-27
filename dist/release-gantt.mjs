@@ -2,7 +2,7 @@ import { ganttProjects, releaseGanttModel } from './release-gantt-model.mjs';
 import { releaseGoalGroups } from './gantt-groups.mjs';
 import { releasePlanGantt } from './release-plan-gantt.mjs';
 import { mountFilteredGantt } from './gantt-filter-view.mjs';
-import { publicationDates } from './gantt-calendar.mjs';
+import { localDateOptions } from './gantt-date-editor.mjs';
 import { addGanttExport } from './gantt-export.mjs';
 import { githubPlan, milestoneSources } from './github-planning.mjs';
 import { releaseLifecycle } from './release-lifecycle.mjs';
@@ -227,7 +227,10 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     }
     const releaseTasks = overview ? plan.tasks : selected.tasks;
     const chartOptions = {
-      publication: overview ? undefined : publicationDates(publicationByRelease.get(selected.url)),
+      ...(!overview && groups.length ? localDateOptions(card,
+        {projectId,repositoryUrl:snapshot.repositoryUrl,title:selected.title,
+          projectUrl:choices.find(p=>p.id===model.selectedProjectId)?.url},
+        model.input, model.result, milestone, publicationByRelease.get(selected.url), draw) : {}),
       arrowId:'gantt-arrow-'+(overview ? 'plan' : selected.number), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
       scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },
       onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } };

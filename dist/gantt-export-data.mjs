@@ -90,6 +90,8 @@ export function exportData(input, result, milestone, options) {
     options: {
       arrowId: 'export-gantt-arrow',
       groups, scale, allAcceptancePending, publication: options.publication,
+      dates: options.dates && { ...options.dates, rows:options.dates.rows.filter(row=>rows.has(row.key)),
+        shipKey:rows.has(options.dates.shipKey) ? options.dates.shipKey : undefined },
       releaseSummary: summary,
       fold: { collapsed: fold.collapsed, parents: [...fold.parents].filter(key => rows.has(key)) },
       taskCounts: [...tasksByKey].filter(([key]) => rows.has(key)).map(([key, task]) => {

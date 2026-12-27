@@ -1,4 +1,5 @@
 import { publicationLabel, drawCalendar } from './gantt-calendar.mjs';
+import { annotateDates, notePanel, paintDeadline, releaseNotes } from './gantt-date-view.mjs';
 import { arrangeWideGantt, wideTask } from './gantt-wide.mjs';
 import { axisFor, calendarPosition, positionText, diagnosticText, diagnosticReason, parseDate, monthDay, addDays } from './gantt-axis.mjs';
 import { goalSchedule } from './gantt-groups.mjs';
@@ -42,6 +43,7 @@ const frame = $('.timeline-frame'), ruler = $('.timeline-ruler');
 const fold = options.fold;
 const scaleButtons = [...root.querySelectorAll('.scale-buttons button')];
 const publication = options.publication ?? {};
+const dateRows = new Map(options.dates?.rows.map(row=>[row.key,row]));
 const goalSchedules = new Map();
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
@@ -352,6 +354,7 @@ function load() {
   releaseToggle.onclick = () => { fold.collapsed = !fold.collapsed; displayRelease(); redraw(); };
   displayRelease();
   if (options.wide) updateLines = arrangeWideGantt(root, options.selection, input.baseDate, options.theme, publication, drawDependencies, options.unfilteredGroups);
+  if (options.wide) annotateDates(root,options.dates,dateRows,options.editDate,button=>openDetails('release',button));
   renderScale();
 }
 function openDetails(key, button) {
@@ -391,7 +394,7 @@ function showDetails(key) {
         fact('公開予定',publicationLabel(publication.planned)) +
         fact('公開見込み（算出結果）',publicationLabel(publication.calculated)) +
         fact('マージ期限',milestone.dueDate ?? '未設定') +
-        fact('日付の根拠','公開予定と見込みは受け取った日付のみ。空欄は未設定、未取得は不明。マージ期限はMilestoneの期日。');
+        fact('日付の根拠','公開予定は指定日、公開見込みは算出結果。空欄は未設定、未取得は不明。マージ期限はMilestoneの期日。');
     }
     if (bounds) {
       const { workload, workloadPartial, owners } = bounds;
@@ -501,8 +504,12 @@ function showDetails(key) {
   if (original?.projects.length && (original.external || !original.projects.some(p => p.id === input.selectedProjectId) || original.projects.length > 1)) {
     body += '<label class="gantt-source">出典Project <select data-source-project aria-label="出典Project"><option value="">未指定</option>' + original.projects.map(p => '<option value="'+escape(p.id)+'"'+(p.id===original.planning.sourceProjectId?' selected':'')+'>'+escape(p.title)+'</option>').join('')+'</select></label>';
   }
+  if (options.wide && dateRows.has(key)) body = notePanel(dateRows.get(key),options.editDate,escape) + body;
+  if (options.wide && options.dates && key === 'release') body = releaseNotes({...options.dates,calculated:publication.calculated},title,escape,taskLink) + body;
   $('#details-title').textContent = heading;
   $('#details-body').innerHTML = body;
+  const edit = dialog.querySelector('[data-edit-due]');
+  if (edit) edit.onclick = () => options.editDate(key);
   const sourcePicker = dialog.querySelector('[data-source-project]');
   if (sourcePicker) sourcePicker.onchange = () => options.onSourceProject?.(key, sourcePicker.value);
   $('#details-body').scrollTop = 0;
@@ -612,7 +619,7 @@ function renderScale() {
   if (!fitToDeadline) frame.style.setProperty('--axis-width', `${options.wide && scale === 'week' ? Math.max(504, axis.ticks.length * 112) : axis.width}px`);
   if (options.wide) {
     calendarWidth = dates.clientWidth;
-    drawCalendar(dates, chart, axis, input.baseDate, publication.planned);
+    drawCalendar(dates, chart, axis, input.baseDate, publication.planned, publication.certainty);
   }
   for (const bar of chart.querySelectorAll('[data-bar], [data-goal-bar]')) {
     const key = bar.dataset.goalBar ?? bar.dataset.bar;
@@ -636,6 +643,7 @@ function renderScale() {
     const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';
     const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}${progress ? "、進捗"+progress.label : ""}`;
     bar.setAttribute('aria-label', description); bar.title = description;
+    if (options.wide) paintDeadline(bar,dateRows.get(key),start,end);
   }
   for (const button of scaleButtons) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));
   const lastDay = addDays(axis.end, -1);
