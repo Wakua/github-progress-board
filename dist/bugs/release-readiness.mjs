@@ -113,7 +113,7 @@ function mountPaging(root,content) {
   };
 }
 
-export function mountReadiness(root,{openReport,getReports,refreshReports}) {
+export function mountReadiness(root,{openReport,getReports,refreshReports,rankControls}) {
   const heading=node('div',null,'release-heading');
   const select=node('select');
   select.setAttribute('aria-label','計画・対象版・候補ビルド');
@@ -174,7 +174,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
       button.dataset.reportId=id;
       button.onclick=()=>openReport(id,ref);
       reportButtons.set(ref,button);
-      related.append(button);
+      related.append(rankControls?rankControls.row(report,button,ref):button);
     }
     row.append(name,check,related);
     return row;
@@ -197,6 +197,8 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
     const byId=new Map(getReports().map(r=>[r.id,r]));
     const list=node('ul');
     for(const unit of rows)list.append(unitRow(scope,unit,byId,partial));
+    const first=list.querySelector('.ranked-row');
+    if(first)first.before(node('div','ランク','rank-heading'));
     content.append(list);
     content.scrollTop=scroll;
     updatePaging();

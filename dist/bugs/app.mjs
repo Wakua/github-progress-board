@@ -1,4 +1,5 @@
 import {registrationName,registrationMark,registrationTarget,matchesFilters,roleMap,areaText,mainChoices,subChoices,statusNames,nextStatusNames,nextAction,threadEvents,beforeFixVersion,tagAcquisitionFailed} from './view.mjs';
+import {mountReportRanks} from './report-rank.mjs';
 import {mountReadiness} from './release-readiness.mjs';
 import {mountTagRoles} from './tag-roles.mjs';
 import {mountFilterPanel} from './filter-panel.mjs';
@@ -12,7 +13,7 @@ let deepLink=new URL(location.href).searchParams.get('report');
 // 一覧とかんばんの表示は、このブラウザに覚える。覚えられないときと、内容が読めないときは、一覧にする。
 const viewKey='bug-report-view';
 let viewMode=(()=>{try{return localStorage.getItem(viewKey)==='board'?'board':'list';}catch{return 'list';}})(),completeOpen=false;
-let readiness;
+let readiness,rankControls;
 let listPosition={x:0,y:0,boardX:0},reportRequest=0;
 async function api(route,options={}) {
   const response=await fetch('/api/bugs/'+route,{...options,credentials:'same-origin'});
@@ -125,6 +126,7 @@ function renderList() {
   if(reports.length&&!visible.length){box.append(element('p','条件に一致する報告はありません。','empty'));return;}
   if(!reports.length) { box.append(element('p',actor.role==='admin'?'受付した報告はありません。':'報告はまだありません。','empty')); return; }
   if(viewMode==='board'){box.append(renderBoard(visible,roles));return;}
+  if(rankControls)box.append(element('div','ランク','rank-heading'));
   for(const report of visible) {
     const row=element('button',undefined,'report-row'+(report.id===selected?' active':'')),states=element('span',undefined,'row-states'),mark=registrationMark(report,actor.github.enabled);
     row.title=report.title;
@@ -140,7 +142,7 @@ function renderList() {
     text.append(head);
     if(area)text.append(element('span',area,'report-area'));
     row.append(text,states);
-    row.addEventListener('click',()=>openReport(report.id).catch(error=>notice(error.message,true))); box.append(row);
+    row.addEventListener('click',()=>openReport(report.id).catch(error=>notice(error.message,true))); box.append(rankControls?rankControls.row(report,row):row);
   }
 }
 // かんばん。列は対応状況の流れの順。確認完了の列は、畳んで件数だけを出し、押すと開く。札は一覧の行と同じ内容（番号、題名、領域）だけにし、動かさない。
@@ -950,8 +952,22 @@ document.ondragover=document.ondrop=event=>{
   if(event.dataTransfer.types.includes('Files'))event.preventDefault();
 };
 try { showActor(await api('me'));
+  rankControls=mountReportRanks({api,json,actor,onSave:(saved,revision)=>{
+    const current=reports.find(item=>item.id===saved.id);
+    if(!current||current.revision>saved.revision)return;
+    // 自分がランクだけを更新した場合は、開いたままの詳細の入力も残す。
+    if(detailReport?.id===saved.id&&detailReport.revision===revision&&saved.revision===revision+1) {
+      detailReport.revision=saved.revision;
+      detailReport.rank=saved.rank;
+    }
+    if(openingReport?.id===saved.id&&(!openingReport.saved||openingReport.saved.revision<saved.revision))openingReport.saved=saved;
+    if(saved.revision===revision+1)Object.assign(current,{rank:saved.rank,revision:saved.revision,updatedAt:saved.updatedAt});
+    else Object.assign(current,saved);
+    renderList();
+    readiness?.display();
+  }});
   readiness=mountReadiness($('#release-readiness'),{
-    getReports:()=>reports,
+    getReports:()=>reports,rankControls,
     refreshReports:async active=>{
       const current=actor;
       const result=await api('reports');
