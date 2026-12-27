@@ -100,3 +100,34 @@ test('ビルド不明、履歴不足、組消失を未実施や候補での合�
   assert.equal(candidateResult(p.results[0],undefined,'B').reason,'unknown');
   assert.equal(candidateResult(undefined,undefined,'B').reason,'missing');
 });
+
+test('同名ビルドでも対象版を分け、版変更後の訂正は元の実施に属する',t=>{
+  const {store,plan,reopen}=fixture(t);
+  let p=plan;
+  const packet=()=>({...unit,planId:p.id,requestId:crypto.randomUUID(),performer:'青木',revision:p.revision});
+  const judge=()=>candidateResult(p.results[0],indexRuns(p).get(unitKey(unit)),'B7');
+  p=store.recordPass({...packet(),build:'B7'});
+  const first=p.history[0].id;
+  assert.equal(judge().latest.entryId,first);
+  p=save(store,{...p,version:'2.0'});
+  assert.equal(judge().reason,'not_run');
+  assert.equal(judge().latest,null);
+  p=store.setRetest({...packet(),required:true});
+  p=store.recordRetest({...packet(),status:'Failed',actual:'時刻が違う',build:'B7'});
+  assert.equal(judge().reason,'failed');
+  p=save(store,{...p,version:plan.version});
+  assert.equal(judge().latest.entryId,first);
+  p=store.correctResult({...packet(),corrector:'岡田',status:'Blocked',comment:'確認中'});
+  const corrected=p.history[0].id;
+  assert.equal(judge().latest.entryId,first);
+  p=save(store,{...p,version:'2.0'});
+  p=reopen().loadPlans().plans[0];
+  assert.equal(judge().latest.entryId,corrected);
+  assert.equal(judge().reason,'blocked');
+  const history=p.history;
+  p={...p,history:history.filter(h=>h.after?.caseId)};
+  assert.equal(judge().latest,null);
+  assert.equal(judge().reason,'unknown');
+  p={...p,history:history.slice(0,2)};
+  assert.equal(judge().latest,null);
+});

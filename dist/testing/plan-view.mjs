@@ -51,7 +51,7 @@ function confirmAction(title,body,label,action,danger=false){
 }
 function navigation(action){if(busy)return;const go=()=>{clearError();retryAction=null;action();};if(view==='create')confirmAction('入力を破棄しますか？','<p>作成中の計画は保存されていません。</p>','破棄する',go,true);else go();}
 function syncInspectionPlan(id) {
- if(!requirementId || !params.get('plan') || params.has('report')) return;
+ if((!requirementId && !params.has('entry')) || !params.get('plan') || params.has('report')) return;
  const url=new URL(location.href);
  if(url.searchParams.get('plan')===id) return;
  url.searchParams.set('plan',id);
