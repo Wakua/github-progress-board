@@ -1,4 +1,4 @@
-import {mountReleaseSchedule} from './release-schedule.mjs';
+import {mountReleaseSchedule,invalidateSchedule} from './release-schedule.mjs';
 import {statusNames} from './view.mjs';
 
 const endpoint='/api/testing/release-readiness';
@@ -281,6 +281,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   function updateStatus(report) {
     const {id,status}=report;
     rankControls?.refresh(content,report);
+    if(loaded?.work?.rows.some(unit=>unit.reportIds.includes(id))) invalidateSchedule(content);
     for(const button of reportButtons.values()){
       if(button.dataset.reportId===id)button.querySelector('span').textContent=statusNames[status];
     }

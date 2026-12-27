@@ -130,6 +130,8 @@ try {
   await confirm(reports[2]);
   await page.locator('#notice').filter({hasText:'一覧取得失敗'}).waitFor();
   await assertSaved(reports[2],1);
+  assert.equal(await page.locator('.deadline-summary,.deadline-note').count(),0);
+  assert.match(await page.locator('.schedule-heading').textContent(),/日程保留/);
   await page.locator('.back').click();
   assert.match(await page.locator('.release-totals strong').innerText(),/残り 12組/);
 
@@ -151,6 +153,7 @@ try {
   const ranks=page.locator('[data-rank-for="'+shared.id+'"]');
   assert.deepEqual(await ranks.allTextContents(),['C','C','C']);
   changeRank(server.bugStore,initial.revision,'A');
+  await page.locator('.deadline-summary').waitFor({state:'attached'});
   const delayed=Promise.withResolvers();
   const url=origin+'/api/bugs/reports/'+shared.id+'/confirmations';
   await page.route(url,r=>delayed.resolve(r),{times:1});
@@ -163,6 +166,8 @@ try {
   await (await delayed.promise).continue();
   await page.locator('.report-row').filter({hasText:shared.title}).getByText('対応中').waitFor({state:'attached'});
   assert.deepEqual(await ranks.allTextContents(),['A','A','A']);
+  assert.equal(await page.locator('.deadline-summary,.deadline-note').count(),0);
+  assert.match(await page.locator('.schedule-heading').textContent(),/日程保留/);
   assert.ok(await firstButton.evaluate(el=>el.isConnected));
   for(const button of [ranks.first(),ranks.last()]){
     assert.match(await button.getAttribute('aria-label'),/ランク A/);

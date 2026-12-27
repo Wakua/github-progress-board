@@ -91,13 +91,18 @@ function editItem(root,button,item,title,saveChange) {
 }
 
 const mounted = new WeakMap();
+
+// 報告の状態だけ先に変わったとき、古い日程を使わない。別の作業で入力中の値は残す。
+export function invalidateSchedule(root) {
+  mounted.get(root)?.invalidate();
+}
 const unitKey = (scope,item)=>JSON.stringify([scope.planId,scope.candidateBuild,item.caseId,item.envId]);
 
 // 画面で同じ報告を複数回表示しても、予定の更新元は1件。前の候補の応答は捨てる。
 export async function mountReleaseSchedule(root,scope,byId,units) {
   mounted.get(root)?.abort();
   const controller = new AbortController();
-  mounted.set(root,controller);
+
   const {signal} = controller;
   const header = element('div',null,'schedule-heading');
   const message = element('span','予定を取得中…');
@@ -106,6 +111,16 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
   root.prepend(header);
   const active = ()=>!signal.aborted && root.contains(header);
   const target = {...scope};
+  let stale = false;
+  mounted.set(root,{
+    abort:()=>controller.abort(),
+    invalidate(){
+      stale = true;
+      clearDeadline(header);
+      for (const button of root.querySelectorAll('.schedule-edit, .schedule-heading button')) button.disabled = true;
+      message.textContent = '日程保留 · 一覧を再取得してください。';
+    }
+  });
   const controls = new Map();
   const rows = new Map([...root.querySelectorAll('[data-work-key]')].map(row=>[row.dataset.workKey,row]));
   const reports = new Map();
@@ -165,6 +180,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
         button.textContent = text;
         button.setAttribute('aria-label',title+'　'+text+'を編集');
         button.onclick = ()=>editItem(root,button,item,title,async change=>{
+          if (stale) throw new Error('報告が変わりました。一覧を再取得してください。');
           let result;
           try {
             result = await requestSchedule(target,change,signal);
@@ -176,7 +192,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
             throw error;
           }
           if (!active()) return;
-          message.textContent = update(result) ? '日本時間 · 保存しました。' :
+          message.textContent = !stale && update(result) ? '日本時間 · 保存しました。' :
             '保存しました。残作業が変わりました。一覧を再取得してください。';
         });
       }
@@ -186,9 +202,9 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
   }
   try {
     const data = await requestSchedule(target,undefined,signal);
-    if (!active()) return;
+    if (!active() || stale) return;
     message.textContent = update(data) ? '日本時間' : '残作業が変わりました。一覧を再取得してください。';
   } catch (error) {
-    if (active()) message.textContent = '日程保留 · '+error.message;
+    if (active() && !stale) message.textContent = '日程保留 · '+error.message;
   }
 }
