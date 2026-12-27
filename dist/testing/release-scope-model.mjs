@@ -2,16 +2,30 @@
 export const unitKey = ({caseId,envId}) => caseId + '|' + envId;
 
 export function indexRuns(plan) {
+  // 保存履歴を古い順に読み、実施時の対象版を計画の保存内容から確定する。
   const runs = new Map();
-  for (const {id,after,corrector,at} of plan.history) {
+  const originals = new Map();
+  let version = null;
+  for (let i = plan.history.length - 1; i >= 0; i--) {
+    const {id,after,corrector,at} = plan.history[i];
+    if (after?.id === plan.id && !after.caseId) {
+      version = after.version || null;
+      continue;
+    }
     if (!after?.caseId || !after.envId || after.retestChanged) continue;
     const key = unitKey(after);
     if (!runs.has(key)) runs.set(key, []);
+    if (!corrector) originals.set(key,{version,date:after.date,performer:after.performer});
+    const original = originals.get(key);
+    const recordedVersion = original && original.date === after.date && original.performer === after.performer
+      ? original.version : null;
+    if (recordedVersion && recordedVersion !== plan.version) continue;
     runs.get(key).push({
-      entryId:id, build:after.build?.trim() || null, status:after.status,
+      entryId:id, build:after.build?.trim() || null, status:after.status, version:recordedVersion,
       performer:after.performer, date:after.date, corrector:corrector ?? null, at
     });
   }
+  for (const entries of runs.values()) entries.reverse();
   return runs;
 }
 
@@ -19,13 +33,14 @@ const reasons = {Passed:'passed', Failed:'failed', Blocked:'blocked', Skipped:'s
 
 export function candidateResult(row, runs, candidateBuild) {
   const observed = runs?.[0] ?? null;
-  const latest = runs?.find(run => run.build === candidateBuild && run.build) ?? null;
+  const latest = runs?.find(run => run.version && run.build === candidateBuild && run.build) ?? null;
   let reason;
   if (!row) reason = 'missing';
-  else if (!observed) reason = row.status === 'Not Run' ? 'not_run' : 'unknown';
+  else if (!observed) reason = runs?.length === 0 || row.status === 'Not Run' ? 'not_run' : 'unknown';
+  else if (!observed.version) reason = 'unknown';
   else if (latest) reason = reasons[latest.status] ?? 'unknown';
   else reason = observed.build ? 'other_build' : 'unknown_build';
-  return {latest, observed, reason};
+  return {latest:reason === 'unknown' ? null : latest, observed, reason};
 }
 
 export function unitHref(planId, {caseId,envId}, latest) {

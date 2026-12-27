@@ -187,3 +187,57 @@ test('読取失敗と明示0件を区別し、取得済みの範囲を保つ',as
   assert.deepEqual(failure.summary,{required:null,passed:null,remaining:null,unknown:null});
   assert.equal((await get()).status,503);
 });
+
+test('追加の関連だけを読めないときも候補の集計、履歴、作成元の報告を保つ',async t=>{
+  const {store,get,set,required,snapshot,a,b}=await fixture(t);
+  set(required);
+  const valid=await (await get(query)).json();
+  store.db.exec('ALTER TABLE plan_bug_links RENAME TO unavailable_links');
+  const before=snapshot();
+  const response=await get(query);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.deepEqual(result.sources,{scope:'complete',results:'complete',reports:'partial'});
+  assert.deepEqual(result.summary,valid.summary);
+  assert.deepEqual(result.units.map(u=>[u.latest,u.href]),valid.units.map(u=>[u.latest,u.href]));
+  assert.deepEqual(result.units[1].reportIds.sort(),[a,b].sort());
+  assert.deepEqual(result.units[3].reportIds,[]);
+  assert.deepEqual(snapshot(),before);
+});
+
+test('原本を読めなくても実施時の名前を使い、名前が不足する組だけを空欄にする',async t=>{
+  const {store,get,set,required,snapshot}=await fixture(t);
+  set(required);
+  const valid=await (await get(query)).json();
+  store.db.exec('ALTER TABLE cases RENAME TO unavailable_cases');
+  const before=snapshot();
+  const response=await get(query);
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),valid);
+  assert.deepEqual(snapshot(),before);
+  store.db.exec('DELETE FROM plan_case_snapshots WHERE case_id=2');
+  const partial=await (await get(query)).json();
+  assert.deepEqual(partial.sources,{scope:'complete',results:'partial',reports:'complete'});
+  assert.deepEqual(partial.summary,valid.summary);
+  assert.deepEqual(partial.reports,valid.reports);
+  assert.deepEqual(partial.units,valid.units.map(u=>u.caseId==='TC-2'?{...u,caseTitle:null}:u));
+});
+
+test('対象版が違う同名の候補で旧合格を数えず、元の版に戻すと元の履歴を開く',async t=>{
+  const {store,get,set,required,entryId}=await fixture(t);
+  set(required);
+  let plan=store.loadPlans().plans[0];
+  const old=plan.version;
+  plan=save(store,{...plan,version:'3.5.0'});
+  set(required);
+  const other=await (await get(query)).json();
+  assert.equal(other.summary.passed,0);
+  assert.equal(other.units[0].latest,null);
+  assert.equal(other.units[0].reason,'not_run');
+  assert.doesNotMatch(other.units[0].href,/entry=/);
+  save(store,{...plan,version:old});
+  const returned=await (await get(query)).json();
+  assert.equal(returned.summary.passed,1);
+  assert.equal(returned.units[0].latest.entryId,entryId);
+  assert.ok(returned.units[0].href.endsWith('entry='+entryId));
+});
