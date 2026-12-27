@@ -180,26 +180,39 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
     row.append(name,check,related);
     return row;
   }
+  // 報告の自動更新中も、編集中の予定を破棄しない。閉じた後に最新の組を取得する。
+  let deferred=false;
+  function editing() {
+    if(!content.querySelector('dialog[open]'))return false;
+    if(!deferred){
+      deferred=true;
+      content.addEventListener('close',()=>{
+        deferred=false;
+        refresh();
+      },{capture:true,once:true});
+    }
+    return true;
+  }
   function display() {
-    if(!loaded)return;
+    if(!loaded || editing())return;
     const {scope,work}=loaded;
     const scroll=content.scrollTop;
     reportButtons.clear();
     content.replaceChildren();
     updatePaging();
-    toggle.hidden=!work?.rows.length && !work?.partial;
+    toggle.hidden=!work;
     if(!work){score.textContent='必須の組は未指定です';return;}
     const {rows,summary,partial}=work;
     score.replaceChildren(node('span','残り '+summary.remaining+'組'),
       node('span','合格 '+summary.passed+' / 必須 '+summary.required+'組'));
     if(summary.unknown)score.firstChild.append('（判定不明 '+summary.unknown+'組を含む）');
     if(partial)content.append(node('p','関連報告の取得が不完全です。','release-warning'));
-    if(!rows.length){ mountReleaseSchedule(content,scope,new Map()); return; }
+    if(!rows.length){ mountReleaseSchedule(content,scope,new Map(),rows); return; }
     const byId=new Map(getReports().map(r=>[r.id,r]));
     const list=node('ul');
     for(const unit of rows)list.append(unitRow(scope,unit,byId,partial));
     content.append(list);
-    mountReleaseSchedule(content,scope,byId);
+    mountReleaseSchedule(content,scope,byId,rows);
     content.scrollTop=scroll;
     updatePaging();
   }
@@ -229,6 +242,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
     }catch{if(token===serial)failure();}
   }
   async function refresh(withReports=false) {
+    if(editing())return;
     const token=++serial;
     pending();
     select.disabled=true;select.replaceChildren();caption.textContent='計画を取得中…';

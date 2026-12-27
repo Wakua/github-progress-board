@@ -66,7 +66,7 @@ function scheduleItems(detail, reportStore) {
     // 候補での新しい実施と再発だけを区切りにする。関連報告の追加だけでは増やさない。
     const cycle = reportIds.reduce((value,id)=>Math.max(value,cycles.get(id).cycle ?? 0),0);
     add('retest',[planId,caseId,envId,unit.latest?.entryId ?? null,cycle],
-      {planId,caseId,envId,caseTitle,condition,reportIds,initialRun:unit.reason==='not_run'});
+      {planId,caseId,envId,caseTitle,condition,reportIds,reason:unit.reason,href:unit.href,observed:unit.observed,initialRun:unit.reason==='not_run'});
   }
   return items;
 }

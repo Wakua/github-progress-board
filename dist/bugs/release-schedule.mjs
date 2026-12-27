@@ -93,7 +93,7 @@ const mounted = new WeakMap();
 const unitKey = (scope,item)=>JSON.stringify([scope.planId,scope.candidateBuild,item.caseId,item.envId]);
 
 // 画面で同じ報告を複数回表示しても、予定の更新元は1件。前の候補の応答は捨てる。
-export async function mountReleaseSchedule(root,scope,byId) {
+export async function mountReleaseSchedule(root,scope,byId,units) {
   mounted.get(root)?.abort();
   const controller = new AbortController();
   mounted.set(root,controller);
@@ -114,13 +114,15 @@ export async function mountReleaseSchedule(root,scope,byId) {
     reports.get(id).push(link);
   }
 
+  const evidence = unit=>JSON.stringify([unit.reason,unit.href,unit.observed,unit.reportIds]);
+  const expected = new Map(units.map(unit=>[unitKey(scope,unit),evidence(unit)]));
   function update(data) {
     if (!active()) return;
     const retests = data.items.filter(item=>item.stage==='retest');
-    if (retests.length !== rows.size || retests.some(item=>!rows.has(unitKey(scope,item))) ||
+    if (retests.length !== rows.size || retests.some(item=>expected.get(unitKey(scope,item))!==evidence(item)) ||
         (controls.size && (controls.size !== data.items.length || data.items.some(item=>!controls.has(item.key))))) {
       for (const group of controls.values()) for (const button of group) button.disabled = true;
-      throw new Error('残作業が変わりました。一覧を再取得してください。');
+      return false;
     }
     for (const item of data.items) {
       const title = nameOf(item,id=>byId.get(id)?.title);
@@ -163,17 +165,17 @@ export async function mountReleaseSchedule(root,scope,byId) {
         button.onclick = ()=>editItem(root,button,item,title,async change=>{
           const result = await requestSchedule(target,change,signal);
           if (!active()) return;
-          update(result);
-          message.textContent = '日本時間 · 保存しました。';
+          message.textContent = update(result) ? '日本時間 · 保存しました。' :
+            '保存しました。残作業が変わりました。一覧を再取得してください。';
         });
       }
     }
+    return true;
   }
   try {
     const data = await requestSchedule(target,undefined,signal);
     if (!active()) return;
-    update(data);
-    message.textContent = '日本時間';
+    message.textContent = update(data) ? '日本時間' : '残作業が変わりました。一覧を再取得してください。';
   } catch (error) {
     if (active()) message.textContent = error.message;
   }

@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import {fixture} from './support/release-schedule-fixture.mjs';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE ?
   pathToFileURL(path.resolve(process.env.PLAYWRIGHT_MODULE)).href : 'playwright');
 const tasks = [];
-const {origin,ids,select} = await fixture({after:fn=>tasks.push(fn)});
+const {origin,ids,select,store,bugs,units} = await fixture({after:fn=>tasks.push(fn)});
 const errors = [], external = [];
 let browser;
 try {
@@ -104,6 +105,52 @@ try {
   await page.reload();
   await publish.waitFor();
   assert.match(await target.locator('option:checked').textContent(),/rc2/);
+  // 報告だけの自動更新を同じ表示処理で再現する。タイマーと外部登録は使わない。
+  select();
+  await page.evaluate(async()=>{
+    const {mountReadiness}=await import('./release-readiness.mjs');
+    const root=document.querySelector('#release-readiness');
+    root.replaceChildren();
+    history.replaceState({},'');
+    const reports=(await (await fetch('/api/bugs/reports')).json()).reports;
+    window.qaList=mountReadiness(root,{getReports:()=>reports,refreshReports:async()=>{}});
+    await window.qaList.refresh();
+  });
+  await publish.click();
+  const time=dialog.locator('[type=datetime-local]');
+  await time.fill('2027-02-10T17:00');
+  await page.evaluate(()=>window.qaList.display());
+  assert.equal(await time.inputValue(),'2027-02-10T17:00');
+  const prior=await publish.elementHandle();
+  await dialog.getByText('取消').click();
+  await prior.waitForElementState('hidden');
+  await publish.click();
+  await time.fill('2027-02-10T18:00');
+  const actor=bugs.sharedActor();
+  for(let i=0;i<2;i++) bugs.updateStatus(actor,ids[0],{requestId:randomUUID(),
+    revision:bugs.getReport(actor,ids[0]).revision,targetVersion:'rc1',developerNote:''});
+  await dialog.getByText('保存',{exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.getByText(/保存しました。残作業/).waitFor();
+  await page.evaluate(()=>window.qaList.refresh());
+  await page.locator('[data-stage=publish]').filter({hasText:/18:00/}).waitFor();
+
+  store.recordFailure({planId:'TP-1',revision:store.db.prepare('SELECT revision FROM test_plans WHERE id=1').get().revision,requestId:randomUUID(),
+    ...units[2],performer:'確認係',build:'rc1',actual:'取消できない'});
+  await page.evaluate(()=>window.qaList.display());
+  await page.getByText(/^残作業が変わりました/).waitFor();
+  assert.equal(await firstRun.locator('[data-stage]').count(),0);
+  await page.evaluate(()=>window.qaList.refresh());
+  await publish.waitFor();
+  assert.equal(await firstRun.count(),0);
+  const toggle=page.locator('[aria-controls=remaining-units]').filter({hasText:'閉じる'});
+  await toggle.click();
+  select('rc1',[]);
+  await page.evaluate(()=>window.qaList.refresh());
+  await page.getByRole('button',{name:'内訳を表示'}).click();
+  await publish.click();
+  assert.equal(await time.inputValue(),'2027-02-10T18:00');
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);
   console.log(JSON.stringify({origin,widths:[1180,320],errors,external,result:'passed'}));
