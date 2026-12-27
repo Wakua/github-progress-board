@@ -210,12 +210,16 @@ export function mountReleaseLoad(header,scope,byId,signal,onConflict) {
   const trial = action('担当を試算');
   trial.classList.add('scenario-open');
   trial.disabled = true;
-  header.append(button,trial,status);
+  const people=element('div',null,'work-people');
+  header.append(button,trial,status,people);
+  const rowActions=header.parentElement.querySelectorAll('.row-trial');
   let serial = 0, invalidateTrial;
   return async items=>{
     const token = ++serial;
     const active = ()=>token===serial && !signal.aborted && header.isConnected;
     button.disabled = trial.disabled = true;
+    people.replaceChildren();
+    for(const action of rowActions)action.disabled=true;
     if (!items) {
       invalidateTrial?.();
       invalidateTrial = null;
@@ -232,7 +236,29 @@ export function mountReleaseLoad(header,scope,byId,signal,onConflict) {
         onConflict();
         return;
       }
-      status.textContent = (saved?'保存済み · ':'')+summary(compareLoad(data.tasks,data.people,data.publishAt));
+      const load=compareLoad(data.tasks,data.people,data.publishAt);
+      status.textContent = (saved?'保存済み · ':'')+summary(load);
+      people.replaceChildren();
+      for(const person of load.members){
+        const card=element('div',null,'work-member');
+        const name=element('b',person.name);
+        name.append(element('small',person.role));
+        const balance=element('strong',judgement(person));
+        balance.className=person.excess!=null?'over':person.margin!=null?'free':'unknown';
+        card.append(name,balance);
+        if(person.capacity!=null && !person.remaining.missing){
+          const bar=element('i',null,'capacity');
+          const ratio=person.capacity>0?person.remaining.known/person.capacity:person.excess?1:0;
+          bar.style.setProperty('--used',Math.min(100,ratio*100)+'%');
+          card.append(bar);
+        }
+        card.append(element('small','残り '+quantity(person.remaining)+' / 枠 '+pt(person.capacity==null?null:Math.max(0,person.capacity))));
+        people.append(card);
+      }
+      for(const action of rowActions){
+        action.disabled=!action.dataset.task;
+        action.onclick=()=>{invalidateTrial=openScenario(header,items,data,byId,action.dataset.task);};
+      }
       button.disabled = false;
       trial.disabled = !data.tasks.length;
       trial.onclick = ()=>{ invalidateTrial = openScenario(header,items,data,byId); };

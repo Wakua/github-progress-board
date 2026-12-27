@@ -100,7 +100,7 @@ export function invalidateSchedule(root) {
 const unitKey = (scope,item)=>JSON.stringify([scope.planId,scope.candidateBuild,item.caseId,item.envId]);
 
 // 画面で同じ報告を複数回表示しても、予定の更新元は1件。前の候補の応答は捨てる。
-export async function mountReleaseSchedule(root,scope,byId,units) {
+export async function mountReleaseSchedule(root,scope,byId,units,{publish,forecast,missing,expanded}) {
   mounted.get(root)?.abort();
   const controller = new AbortController();
 
@@ -109,7 +109,23 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
   const message = element('span','予定を取得中…');
   message.setAttribute('role','status');
   header.append(message);
-  root.prepend(header);
+  root.append(header);
+  const hold=()=>{
+    clearDeadline(header);
+    forecast.replaceChildren(element('span','必須作業の完了見込み'),element('b','日程保留'));
+    const edit=publish.querySelector('button');
+    if(edit)edit.disabled=true;
+    else publish.replaceChildren(element('span','公開予定'),element('b','要再取得'));
+    forecast.append(element('small','一覧を再取得してください'));
+    for(const button of root.querySelectorAll('.schedule-edit'))button.disabled=true;
+    for(const cell of root.querySelectorAll('.release-check:empty'))cell.textContent='予定を取得できません';
+  };
+  mounted.delete(root);
+  if(missing){
+    hold();
+    message.textContent='関連報告を再取得してください。';
+    return;
+  }
   const active = ()=>!signal.aborted && root.contains(header);
   const target = {...scope};
   const refreshLoad = mountReleaseLoad(header,target,byId,signal,()=>invalidateSchedule(root));
@@ -119,7 +135,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
     invalidate(){
       stale = true;
       refreshLoad(null);
-      clearDeadline(header);
+      hold();
       for (const button of root.querySelectorAll('.schedule-edit, .schedule-heading > button')) button.disabled = true;
       message.textContent = '日程保留 · 一覧を再取得してください。';
     }
@@ -142,7 +158,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
         (controls.size && (controls.size !== data.items.length || data.items.some(item=>!controls.has(item.key))))) {
       for (const group of controls.values()) for (const button of group) button.disabled = true;
       refreshLoad(null);
-      clearDeadline(header);
+      hold();
       return false;
     }
     refreshLoad(data.items);
@@ -152,37 +168,53 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
         item.at?.replace('T',' ') || (item.stage==='publish'?'未入力':'見込み未入力')].filter(Boolean).join(' · ');
       if (!controls.has(item.key)) {
         const buttons = [];
-        function add(parent,before=null) {
+        function add(parent) {
           const button = element('button',null,'schedule-edit quiet');
           button.type = 'button';
           button.dataset.stage = item.stage;
-          parent.insertBefore(button,before);
+          parent.append(button);
           buttons.push(button);
         }
-        if (item.stage==='publish') add(header,message);
+        if (item.stage==='publish') {
+          publish.replaceChildren();
+          add(publish);
+        }
         else if (item.stage==='retest') {
           const check = rows.get(unitKey(scope,item)).querySelector('.release-check');
-          const label = check.querySelector('span');
-          if (label) {
-            const action = label.textContent.replace(/担当 未定$/,'');
-            if (action===stageName(item)) label.remove();
-            else label.textContent = action;
-          }
+          const trial = check.parentElement.querySelector('.row-trial');
+          trial.dataset.task=item.key;
           add(check);
         } else {
           for (const link of reports.get(item.reportId) || []) {
             let group = link.nextElementSibling;
             if (!group?.classList.contains('schedule-report')) {
-              group = element('div',null,'schedule-report');
+              group = element('details',null,'schedule-report');
+              group.append(element('summary','提供予定'));
+              group.dataset.key=JSON.stringify([link.closest('[data-work-key]').dataset.workKey,item.reportId]);
+              group.open=expanded.has(group.dataset.key);
               link.after(group);
             }
+            if(item.stage==='fix')group.querySelector('summary').textContent='修正・提供';
             add(group);
           }
         }
         controls.set(item.key,buttons);
       }
       for (const button of controls.get(item.key)) {
-        button.textContent = text;
+        if(item.stage==='publish'){
+          button.replaceChildren(element('span','公開予定'),element('b',item.at?.replace('T',' ')||'未入力'),element('small','日本時間 · 編集'));
+        } else if(item.stage==='retest'){
+          const who=element('span',null,'work-person');
+          who.append(element('b',item.assignee||'担当未定'),element('small',stageName(item)+' · 編集'));
+          const when=element('span',null,'work-time');
+          when.append(element('b',item.at?.replace('T',' ')||'見込み未入力'));
+          const trial=button.closest('.release-unit').querySelector('.row-trial');
+          trial.textContent=item.assignee?'割り振り試算':'担当を試算';
+          trial.setAttribute('aria-label',trial.textContent+' '+item.caseId+' '+item.condition);
+          trial.classList.toggle('priority',!item.assignee);
+          button.replaceChildren(who,when);
+          button.title=title+'　'+text;
+        } else button.textContent = text;
         button.setAttribute('aria-label',title+'　'+text+'を編集');
         button.onclick = ()=>editItem(root,button,item,title,async change=>{
           if (stale) throw new Error('報告が変わりました。一覧を再取得してください。');
@@ -191,7 +223,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
             result = await requestSchedule(target,change,signal);
           } catch (error) {
             if (active()) {
-              clearDeadline(header);
+              hold();
               refreshLoad(null);
               message.textContent = '日程保留 · 一覧を再取得してください。';
             }
@@ -203,7 +235,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
         });
       }
     }
-    showDeadline(header,data.items,byId,controls);
+    showDeadline(header,data.items,byId,controls,forecast);
     return true;
   }
   try {
@@ -211,6 +243,6 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
     if (!active() || stale) return;
     message.textContent = update(data) ? '日本時間' : '残作業が変わりました。一覧を再取得してください。';
   } catch (error) {
-    if (active() && !stale) message.textContent = '日程保留 · '+error.message;
+    if (active() && !stale) { hold(); message.textContent = '日程保留 · '+error.message; }
   }
 }

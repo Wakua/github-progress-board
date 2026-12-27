@@ -35,6 +35,8 @@ try {
   const retest = row.locator('[data-stage="retest"]');
   const fix = page.locator('[data-report-id="'+ids[0]+'"] + .schedule-report [data-stage="fix"]');
   const save = async (button,name,at)=>{
+    const parent=button.locator('xpath=ancestor::details[1]');
+    if(await parent.count() && !await parent.evaluate(d=>d.open))await parent.locator('summary').click();
     await button.click();
     if (name) await dialog.getByLabel('担当').fill(name);
     if (at) await dialog.locator('[type=datetime-local]').fill(at);
@@ -56,7 +58,7 @@ try {
   assert.match(await dialog.locator('h3').innerText(),/^実施　TC-3/);
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
-  assert.match(await retest.innerText(),/^再テスト/);
+  assert.match(await retest.innerText(),/再テスト/);
   await save(publish,null,'2027-02-10T16:00');
   await save(fix.first(),'開発担当','2027-02-09T12:00');
   assert.equal(await fix.count(),2);
@@ -65,10 +67,12 @@ try {
   await save(provide.last(),'提供担当','2027-02-09T15:00');
   assert.ok((await provide.allTextContents()).every(s=>s.includes('提供担当')));
   await save(retest,'確認担当',null);
-  assert.match(await retest.innerText(),/確認担当.*見込み未入力/);
+  assert.match(await retest.innerText(),/確認担当[\s\S]*見込み未入力/);
   await page.reload();
   await publish.waitFor();
   assert.match(await publish.innerText(),/02-10 16:00/);
+  await fix.last().locator('xpath=ancestor::details[1]').locator('summary').click();
+  await provide.first().locator('xpath=ancestor::details[1]').locator('summary').click();
   assert.match(await fix.last().innerText(),/開発担当.*12:00/);
   assert.match(await provide.first().innerText(),/提供担当.*15:00/);
   assert.match(await retest.innerText(),/確認担当/);
@@ -85,7 +89,7 @@ try {
   await capture('after-04');
   await page.getByRole('button',{name:'再取得',exact:true}).click();
   await page.locator('.schedule-heading [role=status]').filter({hasText:/^日本時間$/}).waitFor();
-  assert.match(await retest.innerText(),/再確認担当.*15:00/);
+  assert.match(await retest.innerText(),/再確認担当[\s\S]*15:00/);
   await retest.click();
   await dialog.getByLabel('担当').fill('保存しない');
   select('rc2');

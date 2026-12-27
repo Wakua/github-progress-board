@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {remainingWork,evidenceHref,workKey,selectedScope} from '../dist/bugs/release-readiness.mjs';
+import {otherReports,remainingWork,evidenceHref,workKey,selectedScope} from '../dist/bugs/release-readiness.mjs';
 
 const scope={planId:'TP-4',version:'1.1',candidateBuild:'R3',configured:true,revision:2};
 const row={planId:'TP-4',caseId:'TC-5',envId:'desk',required:true,reason:'failed',
@@ -67,4 +67,15 @@ test('最初に開いたときだけ設定済みの計画を優先し、選択�
   assert.equal(selectedScope(choices,JSON.stringify(['TP-6',scope.version,null])),unset);
   assert.equal(selectedScope([unset]),unset);
   assert.equal(selectedScope([]),undefined);
+});
+
+test('持ち越し候補にできる関連報告は、残る必須の組と共有せず、確認完了でもない報告に限る',()=>{
+  const byId=new Map(['a','b','c'].map(id=>[id,{id,rank:'C',status:id==='c'?'complete':'working'}]));
+  const extra={...row,required:false,caseId:'TC-6',reportIds:['a','b','b','c']};
+  const passed={...row,reason:'passed',caseId:'TC-7',reportIds:['b']};
+  const mandatory={...row,reportIds:['a']};
+  const work={rows:[mandatory],units:[mandatory,extra,passed],partial:false};
+  assert.deepEqual(otherReports({rows:[row],units:[row,extra,passed],partial:false},byId),[]);
+  assert.deepEqual(otherReports(work,byId),[{report:byId.get('b'),units:[extra,passed]}]);
+  assert.deepEqual(otherReports({...work,partial:true},byId),[]);
 });

@@ -24,7 +24,7 @@ export function remainingWork(scope,data) {
      new Set(required.map(u=>workKey(scope,u))).size!==required.length ||
      required.length!==summary.required || rows.length!==summary.remaining ||
      required.length-rows.length!==summary.passed) throw Error('incomplete');
-  return {rows,summary,partial:sources.reports!=='complete'};
+  return {rows,units,summary,partial:sources.reports!=='complete'};
 }
 
 export function evidenceHref(unit) {
@@ -60,58 +60,42 @@ export function selectedScope(scopes,chosen) {
   return scopes.find(scope=>scope.configured)??scopes[0];
 }
 
-function mountPaging(root,content) {
-  const bar=node('div',null,'release-paging');
-  const back=node('button','↑ 前へ','quiet'),next=node('button','続き ↓','quiet');
-  const position=node('span');
-  bar.hidden=true;
-  bar.append(back,position,next);
-  root.append(bar);
-  content.tabIndex=0;
-  content.setAttribute('role','region');
-  content.setAttribute('aria-label','残りの組');
-  for(const button of [back,next]) {
-    button.type='button';
-    button.setAttribute('aria-controls',content.id);
-    button.onclick=()=>{
-      const distance=Math.floor(content.clientHeight*0.85);
-      content.scrollBy(0,button===next?distance:-distance);
-    };
-  }
-  function update() {
-    const limit=content.scrollHeight-content.clientHeight;
-    bar.hidden=!content.clientHeight||limit<=1;
-    if(bar.hidden)return;
-    back.disabled=content.scrollTop<=1;
-    next.disabled=content.scrollTop>=limit-1;
-    const {top,bottom}=content.getBoundingClientRect();
-    const rows=content.querySelectorAll('.release-unit');
-    let first=0,last=0,continued=false;
-    for(let i=0;i<rows.length;i++) {
-      const rect=rows[i].getBoundingClientRect();
-      if(rect.top>=bottom)break;
-      if(rect.bottom<=top)continue;
-      const heading=rows[i].querySelector('.release-case b').getBoundingClientRect();
-      if(heading.top>=bottom)break;
-      if(!first){first=i+1;continued=heading.bottom<=top;}
-      last=i+1;
+// 合格済み・必須外の組にだけひも付く未完了報告を、報告単位でまとめる。
+// 取得不足のときは「必須に関係しない」と判断できない。
+export function otherReports(work,byId) {
+  const linked=new Set(work.rows.flatMap(row=>row.reportIds));
+  const others=new Map();
+  if(work.partial)return [];
+  for(const unit of work.units) {
+    for(const id of new Set(unit.reportIds)) {
+      const report=byId.get(id);
+      if(linked.has(id)||!report||report.status==='complete')continue;
+      if(!others.has(id))others.set(id,{report,units:[]});
+      others.get(id).units.push(unit);
     }
-    if(continued && first===last){
-      position.textContent=first+'組目の続き';
-      return;
-    }
-    const range=last>first?first+'–'+last:first;
-    position.textContent=(first?'表示 '+range+' / ':'全')+rows.length+'組';
   }
-  content.addEventListener('scroll',update);
-  // 予定の遅着や折り返しで行の高さが変わっても、表示範囲を更新する。
-  const size=new ResizeObserver(update);
-  return ()=>{
-    size.disconnect();
-    size.observe(content);
-    for(const child of content.children)size.observe(child);
-    update();
-  };
+  return [...others.values()];
+}
+
+function evidence(unit) {
+  const href=evidenceHref(unit);
+  if(!href)return node('span','記録を取得できません');
+  const link=node('a',unit.latest?'実施履歴 #'+unit.latest.entryId:'実施条件を開く');
+  link.href=href;link.target='_blank';link.rel='noopener';
+  link.append(' ↗');
+  link.setAttribute('aria-label',unit.caseTitle+' '+unit.condition+' '+link.textContent+'（別タブ）');
+  return link;
+}
+
+function group(title,count,kind) {
+  const heading=node('h4',title,'work-group '+kind);
+  heading.append(node('span',String(count)));
+  return heading;
+}
+
+function reveal(button) {
+  for(let p=button.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
+  return button;
 }
 
 export function mountReadiness(root,{openReport,getReports,refreshReports,rankControls}) {
@@ -134,51 +118,99 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
     content.hidden=!content.hidden;
     toggle.textContent=content.hidden?'内訳を表示':'閉じる';
     toggle.ariaExpanded=String(!content.hidden);
-    updatePaging();
+  };
+  const jump=node('button','報告一覧へ ↓','quiet');
+  jump.onclick=()=>{
+    const list=document.querySelector('#list-heading');
+    list.focus({preventScroll:true});
+    list.scrollIntoView({block:'start'});
   };
   heading.append(node('h2','公開までの確認'),target,retry);
+  const tools=node('div',null,'release-tools');
+  tools.append(jump,toggle);
   const totals=node('div',null,'release-totals');
-  totals.append(score,toggle);
-  root.append(heading,totals,content);
-  const updatePaging=mountPaging(root,content);
+  const publish=node('div',null,'release-publish');
+  const forecast=node('div',null,'release-forecast');
+  publish.onclick=()=>{if(content.hidden)toggle.click();};
+  totals.append(score);
+  root.append(heading,tools,totals,content);
+  content.setAttribute('role','region');
+  content.setAttribute('aria-label','残りの組');
   let scopes=[], chosen=history.state?.releaseScope, serial=0, loaded;
   const reportButtons=new Map();
+  function reportEntry(report,key) {
+    const button=node('button',null,'report-link');
+    const number=report.github?.number;
+    const title=(number?'#'+number+' ':'')+report.title;
+    button.append(node('span',statusNames[report.status]),node('b',title));
+    button.title=title;
+    const ref=JSON.stringify([key,report.id]);
+    button.dataset.reportId=report.id;
+    button.onclick=()=>openReport(report.id,ref);
+    reportButtons.set(ref,button);
+    return rankControls?rankControls.row(report,button,ref):button;
+  }
   function unitRow(scope,unit,byId,partial) {
     const key=workKey(scope,unit);
     const row=node('li',null,'release-unit');
     row.dataset.workKey=key;
     const name=node('div',null,'release-case');
-    name.append(node('b',unit.caseId+'　'+unit.caseTitle),node('span',unit.condition));
-    const check=node('div',null,'release-check');
-    const action=unit.reason==='not_run'?'実施':unit.reason==='other_build'?'再テスト':
-      unit.reason==='failed'?'不合格の調査':'記録の確認';
-    check.append(node('b',label(unit)),node('span',action+'担当 未定'));
+    name.append(node('b',unit.caseId+'　'+unit.caseTitle),node('span',unit.condition),
+      node('em',label(unit)),evidence(unit));
     if(unit.assignee)name.append(node('span','ケース担当 '+unit.assignee));
-    const href=evidenceHref(unit);
-    if(href){
-      const link=node('a',unit.latest?'実施履歴 #'+unit.latest.entryId:'実施条件を開く');
-      link.href=href;link.target='_blank';link.rel='noopener';
-      link.append(node('span',' ↗'));
-      link.setAttribute('aria-label',unit.caseTitle+' '+unit.condition+' '+link.textContent+'（別タブ）');
-      check.append(link);
-    }
+    const check=node('div',null,'release-check');
     const related=node('div',null,'release-reports');
     const ids=new Set(unit.reportIds);
     if(!ids.size)related.append(node('span',partial?'関連不明':'関連報告なし'));
+    const more=node('details',null,'more-reports');
+    more.dataset.key=key;
+    if(ids.size>2){
+      const ranks=new Set([...ids].slice(2).map(id=>byId.get(id)?.rank).filter(Boolean));
+      const summary=node('summary','ほか '+(ids.size-2)+'件');
+      for(const rank of [...ranks].sort()){
+        const badge=node('span',rank,'more-rank');
+        badge.dataset.rank=rank;
+        summary.append(badge);
+      }
+      more.append(summary);
+    }
+    let i=0;
     for(const id of ids) {
       const report=byId.get(id);
-      if(!report){related.append(node('span','関連報告を取得できません'));continue;}
-      const button=node('button',null,'quiet');
-      const number=report.github?.number;
-      button.append(node('span',statusNames[report.status]),node('b',(number?'#'+number+' ':'')+report.title));
-      const ref=JSON.stringify([key,id]);
-      button.dataset.reportId=id;
-      button.onclick=()=>openReport(id,ref);
-      reportButtons.set(ref,button);
-      related.append(rankControls?rankControls.row(report,button,ref):button);
+      const target=i++<2?related:more;
+      target.append(report?reportEntry(report,key):node('span','関連報告を取得できません'));
     }
-    row.append(name,check,related);
+    if(ids.size>2)related.append(more);
+    const trial=node('button','試算','row-trial');
+    trial.title=unit.caseId+' '+unit.condition+' の担当を試算';
+    trial.disabled=true;
+    row.append(name,related,check,trial);
     return row;
+  }
+  function relatedSection(work,byId) {
+    const extra=node('section',null,'work-extra');
+    const other=otherReports(work,byId);
+    for(const [rank,title] of [['A','公開を止める報告'],['B','対処・持ち越しの判断待ち'],
+      [null,'ランク未設定'],['C','持ち越し候補']]){
+      const items=other.filter(({report})=>(report.rank||null)===rank);
+      if(!items.length)continue;
+      const section=node('div',null,rank==='C'?'carry-group':'');
+      section.append(group(title,items.length,'extra-group'));
+      extra.append(section);
+      for(const {report,units} of items) {
+        const line=node('div',null,'extra-line');
+        const refs=node('details');
+        refs.append(node('summary','関連する組 '+units.length+'件'));
+        for(const unit of units) {
+          const source=node('div',[unit.caseId,unit.caseTitle,unit.condition,unit.required?'合格済み':'必須外'].join(' · ')+' ');
+          source.append(evidence(unit));
+          refs.append(source);
+        }
+        line.append(reportEntry(report,'related'),refs);
+        section.append(line);
+      }
+    }
+    return extra;
   }
   // 報告の自動更新中も、編集中の予定を破棄しない。閉じた後に最新の組を取得する。
   let deferred=false;
@@ -196,31 +228,76 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   function display() {
     if(!loaded || editing())return;
     const {scope,work}=loaded;
-    const scroll=content.scrollTop;
+    const expanded=new Set([...content.querySelectorAll('details[open][data-key]')].map(d=>d.dataset.key));
     reportButtons.clear();
     content.replaceChildren();
-    updatePaging();
+    totals.replaceChildren(score);
     toggle.hidden=!work;
+    jump.hidden=!work;
     if(!work){score.textContent='必須の組は未指定です';return;}
     const {rows,summary,partial}=work;
-    score.replaceChildren(node('span','残り '+summary.remaining+'組'),
-      node('span','合格 '+summary.passed+' / 必須 '+summary.required+'組'));
-    if(summary.unknown)score.firstChild.append('（判定不明 '+summary.unknown+'組を含む）');
-    if(partial)content.append(node('p','関連報告の取得が不完全です。','release-warning'));
-    if(!rows.length){ mountReleaseSchedule(content,scope,new Map(),rows); return; }
+    publish.replaceChildren(node('span','公開予定'),node('b','取得中…'));
+    forecast.replaceChildren(node('span','必須作業の完了見込み'),node('b','日程保留'));
+    const meter=node('i',null,'pass-meter');
+    if(!summary.required)meter.hidden=true;
+    meter.style.setProperty('--segments',Math.min(12,summary.required)||1);
+    meter.style.setProperty('--passed',(summary.required?100*summary.passed/summary.required:0)+'%');
+    const count=node('b',summary.passed+' / '+summary.required);
+    count.append(node('small',' 合格'));
+    score.replaceChildren(node('span','必須テスト'),count,meter);
+    totals.prepend(publish,forecast);
+    const bar=node('div',null,'work-bar');
+    const remaining=node('span',summary.remaining+'組');
+    if(summary.unknown)remaining.append('（判定不明 '+summary.unknown+'組を含む）');
+    const title=node('h3','残作業');
+    title.append(remaining);
+    bar.append(title);
+    const jumpLoad=node('button','担当別の余力 ↓','quiet');
+    jumpLoad.onclick=()=>{
+      const panel=content.querySelector('.schedule-heading');
+      panel.tabIndex=-1;
+      panel.focus({preventScroll:true});
+      panel.scrollIntoView({block:'start'});
+    };
+    if(rows.length>3 && !partial)bar.append(jumpLoad);
+    content.append(bar);
     const byId=new Map(getReports().map(r=>[r.id,r]));
-    const list=node('ul');
-    for(const unit of rows)list.append(unitRow(scope,unit,byId,partial));
-    const first=list.querySelector('.ranked-row');
-    if(first)first.before(node('div','ランク','rank-heading'));
-    content.append(list);
-    mountReleaseSchedule(content,scope,byId,rows);
-    content.scrollTop=scroll;
-    updatePaging();
+    const missing=partial||work.units.some(u=>u.reportIds.some(id=>!byId.has(id)));
+    if(missing)content.append(node('p','関連報告の取得が不完全です。','release-warning'));
+    const grid=node('div',null,'work-grid');
+    if(rows.length){
+      const headings=node('div',null,'work-columns');
+      for(const text of ['作業','ランク・関連する報告','担当','完了見込み'])headings.append(node('span',text));
+      const list=node('ul');
+      for(const unit of rows)list.append(unitRow(scope,unit,byId,missing));
+      grid.append(headings,group('公開前に必須',rows.length,'required-group'),list);
+    }
+    if(!missing){
+      const extra=relatedSection(work,byId);
+      if(extra.childElementCount)grid.append(extra);
+      const carry=extra.querySelector('.carry-group');
+      if(carry){
+        const filter=node('div',null,'work-filter');
+        const all=node('button','すべて'),required=node('button','公開前のみ');
+        const choose=only=>{
+          carry.hidden=only;
+          all.ariaPressed=String(!only);
+          required.ariaPressed=String(only);
+        };
+        all.onclick=()=>choose(false);
+        required.onclick=()=>choose(true);
+        choose(false);
+        filter.append(all,required);
+        bar.append(filter);
+      }
+    }
+    if(grid.childElementCount)content.append(grid);
+    for(const more of grid.querySelectorAll('.more-reports'))more.open=expanded.has(more.dataset.key);
+    mountReleaseSchedule(content,scope,byId,rows,{publish,forecast,missing,expanded});
   }
   function pending() {
-    loaded=null;toggle.hidden=true;reportButtons.clear();content.replaceChildren();
-    updatePaging();
+    loaded=null;toggle.hidden=jump.hidden=true;reportButtons.clear();content.replaceChildren();
+    totals.replaceChildren(score);
     score.textContent='確認中…';
   }
   function failure() {
@@ -281,10 +358,16 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   function updateStatus(report) {
     const {id,status}=report;
     rankControls?.refresh(content,report);
-    if(loaded?.work?.rows.some(unit=>unit.reportIds.includes(id))) invalidateSchedule(content);
+    if(loaded?.work?.units.some(unit=>unit.reportIds.includes(id))) {
+      // 変更後の分類や折り畳み部分のランクは再取得時に確定する。
+      for(const badge of content.querySelectorAll('.more-rank'))badge.remove();
+      content.querySelector('.work-extra')?.remove();
+      content.querySelector('.work-filter')?.remove();
+      invalidateSchedule(content);
+    }
     for(const button of reportButtons.values()){
       if(button.dataset.reportId===id)button.querySelector('span').textContent=statusNames[status];
     }
   }
-  return {refresh,display,updateStatus,returnTo:ref=>reportButtons.get(ref)??retry};
+  return {refresh,display,updateStatus,returnTo:ref=>reportButtons.get(ref)?.isConnected?reveal(reportButtons.get(ref)):retry};
 }

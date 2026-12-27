@@ -32,7 +32,7 @@ try {
   const initial=changeRank(bugs,shared.revision,'C');
   bugs.close();
   store=new TestStore(testDataDir);
-  const cases=Array.from({length:12},(_,i)=>seedCase(store,'予約条件 '+(i+1)));
+  const cases=Array.from({length:120},(_,i)=>seedCase(store,'予約条件 '+(i+1)));
   function seed(name,items) {
     const draft=save(store,{...proposal(store,items),name});
     let plan=save(store,{...draft,state:'In Progress'});
@@ -70,26 +70,21 @@ try {
   await page.goto(origin+'/bugs/');
   const select=page.locator('.release-heading select');
   await select.selectOption({index:1});
-  await page.locator('.release-unit').last().filter({hasText:'TC-12'}).waitFor({state:'attached'});
+  await page.locator('.release-unit').last().filter({hasText:'TC-120'}).waitFor({state:'attached'});
   await page.reload();
   const region=page.locator('#remaining-units');
-  await page.locator('.release-totals strong').filter({hasText:'残り 12組'}).waitFor();
+  await page.locator('.work-bar h3').filter({hasText:'120組'}).waitFor();
   assert.match(await page.locator('.release-target span').innerText(),/TP-1.*1\.4\.0.*rc1/);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  const next=page.getByRole('button',{name:'続き ↓'});
-  await next.press('Enter');
-  await page.waitForFunction(()=>document.querySelector('#remaining-units').scrollTop>0);
-  // 下端に見出しが出た組も範囲に含める。
-  await page.waitForFunction(()=>{
-    const bottom=document.querySelector('#remaining-units').getBoundingClientRect().bottom;
-    const last=[...document.querySelectorAll('.release-case b')].filter(el=>el.getBoundingClientRect().top<bottom).length;
-    return document.querySelector('.release-paging span').textContent.endsWith('–'+last+' / 12組');
-  });
-  await region.focus();
-  await region.press('End');
-  await page.waitForFunction(()=>document.querySelector('.release-paging button:last-child').disabled);
-  const last=page.locator('.release-unit').last();
-  assert.ok(await last.evaluate(el=>el.getBoundingClientRect().bottom<=el.closest('#remaining-units').getBoundingClientRect().bottom+1));
+  assert.equal(await region.locator('.release-unit').count(),120);
+  assert.ok(await region.evaluate(el=>el.scrollHeight===el.clientHeight));
+  const last=region.locator('.release-unit').last();
+  await last.getByRole('link').focus();
+  assert.ok(await last.evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  await page.getByRole('button',{name:'報告一覧へ ↓'}).press('Enter');
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'list-heading');
+  await page.getByRole('button',{name:'担当別の余力 ↓'}).click();
+  assert.ok(await page.locator('.schedule-heading').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
 
   const open=async report=>{
     await region.locator('[data-report-id="'+report.id+'"]').first().click();
@@ -133,7 +128,7 @@ try {
   assert.equal(await page.locator('.deadline-summary,.deadline-note').count(),0);
   assert.match(await page.locator('.schedule-heading').textContent(),/日程保留/);
   await page.locator('.back').click();
-  assert.match(await page.locator('.release-totals strong').innerText(),/残り 12組/);
+  assert.match(await page.locator('.work-bar h3').innerText(),/120組/);
 
   // 別の画面で更新された報告は、一覧で「再取得」すると読み直せる。
   const other=reports[1];
@@ -146,7 +141,7 @@ try {
   await page.locator('.release-totals strong').filter({hasText:'再取得してください'}).waitFor();
   assert.equal(await page.locator('.release-unit').count(),0);
   await retry.click();
-  await page.locator('.release-totals strong').filter({hasText:'残り 12組'}).waitFor();
+  await page.locator('.work-bar h3').filter({hasText:'120組'}).waitFor();
   await assertSaved(other,1);
 
   // 別画面で変わったランクを、確認の保存応答から通常一覧と両方の組に反映する。
@@ -184,9 +179,9 @@ try {
   await page.getByText(/計画を選び直してください/).waitFor();
   assert.equal(await select.evaluate(el=>el.selectedIndex),-1);
   assert.equal(await page.locator('.release-unit').count(),0);
-  assert.ok(await next.isHidden());
+  assert.equal(await page.locator('.work-bar').count(),0);
   assert.deepEqual(errors,[]);
-  console.log('再読込、狭幅の続き、末尾、確認保存と再取得、候補変更時の選び直しを確認');
+  console.log('再読込、狭幅120組、末尾と報告一覧への移動、確認保存と再取得、候補変更時の選び直しを確認');
 } finally {
   await browser?.close();
   if(server?.listening){server.close();await server.bugClosed;}

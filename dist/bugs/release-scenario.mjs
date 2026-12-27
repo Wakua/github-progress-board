@@ -34,7 +34,7 @@ function choices(row,byId) {
     (row.points==null ? row.stage==='provide'?'':' · 残pt不明' : ' · '+row.points+'pt');
 }
 
-export function openScenario(root,items,data,byId) {
+export function openScenario(root,items,data,byId,selectedKey) {
   const before = scenario(items,data,byId);
   const tasks = before.rows.filter(row=>row.stage!=='publish');
   if (!tasks.length) return;
@@ -71,6 +71,7 @@ export function openScenario(root,items,data,byId) {
   dialog.append(head,scope,target,original,fields,notes,comparison);
   root.append(dialog);
   tasks.forEach((row,i)=>target.append(new Option(choices(row,byId),String(i))));
+  if(selectedKey)target.selectedIndex=Math.max(0,tasks.findIndex(row=>row.key===selectedKey));
   function render() {
     const after = scenario(items,data,byId,changes);
     const selected = tasks[target.selectedIndex];

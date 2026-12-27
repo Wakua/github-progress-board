@@ -73,7 +73,7 @@ try {
   await other.fill('0');
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
-  assert.match(await retest.innerText(),/14:00/);
+  assert.match(await retest.getAttribute('aria-label'),/14:00/);
   await button.click();
   assert.equal(await other.inputValue(),'1');
   assert.equal(await group('秋山').count(),1);
@@ -83,7 +83,7 @@ try {
   await save.click();
   await dialog.getByText(/再取得/).waitFor();
   await shot('04-conflict');
-  const trial=page.getByRole('button',{name:'担当を試算'});
+  const trial=page.getByRole('button',{name:'担当を試算',exact:true});
   const retry=page.getByRole('button',{name:'再取得',exact:true});
   await dialog.getByText('取消',{exact:true}).click();
   assert.ok(await trial.isDisabled());

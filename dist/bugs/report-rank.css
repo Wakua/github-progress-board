@@ -2,9 +2,9 @@
 .rank-heading{font-size:12px;color:var(--muted);width:44px;text-align:center;margin-bottom:3px}
 .ranked-row button.report-rank,#release-readiness button.report-rank{display:grid;place-items:center;align-content:center;min-height:36px;padding:4px;background:transparent;border:1px dashed #8192ad;border-radius:7px;color:var(--ink);font-weight:bold;font-size:16px}
 :is(.ranked-row,#release-readiness) button.report-rank[data-rank]:not([data-rank=""]){background:var(--rank-bg);color:var(--rank-fg);border:1px solid var(--rank-fg)}
-.report-rank[data-rank="A"]{--rank-bg:#572437;--rank-fg:#ffb6c0}
-.report-rank[data-rank="B"]{--rank-bg:#48321a;--rank-fg:#ffd191}
-.report-rank[data-rank="C"]{--rank-bg:#193654;--rank-fg:#a0d8ff}
+:is(.report-rank,.more-rank)[data-rank="A"]{--rank-bg:#572437;--rank-fg:#ffb6c0}
+:is(.report-rank,.more-rank)[data-rank="B"]{--rank-bg:#48321a;--rank-fg:#ffd191}
+:is(.report-rank,.more-rank)[data-rank="C"]{--rank-bg:#193654;--rank-fg:#a0d8ff}
 .ranked-row .report-rank:hover{outline:1px solid var(--accent)}
 .rank-dialog{max-width:460px;overflow-wrap:anywhere;background:#1b2538}
 .rank-dialog h2{font-size:18px;margin:0 0 18px}
