@@ -15,12 +15,13 @@ export function showEvidence({plan, row, entryId, esc, localTime, showDialog}) {
   const records = plan.history.filter(h => h.after?.caseId === row.caseId &&
     h.after.envId === row.envId && !h.after.retestChanged);
   const hit = records.find(h => String(h.id) === entryId);
-  if (!hit?.after.build) return false;
+  const runs = indexRuns(plan).get(unitKey(row));
+  if (!hit?.after.build || !runs?.some(r=>r.entryId===hit.id && r.version)) return false;
   const run = hit.after;
   const env = plan.conditions.find(e => e.id === row.envId);
-  const selected = records.find(h => h.after.build === run.build);
-  const overview = selected !== hit
-    ? `<p role="alert">この記録より新しい同じビルドの判定があります。履歴 #${selected.id} · ${statusNames[selected.after.status]}</p>`
+  const selected = runs.find(r => r.version && r.build === run.build.trim());
+  const overview = selected.entryId !== hit.id
+    ? `<p role="alert">この記録より新しい同じビルドの判定があります。履歴 #${selected.entryId} · ${statusNames[selected.status]}</p>`
     : '';
   const changed = hit.corrector ? `<dt>訂正</dt><dd>${esc(hit.corrector)} · ${esc(localTime(hit.at))}<br>${statusNames[hit.before.status]} → ${statusNames[run.status]}</dd>` : '';
   showDialog('実施履歴 #' + hit.id,`<p>${plan.id} · ${row.caseId} · ${esc([env.os,env.version,env.model].join(' / '))}</p>

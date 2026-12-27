@@ -1556,7 +1556,7 @@ test('不合格から既存のバグを選び、再取得しても同じ番号�
 });
 
 test('必須の組の候補判定から訂正履歴を開き、別タブとの競合でも編集値を保つ',async t=>{
- const {editor,other,testDataDir,plan,errors}=await setup(t,{id:'scope',runPass:true},layouts[0]);
+ const {editor,other,testDataDir,plan,errors}=await setup(t,{id:'scope',runPass:true,reloadRecovery:'select'},layouts[0]);
  const corrected=withStore(testDataDir,store=>{
   const unit={planId:plan.id,caseId:'TC-1',envId:'windows'};
   const failed=store.recordFailure({...unit,performer:'田中',build:'C7',actual:'表示されない',requestId:'fail',revision:plan.revision});
@@ -1581,6 +1581,21 @@ test('必須の組の候補判定から訂正履歴を開き、別タブとの�
   assert.match(text,/C7 · 合格/);
   assert.match(text,/佐藤/);
   assert.doesNotMatch(text,/別の判定/);
+  await evidence.keyboard.press('Escape');
+  await evidence.locator('#plan-title:focus').waitFor();
+  const link=evidence.url();
+  await selectPlan(evidence,'TP-1');
+  assert.equal(evidence.url(),link);
+  await selectPlan(evidence,'TP-2');
+  await evidence.locator('#plan-title:focus').waitFor();
+  assert.equal(await evidence.locator('#plan-title').innerText(),'通知の確認');
+  const switched=new URL(evidence.url()).search;
+  await evidence.reload();
+  await evidence.locator('#plan-title').waitFor();
+  assert.equal(switched,'?plan=TP-2');
+  await evidence.locator('#plan-title:focus').waitFor();
+  assert.equal(await evidence.locator('#plan-title').innerText(),'通知の確認');
+  assert.equal(await evidence.locator('#modal[open]').count(),0);
  } finally {await evidence.close();}
  await other.locator('[name=candidateBuild]').fill('C8');
  await other.locator('#release-scope [type=submit]').click();
