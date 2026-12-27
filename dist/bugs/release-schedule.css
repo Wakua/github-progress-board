@@ -11,3 +11,11 @@
 .schedule-dialog input { display:block; width:100%; min-width:0; margin-top:4px; padding:.5rem; background:#111827; color:inherit; border:1px solid var(--line); border-radius:6px; }
 .schedule-dialog [role=alert] { margin:0; color:#ffce87; font-size:.875rem; }
 .schedule-dialog [role=alert]:empty { display:none; }
+.ranked-row > .schedule-report { grid-column:2; min-width:0; }
+.deadline-summary { color:var(--ink); }
+.release-unit .deadline-note { display:block; font-size:13px; padding:0 6px; overflow-wrap:anywhere; }
+.release-unit .deadline-alert { color:#ffce87; font-weight:bold; }
+@media(max-width:760px) {
+  .release-check .deadline-note { flex-basis:100%; }
+  .ranked-row > .schedule-report { grid-column:1/-1; }
+}
