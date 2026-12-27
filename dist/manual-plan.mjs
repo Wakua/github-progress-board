@@ -6,7 +6,7 @@ import { savePeriod } from './manual-period.mjs';
 const schema = {
   'goal.add': ['title'], 'goal.update': ['id','title'],
   'period.add': ['title','startDate','endDate'], 'period.update': ['id','title','startDate','endDate'],
-  'task.add': ['title','goalId','criteria','owner','estimatePoints','iterationId'],
+  'task.add': ['title','goalId','status','criteria','owner','estimatePoints','iterationId'],
   'task.update': ['id','title','criteria','owner','estimatePoints','iterationId'],
   'progress.set': ['id','status','criterion','checked','evidence']
 };
@@ -36,8 +36,11 @@ function edit(data, projectId, op) {
     });
   }
   const task=op.op==='task.add'
-    ? addTask(data,projectId,{title:title(op.title),goalId:op.goalId,status:'todo'})
+    ? addTask(data,projectId,{title:title(op.title),goalId:op.goalId,status:op.status})
     : findTask(data,op.id);
+  if (task.decisionId && (op.op === 'progress.set' || 'criteria' in op || 'title' in op)) {
+    throw new Error('判断作業の内容と進捗は画面で確認してください。');
+  }
   if (op.op==='progress.set') {
     check('status' in op || 'criterion' in op || 'evidence' in op);
     if ('criterion' in op || 'checked' in op) {
@@ -49,7 +52,6 @@ function edit(data, projectId, op) {
       task.evidence=op.evidence.trim();
     }
     if ('status' in op) {
-      if (data.decisions.some(d=>d.id===task.decisionId && !d.resolved)) throw new Error('判断待ちは画面で確認してください。');
       if (['review','done'].includes(op.status) && (!task.criteria.length || !task.criteria.every(c=>c.checked))) {
         throw new Error('すべての完了条件を確認してください。');
       }
@@ -94,6 +96,7 @@ export async function listManualPlan(workspace,projectId) {
     tasks:data.tasks.map(t=>({
       id:t.id,title:t.title,goalId:t.goalId,parentId:t.parentId,owner:t.owner,estimatePoints:t.estimatePoints,
       iterationId:t.iterationId,deadline:taskTiming(data,t).endDate,status:t.status,criteria:t.criteria,
+      decisionId:t.decisionId ?? null,
       progress:criteriaProgress(t),evidence:t.evidence
     }))};
 }

@@ -115,7 +115,8 @@
 .iteration-task-meta { color: var(--muted); font-size: 12px; margin-top: 3px; }
 .iteration-assignment { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 .iteration-assignment .field { max-width: 310px; }
-.iteration-assignment + .estimate-caption { color: var(--muted); font-size: 12px; margin-top: 10px; }
+.iteration-assignment + [data-action="period-task"] { margin-top: 10px; }
+.iteration-assignment ~ .estimate-caption { color: var(--muted); font-size: 12px; margin-top: 10px; }
 .tree-deadline { display: block; margin-top: 2px; }
 .tree-deadline .task-deadline { font-size: 11px; }
 .bottom-line p { flex-wrap: wrap; }

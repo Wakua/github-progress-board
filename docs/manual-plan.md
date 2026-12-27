@@ -69,16 +69,23 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 | goal.update | `id`、`title` |
 | period.add | `title`、`startDate`、`endDate`。日付は YYYY-MM-DD |
 | period.update | `id` と期間名、開始日、終了日のうち変更する項目 |
-| task.add | `title`、`goalId`。下の作業の更新項目も指定できる |
+| task.add | `title`、`goalId`。任意で `status` と下の作業の更新項目も指定できる |
 | task.update | `id` と `title`、`owner`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
 | progress.set | 作業の `id` と `status`、完了条件の番号 `criterion` と真偽値 `checked` の組、成果の記録 `evidence` のうち変更する項目 |
 
 担当、見積、期間の割当は `null` で解除する。
 `criteria` は完了条件の文字列配列で、全件を置き換える。
 `criterion` は0から始まる。
-状態は未着手 `todo`、作業中 `active`、確認待ち `review`、完了 `done`。
+登録時の状態は未確認 `unknown` と未着手 `todo` のどちらかを選ぶ。
+省略時は未確認となり、着手候補に含めない。
+未確認の作業は `progress.set` で未着手にしてから作業中 `active` に変える。
+その後は確認待ち `review`、完了 `done` の順に進める。
 完了条件をすべて確認してから確認待ちにし、成果を確認して完了にする。
 進捗率は計算結果であり、任意の数値は登録しない。
+
+`decisionId` がある作業は判断作業である。
+CLIから変更できるのは担当、見積、期間の割当だけである。
+画面で採用する内容と理由を記録すると、判断作業が完了し、元の作業の待ちが解ける。
 
 ## 競合と切断
 

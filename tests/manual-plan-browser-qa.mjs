@@ -5,6 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createProgressServer } from '../server.mjs';
+import { attachSnapshot } from '../dist/github-snapshot.mjs';
+import { ganttSnapshot, repositoryUrl } from './gantt-fixture.mjs';
 import { STORAGE_KEY, emptyWorkspace, addTask, addGoal, registerProject } from '../dist/workspace.mjs';
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const dir = await mkdtemp(join(tmpdir(),'manual-plan-'));
@@ -142,7 +144,7 @@ try {
   ]);
   const [goalId,iterationId]=created.ids;
   const added=await cli('target',created.revision,[
-    {op:'task.add',goalId,iterationId,title:'会場の準備',owner:'担当A',estimatePoints:2,criteria:['確認済み']}
+    {op:'task.add',goalId,iterationId,title:'会場の準備',status:'todo',owner:'担当A',estimatePoints:2,criteria:['確認済み']}
   ]);
   const [id]=added.ids;
   await cli('target',added.revision,[
@@ -179,6 +181,39 @@ try {
   await button('切断').waitFor({state:'detached'});
   assert.deepEqual((await read()).projects[0],input.projects[0]);
   console.log('CLIの一覧・作成・更新・再読込、版の競合、入力中の拒否、一括取消、別計画の拒否、切断に合格');
+  const mixed=emptyWorkspace();
+  const project=registerProject(mixed,{name:'期間から計画する',repositoryUrl},()=> 'mixed');
+  attachSnapshot(project,ganttSnapshot());
+  await page.evaluate(([key,value])=>localStorage.setItem(key,JSON.stringify(value)),[STORAGE_KEY,mixed]);
+  await page.reload();
+  await page.locator('#tab-iterations').click();
+  assert.equal(await page.locator('#manual-periods').isVisible(),false);
+  await page.locator('[data-action=manage]').first().click();
+  await page.locator('#drawer-body [data-action=period]').click();
+  await page.locator('#period-name').fill('準備');
+  await page.locator('#period-start').fill('2027-02-01');
+  await page.locator('#period-end').fill('2027-02-02');
+  await button('期間を保存').click();
+  await page.locator('#detail-dialog').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#manual-periods').isVisible(),true);
+  const edit=page.locator('#iterations-board [data-action=period]');
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.locator('#period-name').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('#detail-dialog').waitFor({state:'hidden'});
+  assert.equal(await edit.evaluate(el=>el===document.activeElement),true);
+  await page.keyboard.press('Enter');
+  await page.locator('#period-end').fill('2027-02-03');
+  await button('期間を保存').click();
+  await page.locator('#detail-dialog').waitFor({state:'hidden'});
+  await page.reload();
+  await page.locator('#manual-periods').waitFor();
+  const after=(await read()).projects[0];
+  assert.equal(after.data.goals.length,0);
+  assert.equal(after.data.iterations[0].durationDays,3);
+  assert.deepEqual(after.githubSnapshot,project.githubSnapshot);
+  console.log('架空のGitHub計画がある目標0件の期間作成・キーボード復帰・編集・再読込に合格');
   assert.deepEqual(errors,[]);
   console.log('期限設定、同日、期間の変更、再読込、未割当と別プロジェクトの保持に合格');
 } finally {

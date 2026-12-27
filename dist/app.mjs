@@ -432,7 +432,8 @@ function render() {
   $('#project-meta').innerHTML = `${project.repositoryUrl ? `<a href="${escape(project.repositoryUrl)}" target="_blank" rel="noopener noreferrer">${escape(project.repositoryUrl.replace('https://github.com/', ''))}</a>` : 'repository未登録'} · プロジェクトID：${escape(project.id)}`;
   $('#goal-list').innerHTML = state.goals.length ? `<div class="goal-list">${state.goals.map(goal => button(goal.title, 'overview', goal.id)).join('')}</div>` : '<p class="empty-message">目標未登録。「登録・取込」から目標を登録し、その目標の作業を追加します。</p>';
   $('#github-planning').innerHTML = renderGithubPlanning(project);
-  $('#manual-periods').hidden = !state.goals.length && !!githubPlan(project.githubSnapshot);
+  const hasManualPeriods = !cloudMode && state.iterations.length > 0;
+  $('#manual-periods').hidden = !state.goals.length && !hasManualPeriods && !!githubPlan(project.githubSnapshot);
   $('#project-name').textContent = state.project;
   const overdue = overdueTasks(state);
   $('#open-overdue').hidden = !overdue.length;

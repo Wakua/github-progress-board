@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { addGoal, addTask, createWorkspaceStore, emptyWorkspace, registerProject, STORAGE_KEY } from '../dist/workspace.mjs';
+import { addDecision, addGoal, addTask, createWorkspaceStore, emptyWorkspace, registerProject, STORAGE_KEY, updateProject } from '../dist/workspace.mjs';
 import { applyManualPlan, listManualPlan } from '../dist/manual-plan.mjs';
+import { availableTasks, resolveDecision } from '../dist/engine.mjs';
 import { createManualRelay } from '../server/manual-relay.mjs';
 
 function fixture() {
@@ -56,6 +57,41 @@ test('無効な日付、参照先、操作、指定外の項目は一括で取�
     assert.throws(() => save({op:'goal.add',title:'追加されない'},op));
     assert.deepEqual(store.snapshot(),initial);
   }
+});
+
+test('作業は状態の省略時に未確認とし、未着手と明示した作業だけを着手候補にする', async () => {
+  const {save,list,store} = fixture();
+  const task = {op:'task.add',goalId:'g',title:'会場案内'};
+  const ids = save(task,{...task,status:'unknown'},{...task,status:'todo'});
+  const tasks = (await list()).tasks.filter(t=>ids.includes(t.id));
+  assert.deepEqual(tasks.map(t=>t.status),['unknown','unknown','todo']);
+  const available = availableTasks(store.snapshot().projects[1].data).map(t=>t.id);
+  assert.deepEqual(available.filter(id=>ids.includes(id)),[ids[2]]);
+  assert.throws(() => save({...task,status:'active'}),/登録時の状態/);
+  assert.throws(() => save({op:'progress.set',id:ids[0],status:'active'}));
+  save({op:'progress.set',id:ids[0],status:'todo'});
+  assert.equal((await list()).tasks.find(t=>t.id===ids[0]).status,'todo');
+});
+
+test('判断作業の条件と進捗をCLIで上書きせず、画面での判断によってだけ元の待ちが解ける', async () => {
+  const {save,list,store} = fixture();
+  const edit = action => store.transact(draft => updateProject(draft,'two',action));
+  edit(data => addDecision(data,'two','t',{title:'会場を決める',options:['東館','西館']}));
+  const {id,decisionId} = (await list()).tasks.find(t=>t.decisionId);
+  const original = store.snapshot();
+  for (const attempt of [
+    {op:'task.update',id,criteria:[]}, {op:'task.update',id,title:'別の判断'},
+    {op:'progress.set',id,criterion:0,checked:true}, {op:'progress.set',id,status:'active'},
+    {op:'progress.set',id,evidence:'仮'}
+  ]) {
+    assert.throws(()=>save({op:'task.update',id,owner:'担当A'},attempt),/判断作業/);
+    assert.deepEqual(store.snapshot(),original);
+  }
+  assert.throws(()=>save({op:'progress.set',id:'t',status:'active'}),/前提/);
+  edit(data=>resolveDecision(data,decisionId,'東館','搬入口が近い'));
+  assert.throws(()=>save({op:'progress.set',id,status:'todo'}),/判断作業/);
+  save({op:'progress.set',id:'t',status:'active'});
+  assert.equal((await list()).tasks.find(t=>t.id===id).status,'done');
 });
 
 test('完了条件と確認待ちを経て完了し、再開時に確認を戻す', async () => {
