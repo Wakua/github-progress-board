@@ -151,6 +151,13 @@ export async function handleBugApi(request,response,store,pathname,worker) {
       const report=await (action==='register'?worker.register(actor,id):action==='reconcile'?worker.reconcile(actor,id):action==='retry'?worker.retryUnknown(actor,id,input):worker.refreshLabels(actor,id));
       sendJson(response,200,{report});return true;
     }
+    const rankPath=/^\/api\/bugs\/reports\/([0-9a-f-]+)\/rank$/.exec(pathname);
+    if(rankPath && request.method==='GET') {
+      sendJson(response,200,store.rankHistory(actor,rankPath[1]));return true;
+    }
+    if(rankPath && request.method==='POST') {
+      sendJson(response,200,{report:store.changeRank(actor,rankPath[1],await readJson(request))});return true;
+    }
     const bodyPath=/^\/api\/bugs\/reports\/([0-9a-f-]+)\/body$/.exec(pathname);
     if(bodyPath && request.method==='GET') {
       sendJson(response,200,{versions:store.bodyHistory(actor,bodyPath[1])});return true;

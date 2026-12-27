@@ -114,7 +114,7 @@ function mountPaging(root,content) {
   };
 }
 
-export function mountReadiness(root,{openReport,getReports,refreshReports}) {
+export function mountReadiness(root,{openReport,getReports,refreshReports,rankControls}) {
   const heading=node('div',null,'release-heading');
   const select=node('select');
   select.setAttribute('aria-label','計画・対象版・候補ビルド');
@@ -175,7 +175,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
       button.dataset.reportId=id;
       button.onclick=()=>openReport(id,ref);
       reportButtons.set(ref,button);
-      related.append(button);
+      related.append(rankControls?rankControls.row(report,button,ref):button);
     }
     row.append(name,check,related);
     return row;
@@ -211,6 +211,8 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
     const byId=new Map(getReports().map(r=>[r.id,r]));
     const list=node('ul');
     for(const unit of rows)list.append(unitRow(scope,unit,byId,partial));
+    const first=list.querySelector('.ranked-row');
+    if(first)first.before(node('div','ランク','rank-heading'));
     content.append(list);
     mountReleaseSchedule(content,scope,byId,rows);
     content.scrollTop=scroll;
@@ -276,7 +278,9 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
   select.onchange=()=>load(scopes[select.selectedIndex]);
   retry.onclick=()=>refresh(true);
   // 返事を待つ間に別の組で始めた操作を失わないよう、同じ報告の表示だけを更新する。
-  function updateStatus({id,status}) {
+  function updateStatus(report) {
+    const {id,status}=report;
+    rankControls?.refresh(content,report);
     for(const button of reportButtons.values()){
       if(button.dataset.reportId===id)button.querySelector('span').textContent=statusNames[status];
     }

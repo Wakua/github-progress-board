@@ -47,7 +47,7 @@ export class BugStore {
     try {
       this.db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
-      if (![0,1,2,3,4,5,6,7,8,9].includes(version)) throw new Error('未対応の報告データです。保存先を保持しました。');
+      if (![0,1,2,3,4,5,6,7,8,9,10].includes(version)) throw new Error('未対応の報告データです。保存先を保持しました。');
       if (version === 0) {
         if (!initialize || this.db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get().n) throw new Error('報告データの形式を確認できません。');
         validatePolicy(policy);
@@ -153,6 +153,19 @@ export class BugStore {
           PRAGMA user_version=9;
         `);
       });
+      if(this.db.prepare('PRAGMA user_version').get().user_version===9) this.transaction(()=>{
+        this.db.exec(`
+          CREATE TABLE report_rank_changes(
+            id INTEGER PRIMARY KEY, report_id TEXT NOT NULL REFERENCES reports(id),
+            actor_id TEXT NOT NULL REFERENCES users(id), request_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+            name TEXT NOT NULL, created_at TEXT NOT NULL,
+            previous_rank TEXT CHECK(previous_rank IN ('A','B','C')), rank TEXT CHECK(rank IN ('A','B','C')),
+            UNIQUE(report_id,actor_id,request_id)
+          ) STRICT;
+          CREATE INDEX report_rank_history ON report_rank_changes(report_id,id);
+          PRAGMA user_version=10;
+        `);
+      });
     } catch (error) { this.db.close(); throw error; }
   }
   close() { this.db.close(); }
@@ -234,12 +247,12 @@ export class BugStore {
     const person = this.db.prepare('SELECT name FROM users WHERE id=?').get(row.reporter_id);
     const github=this.registration(row.id);
     return { id: row.id, title: row.body.trim().split(/\r?\n/)[0].slice(0,72), status: row.status, targetVersion: row.target_version, developerNote: row.developer_note, ticketState: github.state, github,
-      categories, kind: row.kind, decision: { value: row.decision, note: row.decision_note, at: row.decided_at },
+      rank: row.rank===undefined?this.currentRank(row.id):row.rank, categories, kind: row.kind, decision: { value: row.decision, note: row.decision_note, at: row.decided_at },
       reportedVersion: row.version, createdAt: row.created_at, updatedAt: row.updated_at, revision: row.revision,
       reporterName: person.name, isOwn: row.reporter_id===actor.id, attachmentCount: totals.count, attachmentBytes: totals.bytes };
   }
   listReports(actor) {
-    const rows = this.db.prepare('SELECT * FROM reports ORDER BY updated_at DESC,id').all();
+    const rows = this.db.prepare('SELECT *, (SELECT rank FROM report_rank_changes WHERE report_id=reports.id ORDER BY id DESC LIMIT 1) AS rank FROM reports ORDER BY updated_at DESC,id').all();
     // 報告の数だけ問い合わせないよう、カテゴリは1回で読む。
     const categories = new Map();
     for (const item of this.db.prepare('SELECT report_id,label_id FROM report_categories ORDER BY label_id').all()) {
@@ -284,6 +297,40 @@ export class BugStore {
     }))];
   }
 
+  currentRank(id) {
+    return this.db.prepare('SELECT rank FROM report_rank_changes WHERE report_id=? ORDER BY id DESC LIMIT 1').get(id)?.rank??null;
+  }
+  rankHistory(actor,id) {
+    const {revision}=this.reportRow(actor,id,{ownOnly:false});
+    const history=this.db.prepare('SELECT name,created_at AS at,previous_rank AS previousRank,rank FROM report_rank_changes WHERE report_id=? ORDER BY id DESC').all(id);
+    return {revision,rank:history[0]?.rank??null,history};
+  }
+  changeRank(actor,id,input) {
+    const {rank,name,requestId,revision}=input??{};
+    if(!['A','B','C',null].includes(rank)||!validId(requestId)||!Number.isSafeInteger(revision)||revision<1)
+      throw new BugError(400,'ランク、受付キー、更新番号を確認してください。');
+    if(typeof name!=='string'||!name.trim()||name.length>100||/[\r\n\0]/.test(name)||!name.isWellFormed())
+      throw new BugError(400,'名前を1行、100文字以内で入力してください。');
+    const hash=digest(JSON.stringify([rank,name,revision]));
+    return this.transaction(()=>{
+      this.assertActive(actor);
+      const row=this.reportRow(actor,id);
+      const saved=this.db.prepare('SELECT request_hash FROM report_rank_changes WHERE report_id=? AND actor_id=? AND request_id=?')
+        .get(id,actor.id,requestId);
+      if(saved) {
+        if(saved.request_hash!==hash)throw new BugError(409,'同じ受付キーで別の変更は保存できません。');
+        return this.getReport(actor,id);
+      }
+      if(row.revision!==revision)throw new BugError(409,'別の画面で報告が更新されました。');
+      const previous=this.currentRank(id);
+      if(previous===rank)throw new BugError(400,'ランクに変更がありません。');
+      const at=now();
+      this.db.prepare('INSERT INTO report_rank_changes(report_id,actor_id,request_id,request_hash,name,created_at,previous_rank,rank) VALUES(?,?,?,?,?,?,?,?)')
+        .run(id,actor.id,requestId,hash,name.trim(),at,previous,rank);
+      this.db.prepare('UPDATE reports SET updated_at=?,revision=revision+1 WHERE id=?').run(at,id);
+      return this.getReport(actor,id);
+    });
+  }
   changeBody(actor,id,input) {
     const {mode,name,text,revision,requestId}=input??{};
     if(!['edit','append'].includes(mode)||!Number.isSafeInteger(revision)||revision<1||!validId(requestId))
