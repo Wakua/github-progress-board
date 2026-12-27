@@ -1,5 +1,7 @@
 import {compareLoad,estimatedWork,roles} from './release-load-model.mjs';
 
+import {openScenario} from './release-scenario.mjs';
+
 const element = (tag,text,cls)=>{
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -205,12 +207,15 @@ export function mountReleaseLoad(header,scope,byId,signal) {
   const status = element('span');
   status.setAttribute('role','status');
   button.disabled = true;
-  header.append(button,status);
+  const trial = action('担当を試算');
+  trial.classList.add('scenario-open');
+  trial.disabled = true;
+  header.append(button,trial,status);
   let serial = 0;
   return async items=>{
     const token = ++serial;
     const active = ()=>token===serial && !signal.aborted && header.isConnected;
-    button.disabled = true;
+    button.disabled = trial.disabled = true;
     if (!items) { status.textContent = ''; return; }
     status.textContent = '負荷を取得中…';
     function display(data,saved) {
@@ -221,6 +226,8 @@ export function mountReleaseLoad(header,scope,byId,signal) {
             task.key!==expected[i].key || task.revision!==expected[i].revision)) throw Error('予定が変わりました。再取得してください。');
       status.textContent = (saved?'保存済み · ':'')+summary(compareLoad(data.tasks,data.people,data.publishAt));
       button.disabled = false;
+      trial.disabled = !data.tasks.length;
+      trial.onclick = ()=>openScenario(header,items,data,byId);
       button.onclick = ()=>edit(header,data,byId,async change=>{
         display(await request(scope,signal,change),true);
       });

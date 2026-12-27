@@ -1,3 +1,4 @@
+@import './release-scenario.css';
 .load-dialog { width:min(48rem,95vw); max-height:92dvh; padding:0; border-radius:12px; border:1px solid var(--line); background:#111827; color:var(--ink); overflow-wrap:anywhere; }
 .load-dialog::backdrop { background:#080d1ade; }
 .load-dialog form { display:grid; grid-template-columns:minmax(0,1fr); margin:0; }

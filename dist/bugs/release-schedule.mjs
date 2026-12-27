@@ -192,6 +192,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
           } catch (error) {
             if (active()) {
               clearDeadline(header);
+              refreshLoad(null);
               message.textContent = '日程保留 · 一覧を再取得してください。';
             }
             throw error;
