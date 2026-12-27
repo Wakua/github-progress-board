@@ -78,8 +78,15 @@ function detail(db, bugs, target) {
   if (!saved.configured) return output;
   const required = new Map(saved.units.map(u=>[unitKey(u),u]));
   let plan;
+  let missingLinks = false;
   try {
-    plan = loadPlan(db,target.id);
+    try {
+      plan = loadPlan(db,target.id);
+    } catch {
+      // 追加の関連だけが読めない場合も、実施履歴と作成元の報告を照合する。
+      plan = loadPlan(db,target.id,{includeLinks:false});
+      missingLinks = true;
+    }
   } catch {
     output.sources.results = 'failed';
     output.sources.reports = 'failed';
@@ -87,7 +94,7 @@ function detail(db, bugs, target) {
     return output;
   }
   const {ids,source} = associations(plan,bugs);
-  output.sources.reports = source;
+  output.sources.reports = missingLinks && source === 'complete' ? 'partial' : source;
   const rows = new Map(plan.results.map(r=>[unitKey(r),r]));
   const conditions = new Map(plan.conditions.map(env=>[env.id,env]));
   const runs = indexRuns(plan);
@@ -97,7 +104,17 @@ function detail(db, bugs, target) {
     else output.sources.results = 'partial';
   }
   const titles = new Map();
-  const title = db.prepare("SELECT json_extract(values_json,'$.title') AS title FROM cases WHERE id=?");
+  let title;
+  function caseTitle(caseId) {
+    const savedTitle = plan.caseSnapshots[caseId]?.title;
+    if (savedTitle) return savedTitle;
+    try {
+      title ??= db.prepare("SELECT json_extract(values_json,'$.title') AS title FROM cases WHERE id=?");
+      return title.get(Number(caseId.slice(3)))?.title ?? null;
+    } catch {
+      return null;
+    }
+  }
   const reports = new Map();
   let passed = 0, unknown = 0;
   for (const [key,{caseId,envId}] of targets) {
@@ -111,7 +128,7 @@ function detail(db, bugs, target) {
       reports.get(id).push(ref);
     }
     if (!titles.has(caseId)) {
-      titles.set(caseId,plan.caseSnapshots[caseId]?.title ?? title.get(Number(caseId.slice(3)))?.title ?? null);
+      titles.set(caseId,caseTitle(caseId));
     }
     if (!env || !titles.get(caseId) || ['missing','unknown'].includes(result.reason)) output.sources.results = 'partial';
     output.units.push({
