@@ -2,18 +2,22 @@ import { adjustmentState, adjustmentView } from './gantt-adjust-view.mjs';
 import { editConditions } from './gantt-adjust-conditions.mjs';
 import { adjustTask, historyView, simulationDetails } from './gantt-adjust-dialog.mjs';
 
+import { testStage } from './gantt-filter-model.mjs';
+import { proposalPanel } from './gantt-proposal-panel.mjs';
 
 export function mountAdjustment(mount,chart,input,result,milestone,options,ui) {
   const card=chart.closest('.gantt');
   const scenario=options.scenario;
   const names=new Map(input.issues.map(t=>[t.key,t.title]));
+  const systems=input.issues.filter(t=>testStage(t)==='システムテスト').map(t=>t.key);
   const stop=options.listen?.();
   let controller;
+  const deck={goal:'launch',focus:''};
   // The undo button is above the chart. Returning from it must also restore the row
   // in the scrolling document, not only the horizontal position of the time axis.
   const anchors=new WeakMap();
   const taskRow=key=>[...chart.querySelectorAll('[data-task]')].find(el=>el.dataset.task===key);
-  function render(key,position) {
+  function render(key,position,reopen=false) {
     const previous=controller?.capture();
     const scroll=ui.host.scrollLeft;
     const y=chart.querySelector('.timeline-scroll')?.scrollTop;
@@ -23,26 +27,30 @@ export function mountAdjustment(mount,chart,input,result,milestone,options,ui) {
     }
     const state=adjustmentState(scenario);
     const [data,calc,release,view]=adjustmentView(input,result,milestone,options,state);
-    function undo(){
+    const compare=state ? proposalPanel(card,state,names,deck,adjust,undo,systems) : null;
+    function undo(reopen=false){
       const anchor=anchors.get(scenario.history.pop());
-      render(anchor?.key,anchor?.top);
+      deck.recent=null;
+      render(anchor?.key,anchor?.top,reopen);
     }
-    function apply(changes,key) {
+    function apply(changes,key,choice) {
       const anchor=key ? {key,top:taskRow(key)?.getBoundingClientRect().top}
         : anchors.get(scenario.history.at(-1));
       if(anchor) anchors.set(changes,anchor);
       scenario.history.push(changes);
-      render(anchor?.key,anchor?.top);
+      deck.recent=choice?names.get(key):null;
+      render(anchor?.key,anchor?.top,Boolean(choice));
     }
     const setup=()=>editConditions(card,scenario,names,async (settings,dialog)=>{
       await options.saveConditions(settings,dialog);
       scenario.settings=settings;
       scenario.history=[];
+      deck.recent=null;
       render();
     },options.warning);
-    function adjust(key) {
+    function adjust(key,choice,back) {
       if(!state || !state.original.tasks.some(t=>t.key===key&&!t.done)) return false;
-      adjustTask(card,state,key,names,apply);
+      adjustTask(card,state,key,names,(changes,key)=>apply(changes,key,back && choice),choice,back);
       return true;
     }
     function header(root) {
@@ -60,6 +68,7 @@ export function mountAdjustment(mount,chart,input,result,milestone,options,ui) {
       }
       if(options.saveConditions) control(options.warning?.reason?'試算条件 要確認':state?'試算中':'試算条件',setup,'setup');
       if(!state) return;
+      compare.column(root);
       const overlap=root.querySelector('.wide-overlap');
       if(overlap) overlap.textContent='試算前の重複';
       if(!options.saveConditions) {
@@ -67,6 +76,7 @@ export function mountAdjustment(mount,chart,input,result,milestone,options,ui) {
         tag.className='sim-status';tag.textContent='試算中';
         tools.append(tag);
       }
+      control('対策を比べる ›',()=>compare.open(),'compare');
       const legend=root.querySelector('.legend [data-gantt="release-details"]');
       legend?.insertAdjacentHTML('beforebegin','<span class="key sim-wait-key">前提待ち</span><span class="key sim-interval-key">空き待ち</span>');
       const density=root.querySelector('.timeline-toolbar .density');
@@ -93,7 +103,7 @@ export function mountAdjustment(mount,chart,input,result,milestone,options,ui) {
         }
       }
     }
-    const sim={state,header,adjust,details:key=>simulationDetails(state,key,names),
+    const sim={state,header,adjust,compare,details:key=>simulationDetails(state,key,names),
       editable:key=>state?.original.tasks.some(t=>t.key===key&&!t.done)};
     card.classList.toggle('sim-on',Boolean(state));
     controller=mount(chart,data,calc,release,{...view,sim,onScale:value=>{
@@ -106,6 +116,11 @@ export function mountAdjustment(mount,chart,input,result,milestone,options,ui) {
     const timeline=chart.querySelector('.timeline-scroll');
     ui.host.scrollLeft=scroll;
     if(timeline && y!==undefined) timeline.scrollTop=y;
+    if(reopen) {
+      chart.querySelector('.sim-compare')?.focus({preventScroll:true});
+      compare.open();
+      return;
+    }
     const row=taskRow(key);
     if(!row?.getClientRects().length) {
       chart.querySelector('.sim-history, .sim-setup')?.focus({preventScroll:true});

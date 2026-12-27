@@ -65,7 +65,7 @@ export function simulationDetails(state,key,names) {
     (order.length?'<p>同じ担当の直前の作業　'+order.join('、')+'</p>':'')+waits(t,names)+'<p>前提待ち '+sum(t.prerequisiteWait)+'平日　空き待ち '+fmt(t.wait)+'平日（引継ぎ込み）</p></section>';
 }
 
-export function adjustTask(card,state,key,names,apply) {
+export function adjustTask(card,state,key,names,apply,choice,back) {
   const t=state.current.plan.tasks.find(t=>t.key===key);
   if(!t || t.done) return;
   const cur=state.current.rows.get(key);
@@ -83,6 +83,21 @@ export function adjustTask(card,state,key,names,apply) {
     '<div class="sim-preview" aria-live="polite"></div><div class="sim-other"></div>','調整案に反映');
   const form=dialog.querySelector('form');
   const f=form.elements;
+  if(choice) {
+    f.owner.value=choice.owner??'';
+    if(work) f.remaining.value=choice.remainingPoints;
+    f.start.value=choice.startDate;
+    f.due.value=choice.due.date??'';
+    f.tentative.checked=choice.due.certainty==='tentative';
+  }
+  if(back){
+    const link=document.createElement('button');
+    link.type='button';
+    link.className='deck-back';
+    link.textContent='‹ 比較に戻る';
+    link.onclick=()=>{dialog.close();back();};
+    form.querySelector('footer').prepend(link);
+  }
   (f.owner.disabled?f.start:f.owner).focus({preventScroll:true});
   const current=metrics(state.current);
   function render() {
