@@ -1,0 +1,99 @@
+import { addGoal, addTask, findProject, setTaskCriteria, updateProject } from './workspace.mjs';
+import { criteriaProgress, findGoal, findTask, goalProgress, iterationTiming, setCriterion, setEstimate,
+  setIteration, setOwner, taskTiming, transition } from './engine.mjs';
+import { savePeriod } from './manual-period.mjs';
+
+const schema = {
+  'goal.add': ['title'], 'goal.update': ['id','title'],
+  'period.add': ['title','startDate','endDate'], 'period.update': ['id','title','startDate','endDate'],
+  'task.add': ['title','goalId','criteria','owner','estimatePoints','iterationId'],
+  'task.update': ['id','title','criteria','owner','estimatePoints','iterationId'],
+  'progress.set': ['id','status','criterion','checked','evidence']
+};
+
+function check(condition) {
+  if (!condition) throw new Error('操作名、項目、値の形式を確認してください。');
+}
+function title(value) {
+  check(typeof value === 'string' && value.trim() && value.length <= 200);
+  return value.trim();
+}
+
+function edit(data, projectId, op) {
+  const fields = Object.hasOwn(schema,op?.op) && schema[op.op];
+  check(fields && typeof op.op === 'string' && Object.keys(op).every(k=>k==='op'||fields.includes(k)));
+  if (fields.includes('id')) check(typeof op.id === 'string' && op.id.length);
+  if (op.op.endsWith('.update')) check(fields.some(field => field !== 'id' && Object.hasOwn(op, field)));
+  if (op.op==='goal.add') return addGoal(data,projectId,{title:title(op.title)}).id;
+  if (op.op==='goal.update') {
+    findGoal(data,op.id).title=title(op.title);
+    return op.id;
+  }
+  if (op.op.startsWith('period.')) {
+    const previous=op.id && data.iterations.find(i=>i.id===op.id);
+    return savePeriod(data,projectId,{
+      title:previous?.title,startDate:previous?.startDate,endDate:iterationTiming(previous).endDate,...op
+    });
+  }
+  const task=op.op==='task.add'
+    ? addTask(data,projectId,{title:title(op.title),goalId:op.goalId,status:'todo'})
+    : findTask(data,op.id);
+  if (op.op==='progress.set') {
+    check('status' in op || 'criterion' in op || 'evidence' in op);
+    if ('criterion' in op || 'checked' in op) {
+      check(Number.isSafeInteger(op.criterion) && op.criterion>=0 && typeof op.checked==='boolean');
+      setCriterion(data,task.id,op.criterion,op.checked);
+    }
+    if ('evidence' in op) {
+      check(typeof op.evidence==='string' && task.status!=='done');
+      task.evidence=op.evidence.trim();
+    }
+    if ('status' in op) {
+      if (data.decisions.some(d=>d.id===task.decisionId && !d.resolved)) throw new Error('判断待ちは画面で確認してください。');
+      if (['review','done'].includes(op.status) && (!task.criteria.length || !task.criteria.every(c=>c.checked))) {
+        throw new Error('すべての完了条件を確認してください。');
+      }
+      if (task.status==='unknown' || task.status==='done') check(op.status==='todo');
+      transition(data,task.id,op.status);
+    }
+  } else {
+    if ('title' in op) task.title=title(op.title);
+    if ('criteria' in op) {
+      check(Array.isArray(op.criteria) && op.criteria.every(v=>typeof v==='string' && v.trim()));
+      setTaskCriteria(data,task.id,op.criteria);
+    }
+    if ('owner' in op) setOwner(data,task.id,op.owner);
+    if ('estimatePoints' in op) setEstimate(data,task.id,op.estimatePoints);
+    if ('iterationId' in op) setIteration(data,task.id,op.iterationId);
+  }
+  return task.id;
+}
+
+// Called within the store transaction, so an invalid operation discards the whole batch.
+export function applyManualPlan(workspace, projectId, operations) {
+  check(Array.isArray(operations) && operations.length>0 && operations.length<=100);
+  const ids=[];
+  updateProject(workspace,projectId,data=>{
+    for(const op of operations) ids.push(edit(data,projectId,op));
+  });
+  return ids;
+}
+
+export async function manualRevision(data) {
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(data)));
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+export async function listManualPlan(workspace,projectId) {
+  const {name,data}=findProject(workspace,projectId);
+  return {projectId,name,revision:await manualRevision(data),
+    goals:data.goals.map(({id,title})=>({id,title,progress:goalProgress(data,id)})),
+    periods:data.iterations.map(({id,title,startDate,durationDays})=>({
+      id,title,startDate,endDate:iterationTiming({startDate,durationDays}).endDate
+    })),
+    tasks:data.tasks.map(t=>({
+      id:t.id,title:t.title,goalId:t.goalId,parentId:t.parentId,owner:t.owner,estimatePoints:t.estimatePoints,
+      iterationId:t.iterationId,deadline:taskTiming(data,t).endDate,status:t.status,criteria:t.criteria,
+      progress:criteriaProgress(t),evidence:t.evidence
+    }))};
+}

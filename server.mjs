@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { createManualRelay } from './server/manual-relay.mjs';
 import { readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -60,6 +61,7 @@ export function createProgressServer({ root = defaultRoot, repositories = config
   const bugs = resultBugs(store,worker,testBugRepository);
   const allowed = new Set(repositories.map(repositoryKey));
   const csrfToken = randomBytes(32).toString('hex');
+  const manualRelay = createManualRelay();
   const server = http.createServer(async (req, res) => {
     const json = (status, value) => res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
     res.setHeader('Cache-Control', 'no-store'); res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -77,6 +79,7 @@ export function createProgressServer({ root = defaultRoot, repositories = config
       }
       if (pathname.startsWith('/api/')) {
         if (url.search || url.hash || req.headers.origin && req.headers.origin !== origin || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw failure(403, 'forbidden');
+        if (pathname.startsWith('/api/manual-plan/')) { await manualRelay(req, res, pathname, origin); return; }
         if (pathname.startsWith('/api/testing/')) { await handleTestApi(req, res, pathname, getTestStore, () => readDecisionTableSnapshot({ directory: decisionTableDir }), bugs); return; }
         if (pathname === '/api/local-github') {
           if (req.method !== 'GET') throw failure(405, 'invalid_request');
