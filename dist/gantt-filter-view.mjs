@@ -24,7 +24,7 @@ function wideFilters(host, selection, update) {
   const modes = document.createElement('div');
   modes.className = 'segment modes';
   modes.innerHTML = '<button data-f="all">全体</button><button data-f="route"><span class="num">CP</span>クリティカルパス</button><button data-f="risk">要調整</button><button data-f="test">テストと前提</button>';
-  modes.querySelector('[data-f=risk]').title = '担当の重複・期間外・未完了で日程未算出';
+  modes.querySelector('[data-f=risk]').title = '期日超過・担当の重複・期間外・未完了で日程未算出';
   const clear = document.createElement('button');
   clear.type = 'button';
   clear.textContent = '解除';
@@ -130,10 +130,11 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   }
   const syncFilters = wide && wideFilters(host,selection,update);
   const conflict = new Set(result.overlaps.flatMap(entry=>entry.taskKeys));
+  const overdue = new Set(options.dates?.rows.filter(row=>row.late).map(row=>row.key));
   function include(entry,issue) {
     if (selection.mode === 'test') return taskPhase(issue) === '検証';
     if (selection.mode === 'route') return milestone.criticalTaskKeys.includes(entry.key);
-    if (selection.mode === 'risk') return conflict.has(entry.key) || entry.task.iterationOverflow ||
+    if (selection.mode === 'risk') return overdue.has(entry.key) || conflict.has(entry.key) || entry.task.iterationOverflow ||
       (!entry.task.earliestStart && issue?.completion.value !== 'done');
     return true;
   }

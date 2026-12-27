@@ -15,17 +15,18 @@ export function publicationLabel(date) {
   return date ?? (date === null ? '未設定' : '不明');
 }
 
-export function releaseComparison({planned, calculated}, baseDate) {
+export function releaseComparison({planned, calculated, certainty}, baseDate) {
   const format = value => value && value.slice(0,4) === baseDate.slice(0,4)
     ? monthDay(parseDate(value)) : publicationLabel(value);
-  const days = planned && calculated ? (parseDate(calculated) - parseDate(planned)) / 86400000 : null;
+  const tentative = certainty && certainty !== '確定' && planned;
+  const days = !tentative && planned && calculated ? (parseDate(calculated) - parseDate(planned)) / 86400000 : null;
   const difference = days === null ? '' : days > 0 ? days+'日超過' : days === 0 ? '予定日どおり' : -days+'日早い';
-  return '<div class="publication"><span>公開予定 <b>'+format(planned)+'</b></span>'+
+  return '<div class="publication"><span>公開予定'+(tentative ? (certainty === '仮置き' ? '（仮）' : '（確度不明）') : '')+' <b>'+format(planned)+'</b></span>'+
     '<span>公開見込み <b>'+format(calculated)+'</b></span>'+
     (difference ? '<strong class="diff'+(days > 0 ? ' late' : '')+'">'+difference+'</strong>' : '')+'</div>';
 }
 
-export function drawCalendar(dates, chart, axis, baseDate, planned) {
+export function drawCalendar(dates, chart, axis, baseDate, planned, certainty) {
   const day = 86400000;
   const span = axis.end - axis.start;
   const position = time => 100 * (time - axis.start) / span;
@@ -38,7 +39,7 @@ export function drawCalendar(dates, chart, axis, baseDate, planned) {
   chart.querySelector('.calendar-pins')?.remove();
   chart.append(track);
   const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tokyo'}).format(new Date());
-  const pins = [[baseDate, baseDate === today ? '今日' : '基準日','now'],[planned,'公開','release']];
+  const pins = [[baseDate, baseDate === today ? '今日' : '基準日','now'],[planned,certainty === '仮置き' ? '公開（仮）' : certainty === '不明' ? '公開（確度不明）' : '公開','release']];
   const used = [];
   const width = dates.clientWidth;
   for (const [date,label,kind] of pins) {
