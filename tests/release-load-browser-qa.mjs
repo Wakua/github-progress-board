@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import path from 'node:path';
+import {mkdir} from 'node:fs/promises';
+import {loadFixture} from './support/release-load-fixture.mjs';
+
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE ?
+  pathToFileURL(path.resolve(process.env.PLAYWRIGHT_MODULE)).href : 'playwright');
+const callbacks=[];
+const {origin,call}=await loadFixture({after:fn=>callbacks.push(fn)});
+const errors=[],external=[];
+let browser;
+try {
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
+  const page=await browser.newPage({viewport:{width:1180,height:820}});
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/*',route=>{
+    const url=route.request().url();
+    if (new URL(url).origin===origin) return route.continue();
+    external.push(url);
+    return route.abort();
+  });
+  const button=page.getByRole('button',{name:'担当別の負荷'});
+  const dialog=page.getByRole('dialog');
+  const save=dialog.getByRole('button',{name:'負荷を保存'});
+  const group=name=>dialog.locator('.load-group').filter({has:page.getByText(name,{exact:true})});
+  const shot=async name=>{
+    const extra=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('#remaining-units,dialog[open]')].map(el=>el.scrollWidth-el.clientWidth));
+    assert.ok(extra.every(x=>x<=1),JSON.stringify(extra));
+    if(!process.env.QA_ARTIFACT_DIR)return;
+    await mkdir(process.env.QA_ARTIFACT_DIR,{recursive:true});
+    await page.screenshot({path:path.join(process.env.QA_ARTIFACT_DIR,name+'.png')});
+  };
+  await page.goto(origin+'/bugs/');
+  await button.click({trial:true});
+  await shot('01-list');
+  await button.click();
+  assert.match(await group('青木').innerText(),/過負荷 1pt/);
+  assert.match(await group('森').innerText(),/余力 1pt/);
+  assert.equal(await group('青木').locator('.load-task').count(),2);
+  await shot('02-load');
+  await dialog.getByText('取消',{exact:true}).click();
+  const retest=page.locator('.release-unit').first().locator('[data-stage=retest]');
+  await retest.click();
+  await dialog.locator('[type=datetime-local]').fill('2027-02-10T14:00');
+  await dialog.getByRole('button',{name:'保存'}).click();
+  await dialog.waitFor({state:'hidden'});
+  await button.click();
+  const other=group('青木').getByLabel(/既存割当/);
+  await other.fill('1');
+  assert.match(await group('青木').innerText(),/余力 0pt/);
+  await group('担当未定').locator('.load-task input').fill('0');
+  await dialog.getByLabel('担当候補の名前').fill('秋山');
+  await dialog.getByRole('button',{name:'候補を追加'}).click();
+  await group('秋山').getByLabel('役割').selectOption('テスト');
+  await save.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await button.evaluate(el=>document.activeElement===el));
+  await page.reload();
+  await page.setViewportSize({width:320,height:720});
+  await button.click();
+  assert.equal(await other.inputValue(),'1');
+  assert.equal(await group('担当未定').locator('.load-task input').inputValue(),'0');
+  assert.match(await group('秋山').innerText(),/余力不明/);
+  await shot('03-mobile');
+  await group('秋山').getByRole('button',{name:'候補から外す'}).click();
+  await other.fill('0');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.match(await retest.innerText(),/14:00/);
+  await button.click();
+  assert.equal(await other.inputValue(),'1');
+  assert.equal(await group('秋山').count(),1);
+  const {items}=await call('schedule');
+  const row=items.find(x=>x.stage==='fix');
+  await call('schedule',{key:row.key,revision:row.revision,assignee:'田中',at:row.at});
+  await save.click();
+  await dialog.getByText(/再取得/).waitFor();
+  await shot('04-conflict');
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  console.log(JSON.stringify({origin,widths:[1180,320],errors,external,result:'passed'}));
+} finally {
+  await browser?.close();
+  for (const end of callbacks) await end();
+}

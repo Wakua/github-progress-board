@@ -93,7 +93,7 @@ function saveItem(db, items, change) {
   Object.assign(item,{assignee,at,revision:item.revision+1});
 }
 
-export function releaseSchedule(getStore, bugs, reportStore, params, change = undefined) {
+export function releaseSchedule(getStore, bugs, reportStore, params, change = undefined, load = null) {
   const target = inputTarget(params);
   const {planId,version,candidateBuild,revision} = target;
   const id = Number(planId.slice(3));
@@ -117,9 +117,10 @@ export function releaseSchedule(getStore, bugs, reportStore, params, change = un
     if (!before || plan.get(id)?.revision !== before.revision || current.revision !== revision ||
         current.candidateBuild !== candidateBuild) conflict();
     const items = readItems(db,scheduleItems(detail,reportStore));
-    if (change !== undefined) saveItem(db,items,change);
+    if (!load && change !== undefined) saveItem(db,items,change);
+    const response = load ? load(db,target,items,change) : {scope:target,items};
     db.exec('COMMIT');
-    return {scope:target,items};
+    return response;
   } catch (error) {
     db.exec('ROLLBACK');
     throw error;

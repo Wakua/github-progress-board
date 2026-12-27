@@ -1,3 +1,4 @@
+import {mountReleaseLoad} from './release-load.mjs';
 const labels = {publish:'公開予定',fix:'修正',provide:'修正版の提供',retest:'再テスト'};
 
 export async function requestSchedule(scope,change,signal) {
@@ -105,6 +106,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
   root.prepend(header);
   const active = ()=>!signal.aborted && root.contains(header);
   const target = {...scope};
+  const refreshLoad = mountReleaseLoad(header,target,byId,signal);
   const controls = new Map();
   const rows = new Map([...root.querySelectorAll('[data-work-key]')].map(row=>[row.dataset.workKey,row]));
   const reports = new Map();
@@ -122,8 +124,10 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
     if (retests.length !== rows.size || retests.some(item=>expected.get(unitKey(scope,item))!==evidence(item)) ||
         (controls.size && (controls.size !== data.items.length || data.items.some(item=>!controls.has(item.key))))) {
       for (const group of controls.values()) for (const button of group) button.disabled = true;
+      refreshLoad(null);
       return false;
     }
+    refreshLoad(data.items);
     for (const item of data.items) {
       const title = nameOf(item,id=>byId.get(id)?.title);
       const text = [stageName(item),item.stage!=='publish' && (item.assignee || '担当未定'),

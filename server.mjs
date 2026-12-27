@@ -78,7 +78,8 @@ export function createProgressServer({ root = defaultRoot, repositories = config
         await handleBugApi(req, res, store, pathname, worker); return;
       }
       if (pathname.startsWith('/api/')) {
-        const readiness = pathname === '/api/testing/release-readiness' && req.method === 'GET' || pathname === '/api/testing/release-schedule';
+        const readiness = pathname === '/api/testing/release-readiness' && req.method === 'GET' ||
+          ['/api/testing/release-schedule','/api/testing/release-load'].includes(pathname);
         if ((url.search && !readiness) || url.hash || req.headers.origin && req.headers.origin !== origin || req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') throw failure(403, 'forbidden');
         if (pathname.startsWith('/api/manual-plan/')) { await manualRelay(req, res, pathname, origin); return; }
         if (pathname.startsWith('/api/testing/')) { await handleTestApi(req, res, pathname, getTestStore, () => readDecisionTableSnapshot({ directory: decisionTableDir }), bugs, url.searchParams, store); return; }
