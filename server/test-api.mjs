@@ -1,3 +1,4 @@
+import { planScope } from './test-release-scope.mjs';
 import { TestStoreError } from './test-store.mjs';
 import { CASE_IMPORT_BODY_LIMIT } from '../dist/testing/case-import-model.mjs';
 
@@ -61,6 +62,14 @@ export async function handleTestApi(req, res, pathname, getStore, loadDecisionTa
       send(201, getStore().newCase()); return;
     }
     if (pathname === '/api/testing/cases' && req.method === 'PUT') { const body = await readJson(req); send(200, getStore().save(body)); return; }
+    const scope = pathname.match(/^\/api\/testing\/plans\/TP-([1-9]\d{0,9})\/release-scope$/);
+    if (scope) {
+      res.setHeader('Cache-Control','no-store');
+      if (!['GET','PUT'].includes(req.method)) throw new TestStoreError(405,'invalid_request');
+      const body = req.method === 'PUT' ? await readJson(req, 1500000) : undefined;
+      send(200,planScope(getStore().db,Number(scope[1]),body));
+      return;
+    }
     if (pathname === '/api/testing/plans' && req.method === 'GET') {
       const data = getStore().loadPlans();
       bugs?.annotate(data.plans);
