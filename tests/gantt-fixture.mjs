@@ -156,7 +156,31 @@ export function ganttSnapshot(name = 'basic', progress = null, fetchedAt = '2026
   const sampleName = { diagnostics: 'basic', 'owner-gaps': 'overlap' }[name] ?? name;
   const input = ['search','search-unavailable','search-owner-refresh'].includes(name) ? searchPlanInput(name === 'search-unavailable') : ['phases','phase-review'].includes(name) ? phasePlanInput(name === 'phase-review') : isAudioPlan ? audioPlanInput(name === 'audio-plan-closed', crossRelease) : ['goals','dependencies','inherited'].includes(name) ? releaseGoalsInput(name === 'dependencies') : name === 'collapse' ? collapseInput() : name === 'points' ? pointInput() : structuredClone(samples[sampleName].input);
   if (closedDelivery) input.milestones[2].state = 'closed';
-  if (ruler) input.milestones.find(m => m.title === '音源納品').dueDate = null;
+  if (ruler) {
+    // Keep the last rows below the fold even in the compact view.
+    const release = input.milestones.find(m => m.title === '音源納品');
+    release.dueDate = null;
+    const source = input.issues.find(issue => issue.key.endsWith('/35'));
+    const delivery = input.issues.find(issue => issue.key.endsWith('/300'));
+    for (let i=0; i<32; i++) {
+      const row = structuredClone(source);
+      row.key = repositoryUrl+'/issues/'+(600+i);
+      row.title = '再生確認 '+(i+1);
+      // Leave space above and below the task that opens the dialog.
+      row.parent.value = i < 15 ? delivery.key : null;
+      if (row.parent.value) {
+        delivery.children.keys.push(row.key);
+        delivery.children.totalCount++;
+      }
+      row.planning.owner.value = '音響担当';
+      row.blockedBy.keys = [];
+      row.blockedBy.totalCount = 0;
+      row.planning.estimatePoints.value = 10;
+      input.issues.push(row);
+      release.tasks.keys.push(row.key);
+      release.tasks.totalCount++;
+    }
+  }
   const updatedAt = '2026-10-30T00:00:00Z';
   if (progress !== null) for(const i of input.issues) if(i.planning.workProgressPercent.value !== null) i.planning.workProgressPercent.value = progress;
   const toProject = i => {
