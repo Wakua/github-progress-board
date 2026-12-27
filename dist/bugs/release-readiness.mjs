@@ -1,3 +1,4 @@
+import {mountReleaseSchedule} from './release-schedule.mjs';
 import {statusNames} from './view.mjs';
 
 const endpoint='/api/testing/release-readiness';
@@ -193,11 +194,12 @@ export function mountReadiness(root,{openReport,getReports,refreshReports}) {
       node('span','合格 '+summary.passed+' / 必須 '+summary.required+'組'));
     if(summary.unknown)score.firstChild.append('（判定不明 '+summary.unknown+'組を含む）');
     if(partial)content.append(node('p','関連報告の取得が不完全です。','release-warning'));
-    if(!rows.length)return;
+    if(!rows.length){ mountReleaseSchedule(content,scope,new Map()); return; }
     const byId=new Map(getReports().map(r=>[r.id,r]));
     const list=node('ul');
     for(const unit of rows)list.append(unitRow(scope,unit,byId,partial));
     content.append(list);
+    mountReleaseSchedule(content,scope,byId);
     content.scrollTop=scroll;
     updatePaging();
   }

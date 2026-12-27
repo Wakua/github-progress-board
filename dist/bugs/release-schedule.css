@@ -1,0 +1,13 @@
+.schedule-heading { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; color:var(--muted); font-size:13px; }
+.schedule-report { display:grid; gap:2px; margin-bottom:4px; }
+#release-readiness button.schedule-edit { display:block; text-align:left; min-width:0; max-width:100%; color:var(--accent); padding:4px 6px; overflow-wrap:anywhere; }
+.schedule-dialog { width:min(25rem,92vw); border:1px solid var(--line); background:#1b2538; color:var(--ink); border-radius:10px; padding:1rem; overflow-wrap:anywhere; }
+.schedule-dialog::backdrop { background:#090f1ab8; }
+.schedule-dialog h3 { font-size:1rem; margin:0 0 .75rem; }
+.schedule-dialog form { display:grid; grid-template-columns:minmax(0,1fr); gap:.75rem; }
+.schedule-dialog form div { display:flex; justify-content:flex-end; gap:.5rem; }
+#release-readiness .schedule-dialog button { padding:.6rem 1rem; }
+.schedule-dialog label { font-size:.875rem; }
+.schedule-dialog input { display:block; width:100%; min-width:0; margin-top:4px; padding:.5rem; background:#111827; color:inherit; border:1px solid var(--line); border-radius:6px; }
+.schedule-dialog [role=alert] { margin:0; color:#ffce87; font-size:.875rem; }
+.schedule-dialog [role=alert]:empty { display:none; }

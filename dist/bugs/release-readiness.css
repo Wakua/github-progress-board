@@ -1,3 +1,4 @@
+@import './release-schedule.css';
 #release-readiness{padding:4px 10px 16px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-wrap:anywhere}
 .release-heading,.release-totals{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .release-heading h2{margin:0;padding:0;font-size:17px}
