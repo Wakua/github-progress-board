@@ -101,6 +101,20 @@ try {
   assert.equal(await page.locator('.release-unit [data-rank="A"]').count(),2);
   assert.equal(await page.locator('.release-unit [data-rank="B"]').count(),1);
   assert.deepEqual(await snapshot(),before);
+  await button.click();
+  // 確認の応答が遅れたときに一覧から呼ばれる、比較の無効化を直接実行する。
+  await page.evaluate(async()=>{
+    const {invalidateSchedule}=await import('./release-schedule.mjs');
+    invalidateSchedule(document.querySelector('#remaining-units'));
+  });
+  assert.equal(await result.count(),0);
+  await dialog.getByText(/一覧を再取得/).waitFor();
+  const cancel=dialog.getByRole('button',{name:'試算を取り消す'});
+  assert.ok(await cancel.isEnabled());
+  await cancel.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await button.isDisabled());
+  assert.deepEqual(await snapshot(),before);
   assert.deepEqual(writes,[]);
   assert.deepEqual(errors,[]);
   assert.deepEqual(external,[]);

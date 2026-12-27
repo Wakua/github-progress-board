@@ -42,7 +42,7 @@ async function request(scope,signal,change) {
     headers:{'X-Test-Client':'1',...(change && {'Content-Type':'application/json'})},
     body:change ? JSON.stringify(change) : undefined
   });
-  if (res.status===409) throw Error('予定か負荷が変わりました。入力内容を手元に書き留め、一覧を再取得してください。');
+  if (res.status===409) throw Object.assign(Error('予定か負荷が変わりました。入力内容を手元に書き留め、一覧を再取得してください。'),{conflict:true});
   if (res.status===400) throw Error('入力した名前とptを確認してください。');
   if (!res.ok) throw Error('負荷を確認できません。一覧を再取得してください。');
   const data = await res.json();
@@ -202,7 +202,7 @@ function edit(root,data,byId,save) {
   dialog.showModal();
 }
 
-export function mountReleaseLoad(header,scope,byId,signal) {
+export function mountReleaseLoad(header,scope,byId,signal,onConflict) {
   const button = action('担当別の負荷');
   const status = element('span');
   status.setAttribute('role','status');
@@ -211,25 +211,38 @@ export function mountReleaseLoad(header,scope,byId,signal) {
   trial.classList.add('scenario-open');
   trial.disabled = true;
   header.append(button,trial,status);
-  let serial = 0;
+  let serial = 0, invalidateTrial;
   return async items=>{
     const token = ++serial;
     const active = ()=>token===serial && !signal.aborted && header.isConnected;
     button.disabled = trial.disabled = true;
-    if (!items) { status.textContent = ''; return; }
+    if (!items) {
+      invalidateTrial?.();
+      invalidateTrial = null;
+      status.textContent = '';
+      return;
+    }
     status.textContent = '負荷を取得中…';
     function display(data,saved) {
       if (!active()) return;
       const expected = estimatedWork(items);
       if (data.publishAt !== items.find(item=>item.stage==='publish').at ||
           expected.length !== data.tasks.length || data.tasks.some((task,i)=>
-            task.key!==expected[i].key || task.revision!==expected[i].revision)) throw Error('予定が変わりました。再取得してください。');
+            task.key!==expected[i].key || task.revision!==expected[i].revision)) {
+        onConflict();
+        return;
+      }
       status.textContent = (saved?'保存済み · ':'')+summary(compareLoad(data.tasks,data.people,data.publishAt));
       button.disabled = false;
       trial.disabled = !data.tasks.length;
-      trial.onclick = ()=>openScenario(header,items,data,byId);
+      trial.onclick = ()=>{ invalidateTrial = openScenario(header,items,data,byId); };
       button.onclick = ()=>edit(header,data,byId,async change=>{
-        display(await request(scope,signal,change),true);
+        try {
+          display(await request(scope,signal,change),true);
+        } catch (error) {
+          if (active() && error.conflict) onConflict();
+          throw error;
+        }
       });
     }
     try { display(await request(scope,signal),false); }

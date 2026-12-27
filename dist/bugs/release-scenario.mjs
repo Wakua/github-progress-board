@@ -113,4 +113,11 @@ export function openScenario(root,items,data,byId) {
   show();
   dialog.showModal();
   target.focus();
+  // 根拠が変わった場合も、開いた画面から取り消して一覧へ戻れるようにする。
+  return ()=>{
+    if (!dialog.open) return;
+    notes.textContent = '報告か予定が変わりました。試算を取り消して一覧を再取得してください。';
+    dialog.replaceChildren(head,notes);
+    cancel.focus();
+  };
 }

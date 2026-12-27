@@ -112,7 +112,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
   root.prepend(header);
   const active = ()=>!signal.aborted && root.contains(header);
   const target = {...scope};
-  const refreshLoad = mountReleaseLoad(header,target,byId,signal);
+  const refreshLoad = mountReleaseLoad(header,target,byId,signal,()=>invalidateSchedule(root));
   let stale = false;
   mounted.set(root,{
     abort:()=>controller.abort(),
@@ -120,7 +120,7 @@ export async function mountReleaseSchedule(root,scope,byId,units) {
       stale = true;
       refreshLoad(null);
       clearDeadline(header);
-      for (const button of root.querySelectorAll('.schedule-edit, .schedule-heading button')) button.disabled = true;
+      for (const button of root.querySelectorAll('.schedule-edit, .schedule-heading > button')) button.disabled = true;
       message.textContent = '日程保留 · 一覧を再取得してください。';
     }
   });
