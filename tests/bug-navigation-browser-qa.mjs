@@ -32,6 +32,8 @@ try {
     await page.getByRole('checkbox',{name:'確認完了を除く',exact:true}).check();
     await page.getByRole('checkbox',{name:'確認完了を除く',exact:true}).press('Escape');
     await page.waitForFunction(()=>document.querySelector('#report-count').textContent==='17 / 19件');
+    assert.equal(await page.locator('#shortcuts [aria-pressed=true]').count(),0);
+    assert.equal(await page.locator('#shortcuts [data-status=""]').getAttribute('aria-pressed'),'false');
     const row=page.locator('.report-row').filter({hasText:'#101'});
     await row.scrollIntoViewIfNeeded();await row.focus();
     const start=await location();assert.ok(start.y>0,'一覧下部から開始する');
@@ -80,6 +82,14 @@ try {
       assert.ok(Math.abs(start.y-restored.y)<=1);assert.ok(Math.abs(start.boardX-restored.boardX)<=1);
       assert.equal(await focused(page.locator('.board-card.active')),true);
       positions.push({width,mode:'board',start,restored});
+      const decision=page.locator('.entry-sub [aria-controls=release-readiness]');
+      await decision.click();
+      await page.reload();
+      await page.locator('.board-card').first().waitFor({state:'attached'});
+      await page.locator('.entry-sub [aria-controls=inbox]').click();
+      const reopened=await location();
+      assert.ok(Math.abs(reopened.boardX-restored.boardX)<=1);
+      assert.ok(Math.abs(reopened.y-restored.y)<=1);
       await page.locator('#view-list').click();
       checks.push('幅'+width+'pxのかんばんで、元の札・ページ位置・横スクロール位置を復元');
     }

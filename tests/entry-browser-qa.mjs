@@ -97,7 +97,7 @@ try {
     assert.equal(await find('[data-gantt-filter=search]').inputValue(),'解錠');
     await click('#bug-reporting-link');
     await find('.report-row.active').waitFor();
-    assert.equal(await find('[data-status=received]').getAttribute('aria-current'),'page');
+    assert.equal(await find('[data-status=received]').getAttribute('aria-pressed'),'true');
     await click('[data-status=checking]');
     await find('.report-row').waitFor({state:'detached'});
     await click('[data-status=""]');

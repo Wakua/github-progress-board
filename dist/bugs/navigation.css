@@ -13,7 +13,7 @@ body main:has(#workspace){max-width:1150px;margin:auto;padding:22px 24px}
 #workspace #category-settings{font-size:13px;padding:6px 9px}
 #shortcuts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 #shortcuts button{background:transparent;border:1px solid #637a94;color:#dceafd;font-size:13px;padding:6px 12px;border-radius:18px}
-#shortcuts button[aria-current],#workspace .view-toggle button[aria-pressed=true]{background:#94e7db;border-color:#94e7db;color:#0b343c}
+#shortcuts button[aria-pressed=true],#workspace .view-toggle button[aria-pressed=true]{background:#94e7db;border-color:#94e7db;color:#0b343c}
 #workspace .filters{display:flex;align-items:flex-end;gap:12px;align-items:flex-end;flex-wrap:wrap;margin:12px 0 0;padding:0}
 #workspace .search{flex:1;min-width:0;font-size:13px}
 #workspace .search input{padding:8px 10px}
@@ -25,7 +25,7 @@ body main:has(#workspace){max-width:1150px;margin:auto;padding:22px 24px}
 #workspace [hidden]{display:none!important}
 #workspace .release-heading h2{padding:0}
 #workspace .list :focus-visible,.entry-sub button:focus-visible{outline:2px solid #75eadd;outline-offset:2px}
-#workspace :is(button,input,summary,a){scroll-margin-top:58px}
+#workspace :is(button,input,summary,a,select,#list-heading,.schedule-heading){scroll-margin-top:58px}
 input::placeholder{color:#b8c9da;opacity:1}
 @media(max-width:680px){
 body main:has(#workspace){padding:14px 12px}

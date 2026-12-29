@@ -134,9 +134,9 @@ function renderList() {
   const roles=roleMap(tagRoles.tags());
   const filters={main:filterPanel.values('main'),sub:filterPanel.values('sub'),state:filterPanel.values('registration'),status:filterPanel.values('status'),kind:filterPanel.values('kind'),decision:filterPanel.values('decision'),tags:filterPanel.values('tags'),found:searchIds,roles};
   for (const button of quickFilters) {
-    const active=filters.status.length===1 ? filters.status[0] : '';
-    if (button.dataset.status===(['received','checking'].includes(active)?active:'')) button.setAttribute('aria-current','page');
-    else button.removeAttribute('aria-current');
+    const status=button.dataset.status;
+    const active=status ? filters.status.length===1 && filters.status[0]===status : !filters.status.length;
+    button.setAttribute('aria-pressed',String(active));
   }
   if (quickFilters.length) $('#list-heading').textContent=filters.status.length===1 ? (statusNames[filters.status[0]]??'報告一覧') : '報告一覧';
   if (quickFilters.length) updateFilterButton();
@@ -288,7 +288,10 @@ function renderDetail(report,move,summaryOnly=false) {
   detailReport=summaryOnly?null:report;
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
-  if (move && quickFilters.length) $('#workspace>.heading .actions').append($('#refresh'));
+  if (move && quickFilters.length) {
+    const actions=$('#workspace>.heading .actions');
+    if ($('#refresh').parentElement!==actions) actions.append($('#refresh'));
+  }
   const back=element('button',showingRelease?'← 公開判断へ':'← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
   const totals=element('h3');
   const state=element('span',statusNames[report.status],'status workflow-'+report.status);
@@ -981,6 +984,17 @@ document.ondragover=document.ondrop=event=>{
 // 領域を離れる時は編集中の報告や未送信の添付を確認する。入力値は保存しない。
 let returnList=null, quickFilters=[];
 let showingRelease=false;
+// 非表示の一覧から横位置を読むと0になるため、切り替える前に控える。
+const positions={inbox:0, release:0, boardX:0};
+function recordPosition() {
+  const detail=$('#detail').classList.contains('mobile-open');
+  positions[showingRelease?'release':'inbox']=detail?listPosition.y:scrollY;
+  if (!showingRelease) positions.boardX=detail?listPosition.boardX:$('.board')?.scrollLeft??0;
+}
+function restorePosition() {
+  if (!showingRelease && $('.board')) $('.board').scrollLeft=positions.boardX;
+  scrollTo(0,positions[showingRelease?'release':'inbox']);
+}
 function updateFilterButton() {
   const count=Object.entries(filterPanel.snapshot()).filter(([key,values])=>
     values.length && !(key==='status' && values.length===1 && ['checking','received'].includes(values[0]))).length;
@@ -994,25 +1008,30 @@ function connectViews() {
   const inbox=$('#inbox'), release=$('#release-readiness');
   const listTab=$('.entry-sub [aria-controls="inbox"]');
   const releaseTab=$('.entry-sub [aria-controls="release-readiness"]');
-  const positions={inbox:0,release:0};
-  function switchPanel(next) {
+  function switchPanel(next,initial=false) {
     if ($('#detail').classList.contains('mobile-open')) closeReport();
     if (showingRelease===next) return;
     // 切替前に開いた報告の遅い応答で、移動先を覆わない。
     reportRequest++;
-    positions[showingRelease?'release':'inbox']=scrollY;
+    if (!initial) recordPosition();
     showingRelease=next;
     inbox.hidden=next;
     release.hidden=!next;
     (next?listTab:releaseTab).removeAttribute('aria-current');
     (next?releaseTab:listTab).setAttribute('aria-current','page');
     history.replaceState({...history.state,releaseView:next},'');
-    scrollTo(0,positions[next?'release':'inbox']);
+    if (!initial) {
+      (next?releaseTab:listTab).focus({preventScroll:true});
+      restorePosition();
+    }
   }
   listTab.onclick=()=>switchPanel(false);
   releaseTab.onclick=()=>switchPanel(true);
   listTab.disabled=releaseTab.disabled=false;
-  if (history.state?.releaseView) switchPanel(true);
+  positions.inbox=Number(returnList?.y)||0;
+  positions.boardX=Number(returnList?.x)||0;
+  positions.release=Number(returnList?.releaseY)||0;
+  if (history.state?.releaseView) switchPanel(true,true);
   $('.list-head').append($('#refresh'));
   $('#more').onclick=()=>{
     const groups=$('#filter-groups');
@@ -1040,10 +1059,11 @@ function unfinished() {
 }
 window.addEventListener('beforeunload',e=>{ if(unfinished()){e.preventDefault();e.returnValue='';} });
 window.addEventListener('pagehide',()=>{
-  if (actor && !returnList) remember('reports',{
+  if (!actor || returnList) return;
+  recordPosition();
+  remember('reports',{
     selected, filters:filterPanel.snapshot(), query:$('#search').value,
-    y:$('#detail').classList.contains('mobile-open')?listPosition.y:scrollY,
-    x:$('.board')?.scrollLeft,
+    y:positions.inbox, x:positions.boardX, releaseY:positions.release,
   });
 });
 connectViews();
@@ -1091,7 +1111,6 @@ try { showActor(await api('me'));
   catch(error){cancel();throw error;}
   if (position && !restore.signal.aborted) {
     cancel();
-    globalThis.scrollTo?.(0,Number(position.y)||0);
-    if ($('.board')) $('.board').scrollLeft=Number(position.x)||0;
+    restorePosition();
   }
 } catch(error) { notice(error.message,true); }

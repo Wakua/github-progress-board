@@ -84,16 +84,30 @@ try {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.equal(await region.locator('.release-unit').count(),120);
   assert.ok(await region.evaluate(el=>el.scrollHeight===el.clientHeight));
+  // 詳細から別の画面に切り替えたとき、非表示になった行へフォーカスを戻さない。
+  const focused=control=>control.evaluate(el=>document.activeElement===el);
+  await region.locator('[data-report-id]').first().click();
+  await page.locator('#detail .back').waitFor();
+  await inbox.press('Enter');
+  assert.ok(await focused(inbox));
+  await page.locator('#reports .report-row').first().click();
+  await page.locator('#detail .back').waitFor();
+  await decision.press('Enter');
+  assert.ok(await focused(decision));
+  const belowNav=el=>{
+    const rect=el.getBoundingClientRect();
+    return rect.top>=document.querySelector('.entry-sub').getBoundingClientRect().bottom-1 && rect.top<innerHeight;
+  };
   const last=region.locator('.release-unit').last();
   await last.getByRole('link').focus();
-  assert.ok(await last.evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  assert.ok(await last.evaluate(belowNav));
   await inbox.press('Enter');
   assert.equal(await inbox.getAttribute('aria-current'),'page');
   assert.equal(await page.locator('#list-heading').isVisible(),true);
   await decision.press('Enter');
-  assert.ok(await last.evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  assert.ok(await last.evaluate(belowNav));
   await page.getByRole('button',{name:'担当別の余力 ↓'}).click();
-  assert.ok(await page.locator('.schedule-heading').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
+  assert.ok(await page.locator('.schedule-heading').evaluate(belowNav));
 
   const open=async report=>{
     await region.locator('[data-report-id="'+report.id+'"]').first().click();
