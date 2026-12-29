@@ -95,7 +95,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
   function savePosition() {
     if (!direct || !controller || !currentCard) return;
     const key=currentCard.dataset.milestone, selection=selections.get((direct?'chart:':'list:')+projectId);
-    const {owner, query, priority, mode, phases, dark, relax, allLines}=selection.filters.get(key);
+    const {owner, query, priority, mode, phases, dark, relax, allLines, byOwner}=selection.filters.get(key);
     const fold=selection.folds.get(key);
     const {chart}=controller.capture();
     const position = {
@@ -105,7 +105,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       scale:selection.scales[key], x:chart.scroll, y:window.scrollY,
       parents:[...fold.parents], collapsed:fold.collapsed,
       summary:currentCard.querySelector('.count-head [aria-expanded]')?.ariaExpanded==='true',
-      filters:{owner,query,priority,mode,phases:[...phases],dark,relax,allLines},
+      filters:{owner,query,priority,mode,phases:[...phases],dark,relax,allLines,byOwner},
     };
     const storageKey = 'gantt.'+projectId;
     // 仮表示中の絞り込みも復元できるように、前回選んだリリースとは分けておく。
@@ -128,7 +128,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     }
     visibleStatus = null;
     let saved = direct ? recall('gantt.'+projectId) : null;
-    const hasManual = Boolean(manual?.data.tasks.length);
+    const hasManual = Boolean(manual?.data.tasks.length || manual?.data.milestones?.length);
     if (direct) {
       selection.overview = false;
       const open = githubPlan(snapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
@@ -309,7 +309,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
           query:typeof f.query==='string'?f.query:'', owner:f.owner===null || typeof f.owner==='string'?f.owner:undefined,
           priority:typeof f.priority==='string'?f.priority:undefined,
           mode:['risk','test','route'].includes(f.mode)?f.mode:'all', phases:new Set(f.phases),
-          dark:!!f.dark, relax:!!f.relax, allLines:!!f.allLines,
+          byOwner:!!f.byOwner, dark:!!f.dark, relax:!!f.relax, allLines:!!f.allLines,
         });
         fold.parents=new Set(saved.parents.filter(key=>fold.known.has(key)));
         fold.collapsed=!!saved.collapsed;
@@ -325,6 +325,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       selection.showAll = false;
     }
     const chartOptions = {
+      editMilestones: Boolean(milestone.manual), editTeam: manual?.editTeam,
       publication: overview || milestone.manual ? undefined : publicationDates(publicationByRelease.get(selected.url)),
       arrowId:'gantt-arrow-'+(overview ? 'plan' : selected?.number ?? manualKey), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
       scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },

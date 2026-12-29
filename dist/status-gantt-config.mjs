@@ -1,3 +1,4 @@
+import { statusKey } from './github-status.mjs';
 import { repositoryKey } from './github-snapshot.mjs';
 
 export const MAX_STATUS_GANTT_BYTES = 128 * 1024;
@@ -46,8 +47,8 @@ export function validateStatusGanttConfig(config, repositories) {
       new Set(names).size === names.length, key);
     names.forEach(name => checkName(name, key));
   }
-  const active = new Set(config.activeStatuses);
-  requireSetting(!config.reviewStatuses.some(name => active.has(name)), '作業中と確認待ちの重複');
+  const active = new Set(config.activeStatuses.map(statusKey));
+  requireSetting(!config.reviewStatuses.some(name => active.has(statusKey(name))), '作業中と確認待ちの重複');
   requireSetting(Array.isArray(config.rows) && config.rows.length, 'rows');
   for (const row of config.rows) {
     checkObject(row, ['milestoneUrl', 'projectUrl', 'testIssueUrls'], 'rowsの内容');

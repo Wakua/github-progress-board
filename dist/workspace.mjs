@@ -1,4 +1,6 @@
-import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo } from './engine.mjs';
+import { assignmentStamp, validateAvailability } from './manual-availability.mjs';
+import { validateOutcomes } from './manual-outcome.mjs';
+import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo, validateManualEstimate } from './engine.mjs';
 import { validateSnapshot, attachSnapshot, repositoryKey, isApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { isNextActions, isNextActionId, isIssueNumber, MAX_NEXT_ACTIONS } from './next-action.mjs';
 
@@ -61,7 +63,7 @@ export function issueIdentity(project, issue) {
   return { projectId: project.id, repositoryUrl: project.repositoryUrl, entityId: issue.id, issueNumber: issue.issueNumber };
 }
 
-function validateProject(project) {
+function validateProject(project, reading) {
   if (!object(project)) fail('プロジェクトを確認してください。');
   id(project.id); text(project.name, 'プロジェクト名', true, 100);
   if (normalizeRepositoryUrl(project.repositoryUrl) !== project.repositoryUrl) fail('repository URLを確認してください。');
@@ -72,12 +74,21 @@ function validateProject(project) {
   if (!object(data) || data.project !== project.name) fail('プロジェクトのデータを確認してください。');
   for (const key of ['goals', 'parentIssues', 'tasks', 'iterations', 'decisions', 'history', 'order']) array(data[key], key);
   const issues = [...data.goals, ...data.parentIssues, ...data.tasks];
-  const entities = [...issues, ...data.iterations, ...data.decisions];
+  const milestones = data.milestones === undefined ? [] : data.milestones;
+  array(milestones, '中間マイルストーン');
+  const entities = [...issues, ...data.iterations, ...data.decisions, ...milestones];
   for (const entity of entities) {
     if (!object(entity) || entity.projectId !== project.id) fail('別プロジェクトのデータが混入しています。');
     id(entity.id); text(entity.title, '名前', true);
   }
   unique(entities.map(entity => entity.id), 'プロジェクト内のID');
+  for (const mark of milestones) {
+    text(mark.title, '中間マイルストーン名', true, 100);
+    if (!data.goals.some(goal => goal.id === mark.goalId)) fail('このプロジェクトの目標を選んでください。');
+    if (typeof mark.date !== 'string' || mark.date.startsWith('0000') || !iterationTiming({startDate:mark.date, durationDays:1}).endDate) {
+      fail('中間マイルストーンの日付を確認してください。');
+    }
+  }
   for (const issue of issues) issueNumber(issue.issueNumber);
   unique(issues.filter(issue => issue.issueNumber !== null).map(issue => issue.issueNumber), 'プロジェクト内のIssue番号');
   for (const parent of [...data.goals, ...data.parentIssues]) {
@@ -98,7 +109,7 @@ function validateProject(project) {
     if (!['unknown', 'todo', 'active', 'review', 'done'].includes(task.status)) fail('作業の状態を確認してください。');
     for (const key of ['group', 'waitReason', 'evidence']) text(task[key], key);
     if (task.owner !== null) text(task.owner, '担当者', false, 60);
-    if (task.estimatePoints !== null && (!Number.isFinite(task.estimatePoints) || task.estimatePoints <= 0)) fail('Estimateを確認してください。');
+    validateManualEstimate(task.estimatePoints);
     if (task.estimateProvenance?.source === 'prepared-estimates-2026-10-04-v1') {
       const p = task.estimateProvenance;
       if (!object(p) || p.source !== 'prepared-estimates-2026-10-04-v1' || p.kind !== 'provisional' || p.points !== task.estimatePoints || !Number.isFinite(p.points) || p.points <= 0 || typeof p.retrospective !== 'boolean' || !Array.isArray(p.range) || p.range.length !== 2 || p.range.some(n => !Number.isFinite(n) || n <= 0) || p.range[0] > p.points || p.range[1] < p.points || !Number.isFinite(Date.parse(p.scopeAt)) || !Number.isFinite(Date.parse(p.recordedAt))) fail('仮見積の注記を確認してください。');
@@ -116,6 +127,8 @@ function validateProject(project) {
     if (task.status === 'done' && (!task.criteria.length || task.criteria.some(criterion => !criterion.checked))) fail('完了の根拠となる条件を確認してください。');
     if (task.decisionId !== undefined && !data.decisions.some(decision => decision.id === task.decisionId && decision.taskId === task.id)) fail('判断待ちを確認してください。');
   }
+  validateAvailability(data, reading);
+  validateOutcomes(data);
   const visiting = new Set(), visited = new Set();
   const visit = taskId => {
     if (visiting.has(taskId)) fail('依存関係が循環しています。');
@@ -141,11 +154,15 @@ function validateProject(project) {
 }
 
 export function validateWorkspace(workspace) {
+  return checkWorkspace(workspace, false);
+}
+
+function checkWorkspace(workspace, reading) {
   // Imported JSON must remain data when later copied into a mutable draft.
   validateObjectKeys(workspace);
   if (!object(workspace) || workspace.schemaVersion !== SCHEMA_VERSION) fail('保存データのバージョンが未対応です。元データを保持しました。');
   array(workspace.projects, 'プロジェクト一覧'); nullableId(workspace.selectedProjectId);
-  workspace.projects.forEach(validateProject); unique(workspace.projects.map(project => project.id), 'プロジェクトID');
+  workspace.projects.forEach(project=>validateProject(project, reading)); unique(workspace.projects.map(project => project.id), 'プロジェクトID');
   if (workspace.selectedProjectId !== null) findProject(workspace, workspace.selectedProjectId);
   return workspace;
 }
@@ -219,7 +236,13 @@ export function importSnapshots(workspace, snapshots, targets, makeId = () => cr
 
 export function updateProject(workspace, projectId, action) {
   const project = findProject(workspace, projectId);
+  const prior = new Map(project.data.activities?.map(a=>[a,assignmentStamp(project.data,a.owner)]));
   action(project.data);
+  if (prior.size && project.data.activities) {
+    project.data.activities = project.data.activities.filter(a =>
+      !prior.has(a) || prior.get(a) === assignmentStamp(project.data,a.owner));
+    if (!project.data.activities.length) delete project.data.activities;
+  }
   // Existing engine writes local history; stamp it at the workspace boundary.
   for (const entry of project.data.history) if (entry.projectId === undefined) entry.projectId = projectId;
 }
@@ -230,13 +253,31 @@ export function addGoal(data, projectId, { title, issueNumber: number = null }, 
   data.goals.push(goal); return goal;
 }
 
-export function addTask(data, projectId, { title, goalId, issueNumber: number = null, status = 'unknown', criteria = [] }, makeId = () => crypto.randomUUID()) {
+// Milestones belong to a goal, independently of work estimates and iteration dates.
+export function saveMilestone(data, projectId, input) {
+  const marks = data.milestones ??= [];
+  const mark = input.id === undefined
+    ? { id:crypto.randomUUID(), projectId }
+    : marks.find(item => item.id === input.id && item.projectId === projectId);
+  if (!mark) fail('このプロジェクトの中間マイルストーンを選んでください。');
+  if ('title' in input) {
+    text(input.title, '中間マイルストーン名', true, 100);
+    mark.title = input.title.trim();
+  }
+  if ('goalId' in input) mark.goalId = input.goalId;
+  if ('date' in input) mark.date = input.date;
+  if (input.id === undefined) marks.push(mark);
+  return mark.id;
+}
+
+export function addTask(data, projectId, { title, goalId, issueNumber: number = null, status = 'unknown', criteria = [], estimatePoints = null }, makeId = () => crypto.randomUUID()) {
   text(title, '作業名', true); issueNumber(number);
+  validateManualEstimate(estimatePoints);
   if (!data.goals.some(goal => goal.id === goalId)) fail('このプロジェクトの目標を選んでください。');
   if (!['unknown', 'todo'].includes(status)) fail('登録時の状態を確認してください。');
   const task = { id: makeId(), projectId, title: title.trim(), goalId, parentId: goalId, issueNumber: number, status,
     group: '', deps: [], criteria: criteria.map(value => ({ text: value.trim(), checked: false })),
-    evidence: '', waitReason: '', owner: null, estimatePoints: null, iterationId: null };
+    evidence: '', waitReason: '', owner: null, estimatePoints, iterationId: null };
   data.tasks.push(task); data.order.push(task.id); return task;
 }
 
@@ -259,7 +300,7 @@ export function addDecision(data, projectId, taskId, { title, options, evidence 
   if (choices.length < 2) fail('選択肢を2件以上入力してください。');
   unique(choices, '選択肢');
   if (decider !== null) text(decider, '判断する人', false, 60);
-  if (estimatePoints !== null && (!Number.isFinite(estimatePoints) || estimatePoints <= 0)) fail('Estimateは0より大きい数値で入力してください。');
+  validateManualEstimate(estimatePoints);
   const decisionTask = { id: makeId(), projectId, title: title.trim(), goalId: task.goalId, parentId: task.parentId, issueNumber: null, status: 'todo',
     group: task.group, deps: [], criteria: [{ text: '採用する内容と理由を記録する', checked: false }], evidence: '', waitReason: '',
     owner: decider?.trim() || null, estimatePoints, iterationId: task.iterationId };
@@ -289,8 +330,8 @@ export function createWorkspaceStore(storage) {
   try {
     lastRaw = storage.getItem(STORAGE_KEY);
     const backupRaw = storage.getItem(BACKUP_KEY);
-    if (backupRaw !== null) { try { backup = validateWorkspace(JSON.parse(backupRaw)); } catch { /* never trust an invalid backup */ } }
-    if (lastRaw !== null) workspace = validateWorkspace(JSON.parse(lastRaw));
+    if (backupRaw !== null) { try { backup = checkWorkspace(JSON.parse(backupRaw), true); } catch { /* never trust an invalid backup */ } }
+    if (lastRaw !== null) workspace = checkWorkspace(JSON.parse(lastRaw), true);
     else if (backupRaw !== null) fail('保存データが見つかりません。バックアップを確認してください。');
   } catch (error) {
     readOnly = true;

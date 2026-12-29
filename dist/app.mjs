@@ -1,11 +1,13 @@
+import { addOutcome, countedPoints, outcomeOwners, placeTask } from './manual-outcome.mjs';
 import { startManualSession } from './manual-session.mjs';
 import { savePeriod } from './manual-period.mjs';
 import { githubPlan, snapshotItemTitle } from './github-planning.mjs';
 import { renderGithubWork, githubNextActionText, githubOwners, renderGithubPeriods, githubItemPlanning, githubGoalTree, githubAttentionItems, githubMineItems, githubUrgentSummary, NEXT_ACTION_ASSIGNED } from './github-planning-view.mjs';
+import { availability, activityNames, assignmentWarnings, participants, recordActivity, setCoOwners } from './manual-availability.mjs';
 import { createReleaseGantt } from './release-gantt.mjs';
 import { attentionPanelMarkup, attentionCount, attentionReasons, manualEndedOn, MINE_GROUPS } from './attention.mjs';
 import { findTask, findGoal, findParentIssue, issueChildren, issuePath, issueProgress, iterationTiming, taskTiming, periodGoalDeadline, currentIterations, iterationWork, groupTasksByGoal, iterationWorkload, workloadForTasks, taskOwner, setOwner, overdueTasks, setIteration, blockers, blockingTasks, statusLabel, orderedTasks, goalProgress, criteriaProgress, nextWork, descendants, directSuccessors, transition, setCriterion, setWait, setEstimate, reorder, resolveDecision, myWork, todayInTokyo } from './engine.mjs';
-import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, projectsForRepository, sharedApprovalSetting, setNextAction } from './workspace.mjs';
+import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, saveMilestone, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, projectsForRepository, sharedApprovalSetting, setNextAction } from './workspace.mjs';
 import { MAX_IMPORT_BYTES, parseSnapshotImport, repositoryKey, snapshotAge, githubStateLabel, approvalQueue, approvalState, projectApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { createLocalGithubClient, applyRefreshedSnapshot, getStatusGanttConfig, localRepositoryKey, isLocalRuntime, REFRESH_INTERVAL_MS } from './local-github.mjs';
 import { createCloudWorkspaceStore, MAX_CLOUD_BYTES } from './cloud-workspace.mjs';
@@ -20,7 +22,7 @@ const store = cloudMode ? createCloudWorkspaceStore(window.fetch.bind(window), {
 let workspace, state, viewProjectId, manualSession;
 let busy = false;
 const exclusive = action => navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : Promise.resolve().then(action);
-const editingActions = new Set(['connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
+const editingActions = new Set(['activity','milestone','add-outcome','place-task','connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
 const expandedIterations = new Map();
 const collapsedPeriodGoals = new Set();
 let panel = null;
@@ -62,11 +64,11 @@ const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', 
 const badge = task => `<span class="badge ${task.status === 'todo' && blockers(state, task).length ? 'blocked' : task.status}">${task.status === 'todo' && blockers(state, task).length ? '着手待ち' : statusLabel(task.status)}</span>`;
 const button = (label, action, id = '', primary = false, disabled = false) => `<button type="button" class="button ${primary ? 'primary' : 'secondary'}" data-action="${action}" data-id="${escape(id)}" ${disabled ? 'disabled' : ''}>${escape(label)}</button>`;
 const issueReference = issue => issue.issueNumber ? `${findProject(workspace, workspace.selectedProjectId).repositoryUrl?.replace('https://github.com/', '') || 'repository未登録'} #${issue.issueNumber}` : 'Issue未登録';
-const parentIssueBadge = issue => `<span class="badge ${issue.issueState === 'closed' ? 'done' : issue.issueState === 'open' ? 'todo' : 'unknown'}">${issue.issueState === 'closed' ? 'Closed' : issue.issueState === 'open' ? 'Open' : 'Issue未確認'}</span>`;
+const parentIssueBadge = issue => issue.outcome ? '' : `<span class="badge ${issue.issueState === 'closed' ? 'done' : issue.issueState === 'open' ? 'todo' : 'unknown'}">${issue.issueState === 'closed' ? 'Closed' : issue.issueState === 'open' ? 'Open' : 'Issue未確認'}</span>`;
 function issueBreadcrumbs(id) {
   const path = issuePath(state, id);
   return `<nav class="issue-breadcrumbs" aria-label="親子Issueの階層">${path.map((issue, index) => {
-    const label = `${issueReference(issue)} ${issue.title}`.trim();
+    const label = `${issue.outcome ? "成果" : issueReference(issue)} ${issue.title}`.trim();
     return `${index ? '<span class="breadcrumb-arrow" aria-hidden="true">›</span>' : ''}${index === path.length - 1 ? `<span aria-current="page">${escape(label)}</span>` : `<button class="text-button" data-action="${index === 0 ? 'overview' : 'issue'}" data-id="${escape(issue.id)}">${escape(label)}</button>`}`;
   }).join('')}</nav>`;
 }
@@ -95,9 +97,80 @@ function taskDeadline(task, compact = false) {
   return `<span class="task-deadline ${overdue ? 'overdue' : timing.phase === 'unknown' || timing.phase === 'unassigned' ? 'unknown' : ''}" title="${escape(deadlineText(task))}">${escape(deadlineText(task, compact))}</span>`;
 }
 function iterationAssignment(task) {
-  return `<section class="detail-section"><h3>イテレーションの割当</h3><div class="iteration-assignment"><label class="field">作業のイテレーション<select id="task-iteration" aria-label="作業のイテレーション"><option value="">未割当</option>${state.iterations.map(i => `<option value="${escape(i.id)}" ${task.iterationId === i.id ? 'selected' : ''}>${escape(iterationLabel(i))}</option>`).join('')}</select></label>${button('割当を更新', 'assign-iteration', task.id)}</div>${cloudMode ? '' : button('期間を作成して割り当てる', 'period-task', task.id)}<p class="estimate-caption">割り当てた期間の終了日を、この作業の期限として表示します。変更は${cloudMode ? 'クラウド' : 'このブラウザ'}に保存します。</p></section>`;
+  return `<section class="detail-section"><h3>イテレーションの割当</h3><div class="iteration-assignment"><label class="field">作業のイテレーション<select id="task-iteration" aria-label="作業のイテレーション"><option value="">未割当</option>${state.iterations.map(i => `<option value="${escape(i.id)}" ${task.iterationId === i.id ? 'selected' : ''}>${escape(iterationLabel(i))}</option>`).join('')}</select></label>${button('割当を更新', 'assign-iteration', task.id)}</div>${cloudMode ? '' : '<p id="period-warning" role="status" class="assignment-warning"></p>'}${cloudMode ? '' : button('期間を作成して割り当てる', 'period-task', task.id)}<p class="estimate-caption">割り当てた期間の終了日を、この作業の期限として表示します。変更は${cloudMode ? 'クラウド' : 'このブラウザ'}に保存します。</p></section>`;
+}
+function parentChoices(selected, includeOutcomes = true) {
+  const option = (id,title) => `<option value="${escape(id)}"${selected === id ? ' selected' : ''}>${escape(title)}</option>`;
+  return state.goals.map(goal => {
+    const outcomes = state.parentIssues.filter(p => p.goalId === goal.id && (p.outcome || p.id === selected));
+    if (!includeOutcomes || !outcomes.length) return option(goal.id,goal.title);
+    return `<optgroup label="${escape(goal.title)}">${option(goal.id,goal.title + '（直下）')}${outcomes.map(p => option(p.id,goal.title + ' › ' + p.title)).join('')}</optgroup>`;
+  }).join('');
+}
+function ownerTotals(outcome) {
+  if (!outcome?.outcome) return '';
+  const points = value => value == null ? '不明' : formatEstimate(value);
+  return outcomeOwners(state,outcome.id).map(account => {
+    const {owner, totalPoints, budgetId, budgetPoints, detailPoints, unallocatedPoints, excessPoints} = account;
+    const breakdown = budgetId ? `<br>見積枠 ${formatEstimate(budgetPoints)} · 明細 ${points(detailPoints)} · 未分解 ${points(unallocatedPoints)}${excessPoints ? ' · <strong>超過 ' + points(excessPoints) + '</strong>' : ''}` : '';
+    return `<p class="estimate-caption"><strong>${escape(owner || '未担当')} 合計 ${points(totalPoints)}</strong>${breakdown}</p>`;
+  }).join('');
+}
+function taskPlacement(task) {
+  if (cloudMode) return '';
+  const current = state.parentIssues.find(p => p.id === task.parentId);
+  if (state.goals.length === 1 && !state.parentIssues.some(p=>p.outcome) && !current) return '';
+  return `<section class="detail-section">
+    <label class="field">目標・成果<select id="task-parent">${parentChoices(task.parentId)}</select></label>
+    <div class="iteration-assignment">
+      <label class="field">見積の扱い<select id="task-estimate-role">
+        <option value="">独立して加算</option>
+        <option value="budget"${task.estimateRole === 'budget' ? ' selected' : ''}>見積枠</option>
+        <option value="detail"${task.estimateRole === 'detail' ? ' selected' : ''}>同じ担当の見積枠に含める</option>
+      </select></label>
+      ${button('所属を更新','place-task',task.id)}
+    </div>
+    ${ownerTotals(current)}
+  </section>`;
+}
+function taskEstimate(task) {
+  if (task.estimateRole === 'budget') {
+    const points = countedPoints(state,task);
+    return '未分解 ' + (points === null ? '不明' : formatEstimate(points));
+  }
+  return formatEstimate(task.estimatePoints) + (task.estimateRole === 'detail' ? '（枠内）' : '');
+}
+function coOwnerInput() {
+  return $('#task-co-owners').value.split(/\n/).map(s=>s.trim()).filter(Boolean);
+}
+function previewTeam(task) {
+  const preview = {...task, owner:$('#task-owner').value.trim() || null, coOwners:coOwnerInput()};
+  const render = (target, candidate) => {
+    const data = {...state,tasks:state.tasks.map(t=>t===task ? candidate : t)};
+    const team = participants(candidate);
+    const messages = assignmentWarnings(data).flatMap(w=>{
+      if (!team.includes(w.owner)) return [];
+      if (w.reason==='undated') return [w.owner+'　期間未設定のため重複未確認（'+findTask(data,w.taskIds[0]).title+'）'];
+      if (!w.taskIds.includes(task.id)) return [];
+      const other = findTask(data,w.taskIds.find(k=>k!==task.id));
+      return [w.owner+'　'+other.title+' と重複（'+w.start+' ～ '+w.end+'）'];
+    });
+    target.textContent = [...new Set(messages)].join('\n');
+    target.hidden = !messages.length;
+  };
+  render($('#team-warning'),preview);
+  if ($('#period-warning')) render($('#period-warning'),{...task,iterationId:$('#task-iteration').value || null});
 }
 function ownerAssignment(task) {
+  if (!cloudMode) {
+    const owners = [...new Set(state.tasks.flatMap(participants))];
+    return `<section class="detail-section"><h3>担当者</h3>
+      <label class="field">主担当（見積の集計先）<input id="task-owner" list="owner-options" maxlength="60" value="${escape(taskOwner(task) || '')}" placeholder="未担当"></label>
+      <datalist id="owner-options">${owners.map(name=>'<option value="'+escape(name)+'"></option>').join('')}</datalist>
+      <label class="field">共同担当（1行に1人）<textarea id="task-co-owners" rows="2">${escape((task.coOwners ?? []).join('\n'))}</textarea></label>
+      <p id="team-warning" role="status" class="assignment-warning"></p>
+      ${button('担当を更新','assign-owner',task.id)}</section>`;
+  }
   const owners = [...new Set(state.tasks.map(taskOwner).filter(Boolean))];
   return `<section class="detail-section"><h3>担当者</h3><div class="iteration-assignment"><label class="field">担当者名<input id="task-owner" list="owner-options" maxlength="60" value="${escape(taskOwner(task) || '')}" placeholder="未担当"><datalist id="owner-options">${owners.map(owner => `<option value="${escape(owner)}"></option>`).join('')}</datalist></label>${button('担当を更新', 'assign-owner', task.id)}</div><p class="estimate-caption">空欄で更新すると未担当になります。</p></section>`;
 }
@@ -108,8 +181,13 @@ function estimateRationale(task) {
   const p = task.estimateProvenance;
   return `<details class="panel-note"><summary>${p.retrospective ? '事後の仮見積' : '仮見積'}の根拠・目安 ${p.range[0]}–${p.range[1]}pt</summary><p>${escape(p.rationale)}</p><p>登録範囲からの低確度な計画値です。実績時間ではありません。1日＝1ポイント。登録後に見積値を変更すると、この仮見積の注記は解除されます。</p></details>`;
 }
+function uncalculatedEstimate(progress) {
+  if (!progress.total) return '作業未登録';
+  if (progress.missingEstimates) return `Estimate未入力 ${progress.missingEstimates}件`;
+  return `完了 ${progress.complete}/${progress.total}件`;
+}
 function goalProgressMetric(progress, label = '', compact = false, provisional = false) {
-  const note = !progress.total ? '作業未登録' : progress.missingEstimates ? `Estimate未入力 ${progress.missingEstimates}件` : compact ? '' : `完了分 ${formatEstimate(progress.completePoints)}<small>合計 ${formatEstimate(progress.totalPoints)}</small>`;
+  const note = progress.percent === null ? uncalculatedEstimate(progress) : compact ? '' : `完了分 ${formatEstimate(progress.completePoints)}<small>合計 ${formatEstimate(progress.totalPoints)}</small>`;
   return `<div class="goal-progress-metric"><strong>${label ? `<small class="progress-scope">${escape(label)}</small>` : ''}${progress.percent === null ? '—' : `${progress.percent}%${provisional ? '<small>暫定</small>' : ''}`}</strong>${note ? `<span>${note}</span>` : ''}</div>`;
 }
 function taskProgressSummary(task) {
@@ -137,7 +215,7 @@ function blockerCardRow(row, goalId, all = false, compact = false) {
   return `<li><button class="blocking-link" data-action="blocker" data-id="${escape(row.id)}" data-goal-id="${escape(goalId)}"><span class="blocking-name"><span>${escape(row.task?.title || `未確認の前提（${row.id}）`)}</span><small>${blockingLabel(row)}</small></span>${compact ? '' : `<span class="blocking-impact">${impact}</span>`}</button></li>`;
 }
 function listProgress(goal, progress, provisional = false) {
-  if (progress.percent === null) return `<div class="list-progress"><strong>—</strong><small>${progress.total ? `Estimate未入力 ${progress.missingEstimates}件` : '作業未登録'}</small></div>`;
+  if (progress.percent === null) return `<div class="list-progress"><strong>—</strong><small>${uncalculatedEstimate(progress)}</small></div>`;
   return `<div class="list-progress"><strong>${progress.percent}%${provisional ? '<small>暫定</small>' : ''}</strong><div class="list-progress-track" role="progressbar" aria-label="${escape(goal.title)}の完了率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.percent}" aria-valuetext="${progress.percent}%、Estimate ${formatEstimate(progress.completePoints)} / ${formatEstimate(progress.totalPoints)}"><span style="width:${progress.percent}%" aria-hidden="true"></span></div></div>`;
 }
 function scopeSummary(tasks) {
@@ -169,7 +247,7 @@ function iterationRows(tasks) {
   return `<table class="period-tasks"><thead><tr><th scope="col">作業</th><th scope="col" class="period-task-owner">担当</th><th scope="col" class="period-task-state">状態</th><th scope="col" class="period-task-points">Estimate</th><th scope="col" class="period-task-blocker">待ちの理由</th></tr></thead><tbody>${tasks.map(task => {
     const overdue = task.status !== 'done' && taskTiming(state, task).phase === 'past';
     const block = taskBlocker(task);
-    return `<tr data-period-task="${escape(task.id)}" class="${task.status === 'done' ? 'period-task-done' : ''}"><td class="period-task-name"><button class="issue-name" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button><div class="period-task-criteria">${taskProgressSummary(task)}</div><small class="period-mobile-owner">${escape(taskOwner(task) || '未担当')}</small>${overdue ? '<span class="period-task-overdue">期限超過</span>' : ''}${task.status !== 'done' && blockers(state, task).length ? `<div class="period-mobile-blocker">${block}</div>` : ''}</td><td class="period-task-owner">${escape(taskOwner(task) || '未担当')}</td><td class="period-task-state">${task.status === "todo" && !blockers(state, task).length ? '<span class="badge ready">着手可能</span>' : badge(task)}</td><td class="period-task-points">${formatEstimate(task.estimatePoints)}${estimateTag(task)}</td><td class="period-task-blocker">${block}</td></tr>`;
+    return `<tr data-period-task="${escape(task.id)}" class="${task.status === 'done' ? 'period-task-done' : ''}"><td class="period-task-name"><button class="issue-name" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button><div class="period-task-criteria">${taskProgressSummary(task)}</div><small class="period-mobile-owner">${escape(taskOwner(task) || '未担当')}</small>${overdue ? '<span class="period-task-overdue">期限超過</span>' : ''}${task.status !== 'done' && blockers(state, task).length ? `<div class="period-mobile-blocker">${block}</div>` : ''}</td><td class="period-task-owner">${escape(taskOwner(task) || '未担当')}</td><td class="period-task-state">${task.status === "todo" && !blockers(state, task).length ? '<span class="badge ready">着手可能</span>' : badge(task)}</td><td class="period-task-points">${taskEstimate(task)}${estimateTag(task)}</td><td class="period-task-blocker">${block}</td></tr>`;
   }).join('')}</tbody></table>`;
 }
 function iterationGoalGroups(tasks, scope, iterationId) {
@@ -183,7 +261,12 @@ function iterationGoalGroups(tasks, scope, iterationId) {
 }
 function iterationPhase(timing, work) {
   if (timing.phase === 'active') return `<span class="period-phase active">進行中</span><small>${timing.daysLeft === 0 ? '今日まで' : `あと${timing.daysLeft}日`}</small>`;
-  if (timing.phase === 'past') return `<span class="period-phase past">終了</span><small class="${work.remainingTasks.length ? 'period-overdue' : ''}">${work.remainingTasks.length ? `未完了 ${work.remainingTasks.length}件` : work.tasks.length ? '完了' : '作業未登録'}</small>`;
+  if (timing.phase === 'past') {
+    const pending = work.remainingTasks.length;
+    const status = pending ? `<small class="period-overdue">未完了 ${pending}件</small>` : '';
+    const unallocated = work.unallocatedCount ? `<small>未分解 ${work.unallocatedCount}件</small>` : '';
+    return `<span class="period-phase past">終了</span>${status || unallocated ? status + unallocated : `<small>${work.tasks.length ? '完了' : '作業未登録'}</small>`}`;
+  }
   if (timing.phase === 'upcoming') return `<span class="period-phase upcoming">予定</span><small>${shortDate(timing.startDate)}開始</small>`;
   return '<span class="period-phase unknown">日付未確認</span>';
 }
@@ -265,17 +348,17 @@ function renderSnapshotImport() {
 }
 function ownerFilter(project) {
   const value = ownerFilters.get(project.id) ?? { all: true };
-  const owners = new Set(project.data.tasks.filter(t => t.status !== 'done').map(taskOwner));
+  const owners = new Set(project.data.tasks.filter(t => t.status !== 'done').flatMap(t=>[taskOwner(t),...(t.coOwners??[])]));
   return value.all === true || owners.has(value.owner) ? value : { all: true };
 }
 function myWorkRow({ task, reasons }, section) {
-  const owner = taskOwner(task);
+  const owner = participants(task).join('・');
   const reasonList = reasons.length ? `<ul class="my-work-reasons">${(section === 'waiting' ? reasons.slice(0, 1) : reasons).map(reason => `<li>${escape(reason)}</li>`).join('')}${section === 'waiting' && reasons.length > 1 ? `<li class="my-work-more">ほか${reasons.length - 1}件</li>` : ''}</ul>` : '';
   return `<li class="my-work-row" data-my-work-task="${escape(task.id)}"><div class="my-work-main"><button class="issue-name" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button>${reasonList}</div><div class="my-work-meta"><span class="my-work-owner ${owner ? '' : 'missing'}">${escape(owner || '未担当')}</span>${section === 'action' ? `<span class="badge ${task.status}">${statusLabel(task.status)}</span>` : ''}${taskDeadline(task, true)}</div></li>`;
 }
 function renderManualMyWork(project) {
   const filter = ownerFilter(project);
-  const owners = [...new Set(orderedTasks(state).filter(t => t.status !== 'done').map(taskOwner))];
+  const owners = [...new Set(orderedTasks(state).filter(t => t.status !== 'done').flatMap(t=>[taskOwner(t),...(t.coOwners??[])]))];
   const named = owners.filter(Boolean).sort((a, b) => a.localeCompare(b, 'ja'));
   const choices = [[{ all: true }, '全員'], ...named.map(owner => [{ owner }, owner]), ...(owners.includes(null) ? [[{ owner: null }, '未担当']] : [])];
   const work = myWork(state, filter.all === true ? undefined : filter.owner);
@@ -345,7 +428,7 @@ function attentionView(project) {
       mine: me ? githubMineItems(snapshot, me, today) : [], items: githubAttentionItems(snapshot, today) || [] } };
   }
   if (snapshot || localRepositoryKey(project.repositoryUrl)) return { kind: 'github', model: null };
-  const owners = [...new Set(orderedTasks(state).filter(task => task.status !== 'done').map(taskOwner).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'ja'));
+  const owners = [...new Set(orderedTasks(state).filter(task => task.status !== 'done').flatMap(participants))].sort((x, y) => x.localeCompare(y, 'ja'));
   const me = owners.includes(requested) ? requested : null;
   const action = myWork(state, undefined, today).sections.find(section => section.id === 'action');
   const mine = me ? myWork(state, me, today).sections.filter(section => MINE_GROUPS.includes(section.id)).flatMap(section => section.tasks.map(({ task }) => ({
@@ -365,7 +448,7 @@ function renderViewTabs(project) {
   const config = getStatusGanttConfig();
   const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
   const open = githubPlan(project.githubSnapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
-  const available = !cloudMode && (open.length>0 || project.data.tasks.length>0);
+  const available = !cloudMode && (open.length>0 || project.data.tasks.length>0 || project.data.milestones?.length>0);
   $('#tab-release').hidden = !hasRelease;
   $('#tab-gantt').hidden = !available;
   if (entryProject !== project.id) {
@@ -392,7 +475,10 @@ function renderViewTabs(project) {
   $('#release-panel').hidden = !direct && viewTab !== 'release';
   $('#release-panel').setAttribute('aria-labelledby',direct ? 'tab-gantt' : 'tab-release');
   releaseGantt.update(project.githubSnapshot, project.id, direct || viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
-    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct, direct ? {data:project.data, waiting:Boolean(project.repositoryUrl && !project.githubSnapshot?.planning)} : null);
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct, direct ? {data:project.data, editTeam(id) {
+      openPanel('task',id);
+      $('#task-owner')?.focus();
+    }, waiting:Boolean(project.repositoryUrl && !project.githubSnapshot?.planning)} : null);
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);
@@ -502,7 +588,8 @@ function openPanel(type, id = '', goalId = '', owner = null) {
   if (!$('#detail-dialog').open) { workloadPanel = null; managementPanel = null; }
   if (type === 'manage') { workloadPanel = null; managementPanel = { projectId: workspace.selectedProjectId }; }
   if (type === 'workload') workloadPanel = { type, id, goalId, owner, projectId: workspace.selectedProjectId };
-  panel = { type, id, goalId, owner, projectId: workspace.selectedProjectId }; renderPanel(); disableEditing();
+  const fromPeriodTask = type === 'task' && document.activeElement?.closest('#iterations-board [data-action="task"]')?.dataset.id === id;
+  panel = { type, id, goalId, owner, projectId: workspace.selectedProjectId, fromPeriodTask }; renderPanel(); disableEditing();
   if (!$('#detail-dialog').open) $('#detail-dialog').showModal();
   else $('#close-dialog').focus();
   $('#detail-dialog').scrollTop = 0;
@@ -525,6 +612,11 @@ function capturePanelDrafts() {
 function clearPanelSession() {
   if (panel?.type === 'approval-limit' && !$('#detail-dialog').open) {
     $('#approval-queue .approval-limit-change')?.focus();
+  }
+  if (panel?.returnTaskId && !$('#detail-dialog').open && panel.projectId === workspace.selectedProjectId) {
+    // 見積や所属を保存すると一覧を描き直すので、同じ作業の新しいボタンに戻す。
+    const rows = document.querySelectorAll(panel.fromPeriodTask ? '#iterations-board [data-action="task"]' : 'main [data-action="task"]');
+    [...rows].find(row => row.dataset.id === panel.returnTaskId && row.getClientRects().length)?.focus();
   }
   panel = null;
   workloadPanel = null;
@@ -615,12 +707,13 @@ function taskLink(task, showGoal = false) {
 }
 function iterationTaskRow(task, showGoal = false) {
   const block = blockers(state, task);
-  return `<li><div class="iteration-task-title">${badge(task)}<button class="text-button" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button></div>${showGoal ? `<p class="footnote">${escape(findGoal(state, task.goalId).title)}</p>` : ''}<p class="iteration-task-meta">Estimate：${formatEstimate(task.estimatePoints)} · ${taskDeadline(task)}</p>${task.status !== 'done' && block.length ? `<p class="dependent-note">待ち：${escape(block[0].text)}</p>` : ''}</li>`;
+  return `<li><div class="iteration-task-title">${badge(task)}<button class="text-button" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button></div>${showGoal ? `<p class="footnote">${escape(findGoal(state, task.goalId).title)}</p>` : ''}<p class="iteration-task-meta">Estimate：${taskEstimate(task)} · ${taskDeadline(task)}</p>${task.status !== 'done' && block.length ? `<p class="dependent-note">待ち：${escape(block[0].text)}</p>` : ''}</li>`;
 }
 function workloadTaskRow(task, showGoal = false) {
-  return `<li class="compact-task"><div><button class="text-button" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button>${showGoal ? `<small class="compact-task-goal">${escape(findGoal(state, task.goalId).shortTitle || findGoal(state, task.goalId).title)}</small>` : ''}${blockers(state, task).length ? `<div class="compact-task-blocker">${taskBlocker(task)}</div>` : ''}</div><div class="compact-task-values"><strong>${formatEstimate(task.estimatePoints)}</strong>${estimateTag(task)}${badge(task)}</div></li>`;
+  return `<li class="compact-task"><div><button class="text-button" data-action="task" data-id="${escape(task.id)}">${escape(task.title)}</button>${showGoal ? `<small class="compact-task-goal">${escape(findGoal(state, task.goalId).shortTitle || findGoal(state, task.goalId).title)}</small>` : ''}${blockers(state, task).length ? `<div class="compact-task-blocker">${taskBlocker(task)}</div>` : ''}</div><div class="compact-task-values"><strong>${taskEstimate(task)}</strong>${estimateTag(task)}${badge(task)}</div></li>`;
 }
 function parentProgressNote(issue, progress) {
+  if (issue.outcome) return ownerTotals(issue);
   return issue.issueState === 'closed' && progress.total && progress.complete < progress.total
     ? '<p class="notice">このIssueはClosedですが、配下には未完了の作業Issueが残っています。</p>' : '';
 }
@@ -630,14 +723,14 @@ function issueTree(parentId, depth = 0) {
   return `<ul class="issue-tree" data-parent-issue="${escape(parentId)}">${children.map(({ kind, issue }) => {
     if (kind === 'parent') {
       const progress = issueProgress(state, issue.id);
-      return `<li class="issue-branch"><details ${depth === 0 ? 'open' : ''}><summary><span class="issue-node-name"><small class="issue-reference">子Issue · ${escape(issueReference(issue))}</small><span>${escape(issue.title)}</span></span><span class="issue-node-progress"><strong>${progress.percent === null ? '—' : `${progress.percent}%`}</strong><small>${progress.missingEstimates ? `Estimate未入力 ${progress.missingEstimates}件` : progress.total ? `${formatEstimate(progress.completePoints)} / ${formatEstimate(progress.totalPoints)}` : '作業未登録'}</small></span>${parentIssueBadge(issue)}</summary><div class="issue-branch-content">${parentProgressNote(issue, progress)}<p class="branch-description">配下の作業Issue ${progress.complete}/${progress.total}件 完了 <button class="text-button" data-action="issue" data-id="${escape(issue.id)}">内訳を確認</button></p>${issueTree(issue.id, depth + 1)}</div></details></li>`;
+      return `<li class="issue-branch"><details ${depth === 0 ? 'open' : ''}><summary><span class="issue-node-name"><small class="issue-reference">${issue.outcome ? '成果' : '子Issue · ' + escape(issueReference(issue))}</small><span>${escape(issue.title)}</span></span><span class="issue-node-progress"><strong>${progress.percent === null ? '—' : `${progress.percent}%`}</strong><small>${progress.percent === null ? uncalculatedEstimate(progress) : `${formatEstimate(progress.completePoints)} / ${formatEstimate(progress.totalPoints)}`}</small></span>${parentIssueBadge(issue)}</summary><div class="issue-branch-content">${parentProgressNote(issue, progress)}<p class="branch-description">配下の作業Issue ${progress.complete}/${progress.total}件 完了 <button class="text-button" data-action="issue" data-id="${escape(issue.id)}">内訳を確認</button></p>${issueTree(issue.id, depth + 1)}</div></details></li>`;
     }
-    return `<li class="issue-task"><button class="tree-row" data-action="task" data-id="${escape(issue.id)}"><span class="tree-task-name"><small class="issue-reference">作業Issue · ${escape(issueReference(issue))}</small>${escape(issue.title)}<small class="tree-estimate">Estimate：${formatEstimate(issue.estimatePoints)}${estimateTag(issue)}</small><small class="tree-deadline">${taskDeadline(issue, true)}</small></span>${taskProgressSummary(issue)}${badge(issue)}</button>${issue.status !== 'done' && blockers(state, issue).length ? `<p class="tree-sub">${escape(blockers(state, issue)[0].text)}</p>` : ''}</li>`;
+    return `<li class="issue-task"><button class="tree-row" data-action="task" data-id="${escape(issue.id)}"><span class="tree-task-name"><small class="issue-reference">作業Issue · ${escape(issueReference(issue))}</small>${escape(issue.title)}<small class="tree-estimate">Estimate：${taskEstimate(issue)}${estimateTag(issue)}</small><small class="tree-deadline">${taskDeadline(issue, true)}</small></span>${taskProgressSummary(issue)}${badge(issue)}</button>${issue.status !== 'done' && blockers(state, issue).length ? `<p class="tree-sub">${escape(blockers(state, issue)[0].text)}</p>` : ''}</li>`;
   }).join('')}</ul>`;
 }
 function treeForGoal(goal, showTitle = true) {
   const progress = goalProgress(state, goal.id);
-  return `<section class="overview-goal"><p class="issue-root-reference">親Issue · ${escape(issueReference(goal))} ${parentIssueBadge(goal)}</p>${showTitle ? `<h3 class="overview-goal-title">${escape(goal.title)}</h3>` : ''}<div class="overview-progress">${goalProgressMetric(progress, '登録計画の見積完了率', false, hasProvisional(orderedTasks(state, goal.id)))}</div>${parentProgressNote(goal, progress)}<div class="actions overview-actions">${button('優先順を変更', 'order', goal.id)}${button('期間の内訳', 'iteration', goal.id)}${button('依存関係', 'blockers', goal.id)}</div>${issueTree(goal.id)}</section>`;
+  return `<section class="overview-goal"><p class="issue-root-reference">親Issue · ${escape(issueReference(goal))} ${parentIssueBadge(goal)}</p>${showTitle ? `<h3 class="overview-goal-title">${escape(goal.title)}</h3>` : ''}<div class="overview-progress">${goalProgressMetric(progress, '登録計画の見積完了率', false, hasProvisional(orderedTasks(state, goal.id)))}</div>${parentProgressNote(goal, progress)}<div class="actions overview-actions">${cloudMode ? '' : button('成果を登録','add-outcome',goal.id)+button('中間マイルストーンを登録','milestone',goal.id)}${button('優先順を変更', 'order', goal.id)}${button('期間の内訳', 'iteration', goal.id)}${button('依存関係', 'blockers', goal.id)}</div>${issueTree(goal.id)}</section>`;
 }
 function blockingDetail(row, goalId) {
   const task = row.task;
@@ -657,6 +750,22 @@ function renderPanel() {
     if (!drafts?.has(input.id)) continue;
     if (input.multiple) for (const option of input.options) option.selected = drafts.get(input.id).includes(option.value);
     else input.value = drafts.get(input.id);
+  }
+  if ($('#activity-state')) $('#activity-state').onchange();
+  if ($('#task-co-owners')) {
+    const refresh = () => previewTeam(findTask(state,panel.id));
+    for (const el of [$('#task-owner'),$('#task-co-owners'),$('#task-iteration')]) el?.addEventListener('input',refresh);
+    refresh();
+  }
+  const parent = $('#task-parent');
+  if (parent) {
+    const role = $('#task-estimate-role');
+    const sync = () => {
+      role.disabled = !state.parentIssues.some(p => p.outcome && p.id === parent.value);
+      if (role.disabled) role.value = '';
+    };
+    parent.addEventListener('change', () => { role.value = ''; sync(); });
+    sync();
   }
   const approvalMode = $('#approval-limit-mode');
   if (approvalMode) {
@@ -752,6 +861,43 @@ function renderMigration() {
 }
 function renderPanelContent() {
   const { type, id, goalId, owner } = panel;
+  if (type === 'activity' && !cloudMode) {
+    const item = availability(state).find(a=>a.owner===owner);
+    if (!item) { closePanel(); return; }
+    const tasks = state.tasks.filter(t=>participants(t).includes(owner) && t.status!=='done');
+    $('#drawer-kicker').textContent = '担当者別';
+    $('#drawer-project').textContent = state.project;
+    $('#drawer-title').textContent = owner+'の稼働';
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="activity">
+      <label class="field">現在の稼働<select id="activity-state" name="state">${Object.entries(activityNames).map(([value,name])=>
+        '<option value="'+value+'"'+(value===item.state?' selected':'')+'>'+name+'</option>').join('')}</select></label>
+      <label class="field">対象の作業<select id="activity-task" name="taskId" required>
+        <option value="">作業を選択</option>${tasks.map(t=>'<option value="'+escape(t.id)+'"'+(item.taskIds[0]===t.id?' selected':'')+'>'+escape(t.title)+'</option>').join('')}</select></label>
+      <p class="footnote">${item.recordedAt ? '最終記録 '+escape(new Date(item.recordedAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'}))+'（日本時間）' : '本日の記録なし'}　作業の状態は変わりません。</p>
+      <div class="form-actions"><button class="button primary">稼働を記録</button></div></form>`;
+    const sync = () => {
+      const task = $('#activity-task');
+      task.disabled = ['unknown','free'].includes($('#activity-state').value);
+      task.closest('label').hidden = task.disabled;
+    };
+    $('#activity-state').onchange = sync;
+    return;
+  }
+  if (type === 'milestone' && !cloudMode) {
+    $('#drawer-kicker').textContent = '手動計画';
+    $('#drawer-project').textContent = state.project;
+    const marks = (state.milestones ?? []).slice().sort((a,b) => a.date.localeCompare(b.date));
+    const mark = marks.find(m => m.id === id);
+    $('#drawer-title').textContent = mark ? '中間マイルストーンを編集' : '中間マイルストーン';
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="milestone">
+      <label class="field">目標<select id="milestone-goal" name="goalId" required>${parentChoices(mark?.goalId ?? id,false)}</select></label>
+      <label class="field">節目の名前<input id="milestone-name" name="title" maxlength="100" required value="${escape(mark?.title ?? '')}"></label>
+      <label class="field">日付<input id="milestone-date" name="date" type="date" required value="${escape(mark?.date ?? '')}"></label>
+      <div class="form-actions"><button class="button primary" type="submit">${mark?'更新':'登録'}して保存</button></div>
+    </form>` + (marks.length && !mark ? `<section class="detail-section"><h3>登録済み</h3><ul class="compact-task-list">${marks.map(m =>
+      `<li><button type="button" class="text-button" data-action="milestone" data-id="${escape(m.id)}">${escape(m.date)}　${escape(m.title)}</button><p class="footnote">${escape(findGoal(state,m.goalId).title)}</p></li>`).join('')}</ul></section>` : '');
+    return;
+  }
   if (type === 'period' && !cloudMode) {
     const period = state.iterations.find(i => i.id === id);
     const count = period ? state.tasks.filter(t => t.iterationId === id).length : 0;
@@ -778,15 +924,25 @@ function renderPanelContent() {
     $('#drawer-kicker').textContent = 'データの登録と取込';
     $('#drawer-title').textContent = '登録・取込';
     $('#drawer-project').textContent = project ? `${project.name} · ${project.repositoryUrl || 'repository未登録'}` : '';
-    $('#drawer-body').innerHTML = `<section class="detail-section"><h3>プロジェクトとGitHub snapshot</h3><div class="actions">${button('プロジェクトを登録', 'add-project')}${button('GitHub snapshotを読み込む', 'import-snapshot')}</div></section>${project ? `<section class="detail-section"><h3>このプロジェクトの目標・作業</h3><div class="actions">${button('目標を登録', 'add-goal')}${cloudMode ? '' : button('期間を作成', 'period')}<button class="button secondary" id="add-task" data-action="add-task">作業を登録</button></div>${!cloudMode && navigator.locks && !store.status().readOnly && (!manualSession || manualSession.signal.aborted) ? '<div class="actions">' + button('CLI接続を許可', 'connect-plan') + '<small>このプロジェクトの手動計画を30分間、読み書きできます。</small></div>' : ''}</section><section id="github-snapshot" class="github-snapshot" aria-label="GitHub snapshot">${renderGithubSnapshot(project)}</section>` : ''}`;
+    $('#drawer-body').innerHTML = `<section class="detail-section"><h3>プロジェクトとGitHub snapshot</h3><div class="actions">${button('プロジェクトを登録', 'add-project')}${button('GitHub snapshotを読み込む', 'import-snapshot')}</div></section>${project ? `<section class="detail-section"><h3>このプロジェクトの目標・作業</h3><div class="actions">${button('目標を登録', 'add-goal')}${cloudMode || !state.goals.length ? '' : button('成果を登録','add-outcome')+button('中間マイルストーン','milestone')}${cloudMode ? '' : button('期間を作成', 'period')}<button class="button secondary" id="add-task" data-action="add-task">作業を登録</button></div>${!cloudMode && navigator.locks && !store.status().readOnly && (!manualSession || manualSession.signal.aborted) ? '<div class="actions">' + button('CLI接続を許可', 'connect-plan') + '<small>このプロジェクトの手動計画を30分間、読み書きできます。</small></div>' : ''}</section><section id="github-snapshot" class="github-snapshot" aria-label="GitHub snapshot">${renderGithubSnapshot(project)}</section>` : ''}`;
     return;
   }
   $('#drawer-project').textContent = type === 'add-project' ? '' : `${findProject(workspace, panel.projectId).name} · ${findProject(workspace, panel.projectId).repositoryUrl || 'repository未登録'}`;
   if (type !== 'add-project' && panel.projectId !== workspace.selectedProjectId) throw new Error('プロジェクトが変更されました。詳細を開き直してください。');
+  if (type === 'add-outcome' && !cloudMode) {
+    $('#drawer-kicker').textContent = '手動計画';
+    $('#drawer-title').textContent = '成果を登録';
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="add-outcome">
+      <label class="field">目標<select id="outcome-goal" name="goalId">${parentChoices(id,false)}</select></label>
+      <label class="field">成果名<input id="outcome-title" name="title" maxlength="200" required></label>
+      <button class="button primary" type="submit">登録して保存</button>
+    </form>`;
+    return;
+  }
   if (['add-project', 'add-goal', 'add-task'].includes(type)) {
     $('#drawer-kicker').textContent = type === 'add-project' ? 'プロジェクトの登録' : '選択したプロジェクトに登録';
     $('#drawer-title').textContent = { 'add-project': 'プロジェクトを登録', 'add-goal': '目標を登録', 'add-task': '作業を登録' }[type];
-    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="${type}"><label class="field">${type === 'add-project' ? 'プロジェクト名' : type === 'add-goal' ? '目標名' : '作業名'}<input id="registration-title" name="title" maxlength="${type === 'add-project' ? '100' : '500'}" required ${type === 'add-project' ? 'list="project-names"' : ''}></label>${type === 'add-project' ? '<datalist id="project-names"></datalist><label class="field">repository URL（任意）<input id="registration-repository" name="repositoryUrl" type="url" maxlength="500" placeholder="https://github.com/owner/repository"></label><p class="footnote">不明なら空欄で登録できます。固定の対象repositoryは、ローカル起動時に既存ghで自動取得します。</p>' : '<label class="field">Issue番号（任意）<input id="registration-issue-number" name="issueNumber" type="number" min="1" step="1" placeholder="未登録"></label>'}${type === 'add-task' ? `<label class="field">目標<select id="registration-goal" name="goalId" aria-label="目標" required>${state.goals.map(goal => `<option value="${escape(goal.id)}">${escape(goal.title)}</option>`).join('')}</select></label><label class="field">状態<select id="registration-status" name="status" aria-label="状態"><option value="unknown">未確認</option><option value="todo">未着手</option></select></label><label class="field">完了条件（任意・1行に1件）<textarea id="registration-criteria" name="criteria"></textarea></label><p class="footnote">Estimateと期限は未設定で登録します。前提や成果の根拠は作業の詳細で入力できます。</p>` : ''}<div class="form-actions"><button class="button primary" type="submit" ${store.status().readOnly ? 'disabled' : ''}>登録して保存</button></div></form>`;
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="${type}"><label class="field">${type === 'add-project' ? 'プロジェクト名' : type === 'add-goal' ? '目標名' : '作業名'}<input id="registration-title" name="title" maxlength="${type === 'add-project' ? '100' : '500'}" required ${type === 'add-project' ? 'list="project-names"' : ''}></label>${type === 'add-project' ? '<datalist id="project-names"></datalist><label class="field">repository URL（任意）<input id="registration-repository" name="repositoryUrl" type="url" maxlength="500" placeholder="https://github.com/owner/repository"></label><p class="footnote">不明なら空欄で登録できます。固定の対象repositoryは、ローカル起動時に既存ghで自動取得します。</p>' : '<label class="field">Issue番号（任意）<input id="registration-issue-number" name="issueNumber" type="number" min="1" step="1" placeholder="未登録"></label>'}${type === 'add-task' ? `<label class="field">目標${!cloudMode && state.parentIssues.some(p=>p.outcome) ? "・成果" : ""}<select id="registration-goal" name="goalId" aria-label="目標" required>${parentChoices(null,!cloudMode)}</select></label><label class="field">状態<select id="registration-status" name="status" aria-label="状態"><option value="unknown">未確認</option><option value="todo">未着手</option></select></label><label class="field">Estimate（pt・任意）<input id="registration-estimate" name="estimatePoints" type="number" inputmode="decimal" min="0" step="any" placeholder="未入力"></label><label class="field">完了条件（任意・1行に1件）<textarea id="registration-criteria" name="criteria"></textarea></label><p class="footnote">期限や前提は作業の詳細で設定できます。</p>` : ''}<div class="form-actions"><button class="button primary" type="submit" ${store.status().readOnly ? 'disabled' : ''}>登録して保存</button></div></form>`;
     return;
   }
   if (type === 'approval-limit') {
@@ -831,8 +987,12 @@ function renderPanelContent() {
     const period = state.iterations.find(i => i.id === id);
     const rows = period ? iterationWorkload(state, id, goalId || undefined) : workloadForTasks(state, orderedTasks(state, goalId || undefined).filter(t => !state.iterations.some(i => i.id === t.iterationId)));
     const row = rows.find(item => item.owner === owner);
-    $('#drawer-title').textContent = `${owner || '未担当'}の未完了作業`;
-    body.innerHTML = `<p class="panel-goal">${escape(period ? iterationLabel(period) : '未割当・割当未確認')}${goalId ? ` · ${escape(findGoal(state, goalId).shortTitle || findGoal(state, goalId).title)}` : ''}</p><p class="workload-detail-total">${row ? workloadPoints(row) : '0pt'}<small>残り ${row?.tasks.length || 0}件</small></p>${workloadLimitMarkup(row?.load)}${row?.tasks.length ? [['active', '作業中'], ['ready', '着手可能'], ['waiting', '待ち・確認']].filter(([key]) => row[key].tasks.length).map(([key, label]) => `<section class="detail-section workload-detail-section"><h3>${label} <span class="muted-count">${workloadPoints(row[key])}</span></h3><ul class="compact-task-list">${row[key].tasks.map(task => workloadTaskRow(task, !goalId)).join('')}</ul></section>`).join('') : '<p class="empty-message">未完了の作業はありません。</p>'}<details class="panel-note"><summary>ポイントの集計方法</summary><p>未完了のEstimate合計。作業中も全額を含みます。上限は1日1ptの目安で、実際の稼働時間や不在は表しません。</p></details>`;
+    const unallocatedCount = row?.unallocated.tasks.length ?? 0;
+    const count = unallocatedCount
+      ? `未完了 ${row.tasks.length - unallocatedCount}件 · 未分解 ${unallocatedCount}件`
+      : `残り ${row?.tasks.length || 0}件`;
+    $('#drawer-title').textContent = `${owner || '未担当'}の${unallocatedCount ? '未完了作業と未分解分' : '未完了作業'}`;
+    body.innerHTML = `<p class="panel-goal">${escape(period ? iterationLabel(period) : '未割当・割当未確認')}${goalId ? ` · ${escape(findGoal(state, goalId).shortTitle || findGoal(state, goalId).title)}` : ''}</p><p class="workload-detail-total">${row ? workloadPoints(row) : '0pt'}<small>${count}</small></p>${workloadLimitMarkup(row?.load)}${row?.tasks.length ? [['active', '作業中'], ['ready', '着手可能'], ['waiting', '待ち・確認'], ['unallocated', '未分解']].filter(([key]) => row[key].tasks.length).map(([key, label]) => `<section class="detail-section workload-detail-section"><h3>${label} <span class="muted-count">${workloadPoints(row[key])}</span></h3><ul class="compact-task-list">${row[key].tasks.map(task => workloadTaskRow(task, !goalId)).join('')}</ul></section>`).join('') : '<p class="empty-message">未完了の作業はありません。</p>'}<details class="panel-note"><summary>ポイントの集計方法</summary><p>見積枠は未分解分、ほかは未完了のEstimateを集計します。上限は1日1ptの目安で、実際の稼働時間や不在は表しません。</p></details>`;
     return;
   }
   if (type === 'overdue') {
@@ -903,9 +1063,9 @@ function renderPanelContent() {
   }
   const dependencyForm = `<section class="detail-section"><h3>前提作業</h3><label class="field">このプロジェクトの作業（複数選択可）<select id="task-deps" multiple class="dependency-select">${state.tasks.filter(candidate => candidate.id !== task.id).map(candidate => `<option value="${escape(candidate.id)}" ${task.deps.includes(candidate.id) ? 'selected' : ''}>${escape(candidate.title)}</option>`).join('')}</select></label>${button('前提を更新', 'dependencies', task.id)}<p class="footnote">未選択で前提なし。循環する依存関係は保存しません。</p></section>`;
   const decisionForm = task.status === 'done' || task.decisionId ? '' : `<section class="detail-section"><h3>判断待ちの登録</h3><p>仕様などが決まらず進められないときに使います。判断作業を作ってこの作業の前提にします。作業中・確認待ちの作業は未着手に戻ります。判断を記録すると判断作業が完了し、この作業の前提が解けます。</p><label class="field">判断の名前<input id="decision-title" maxlength="200" placeholder="例：保存方式を決める"></label><label class="field">選択肢（1行に1件・2件以上）<textarea id="decision-options" placeholder="例：ブラウザに保存&#10;サーバーに保存"></textarea></label><label class="field">判断材料（任意）<textarea id="decision-evidence" placeholder="比べている点、確認したこと"></textarea></label><label class="field">判断する人<input id="decision-decider" list="owner-options" maxlength="60" placeholder="未担当"></label><label class="field">判断作業のEstimate（任意）<input id="decision-estimate" type="number" inputmode="decimal" min="0" step="any" placeholder="例：0.5"></label>${button('判断待ちを登録', 'add-decision', task.id)}<p class="footnote">判断作業の担当者が判断する人になり、「自分の作業」でその人の要対応に出ます。</p></section>`;
-  const estimateForm = ownerAssignment(task) + iterationAssignment(task) + `<section class="detail-section estimate-section"><h3>Estimate（ポイント）</h3><p>1ポイント＝1日を目安に、作業量を入力します。0.5などの小数も使えます。</p><div class="estimate-form"><label class="field">Estimate<input id="task-estimate" type="number" inputmode="decimal" min="0" step="any" value="${task.estimatePoints ?? ''}" placeholder="例：0.5"></label>${button('Estimateを更新', 'estimate', task.id)}</div><p class="estimate-caption">現在のEstimate：${formatEstimate(task.estimatePoints)}${estimateTag(task)}</p>${estimateRationale(task)}</section>`;
+  const estimateForm = ownerAssignment(task) + iterationAssignment(task) + `<section class="detail-section estimate-section"><h3>Estimate（ポイント）</h3><p>1ポイント＝1日が目安です。0や小数も使えます。空欄で未入力に戻せます。</p><div class="estimate-form"><label class="field">Estimate<input id="task-estimate" type="number" inputmode="decimal" min="0" step="any" value="${task.estimatePoints ?? ''}" placeholder="例：0.5"></label>${button('Estimateを更新', 'estimate', task.id)}</div><p class="estimate-caption">現在のEstimate：${taskEstimate(task)}${estimateTag(task)}</p>${estimateRationale(task)}</section>`;
   const decision = state.decisions.find(d => d.id === task.decisionId && !d.resolved);
-  body.innerHTML = `${goalContext}<div class="detail-meta">${badge(task)}<span>作業Issue · ${escape(issueReference(task))}</span><span>担当：${escape(taskOwner(task) || "未担当")}</span></div>${block.length ? `<div class="notice">${block.map(b => escape(b.text)).join('<br>')}</div>` : ''}<section class="detail-section"><h3>完了条件 <span class="criteria-progress-detail" id="criteria-progress-detail">${criteriaProgressText(task)}</span></h3><div class="criteria">${task.criteria.map((c,i) => `<label class="criterion"><input type="checkbox" data-criterion="${i}" data-id="${task.id}" ${c.checked ? 'checked' : ''} ${task.status === 'done' ? 'disabled' : ''}><span>${escape(c.text)}</span></label>`).join('')}</div>${task.status !== 'done' ? `<label class="field">完了条件の編集（1行に1件）<textarea id="task-criteria">${escape(task.criteria.map(criterion => criterion.text).join('\n'))}</textarea></label>${button('完了条件を更新', 'criteria', id)}` : ''}<p style="margin-top:10px">条件をすべて満たしたら確認待ちにし、成果を確認してから完了にします。</p></section><section class="detail-section"><h3>成果・確認の根拠</h3><p class="evidence">${escape(task.evidence || '成果の記録はまだありません。')}</p>${task.status !== 'done' ? `<label class="field">成果の記録<textarea id="task-evidence" placeholder="確認した内容や成果物の場所">${escape(task.evidence)}</textarea></label>${button('根拠を記録', 'evidence', id)}` : ''}</section><div class="actions">${decision ? button('判断材料を確認する', 'decision', decision.id, true) : task.status === 'unknown' ? button('未着手として確認', 'pause', id, true) : task.status === 'todo' ? button('作業を開始', 'start', id, true, !!block.length) : task.status === 'active' ? button('確認待ちにする', 'review', id, true, !!block.length || !task.criteria.length || !task.criteria.every(c => c.checked)) + button('作業を中断', 'pause', id) : task.status === 'review' ? button('確認して完了', 'complete', id, true, !!block.length || !task.criteria.length || !task.criteria.every(c => c.checked)) + button('作業へ戻す', 'start', id, false, !!block.length) : button('未完了に戻す', 'reopen', id)}${button('理由・前提を確認', 'reason', id)}</div>${estimateForm}${dependencyForm}${decisionForm}${task.status !== 'done' ? `<section class="detail-section"><h3>待ちの登録</h3><p>止まっている理由と、解除に必要な対応を記録します。</p><label class="field">待ちの理由<textarea id="wait-reason" placeholder="例：確認画面の表示を確かめる必要がある">${escape(task.waitReason)}</textarea></label><div class="form-actions">${button('待ちを登録', 'wait', id)}${task.waitReason ? button('待ちを解除', 'clear-wait', id) : ''}</div></section>` : ''}<div class="actions">${button('親Issueの全体へ戻る', 'overview', goal.id)}</div>`;
+  body.innerHTML = `${goalContext}<div class="detail-meta">${badge(task)}<span>作業Issue · ${escape(issueReference(task))}</span><span>担当：${escape(taskOwner(task) || "未担当")}</span></div>${taskPlacement(task)}${block.length ? `<div class="notice">${block.map(b => escape(b.text)).join('<br>')}</div>` : ''}<section class="detail-section"><h3>完了条件 <span class="criteria-progress-detail" id="criteria-progress-detail">${criteriaProgressText(task)}</span></h3><div class="criteria">${task.criteria.map((c,i) => `<label class="criterion"><input type="checkbox" data-criterion="${i}" data-id="${task.id}" ${c.checked ? 'checked' : ''} ${task.status === 'done' ? 'disabled' : ''}><span>${escape(c.text)}</span></label>`).join('')}</div>${task.status !== 'done' ? `<label class="field">完了条件の編集（1行に1件）<textarea id="task-criteria">${escape(task.criteria.map(criterion => criterion.text).join('\n'))}</textarea></label>${button('完了条件を更新', 'criteria', id)}` : ''}<p style="margin-top:10px">条件をすべて満たしたら確認待ちにし、成果を確認してから完了にします。</p></section><section class="detail-section"><h3>成果・確認の根拠</h3><p class="evidence">${escape(task.evidence || '成果の記録はまだありません。')}</p>${task.status !== 'done' ? `<label class="field">成果の記録<textarea id="task-evidence" placeholder="確認した内容や成果物の場所">${escape(task.evidence)}</textarea></label>${button('根拠を記録', 'evidence', id)}` : ''}</section><div class="actions">${decision ? button('判断材料を確認する', 'decision', decision.id, true) : task.status === 'unknown' ? button('未着手として確認', 'pause', id, true) : task.status === 'todo' ? button('作業を開始', 'start', id, true, !!block.length) : task.status === 'active' ? button('確認待ちにする', 'review', id, true, !!block.length || !task.criteria.length || !task.criteria.every(c => c.checked)) + button('作業を中断', 'pause', id) : task.status === 'review' ? button('確認して完了', 'complete', id, true, !!block.length || !task.criteria.length || !task.criteria.every(c => c.checked)) + button('作業へ戻す', 'start', id, false, !!block.length) : button('未完了に戻す', 'reopen', id)}${button('理由・前提を確認', 'reason', id)}</div>${estimateForm}${dependencyForm}${decisionForm}${task.status !== 'done' ? `<section class="detail-section"><h3>待ちの登録</h3><p>止まっている理由と、解除に必要な対応を記録します。</p><label class="field">待ちの理由<textarea id="wait-reason" placeholder="例：確認画面の表示を確かめる必要がある">${escape(task.waitReason)}</textarea></label><div class="form-actions">${button('待ちを登録', 'wait', id)}${task.waitReason ? button('待ちを解除', 'clear-wait', id) : ''}</div></section>` : ''}<div class="actions">${button('親Issueの全体へ戻る', 'overview', goal.id)}</div>`;
 }
 document.addEventListener('click', async event => {
   if (busy) return;
@@ -992,9 +1152,47 @@ document.addEventListener('click', async event => {
     const limit = $('#approval-limit-mode').value === 'unlimited' ? null : /^\d+$/.test(raw) ? Number(raw) : NaN;
     await commitWorkspace(draft => setApprovalLimit(draft, projectId, limit, { shareByRepository: cloudMode }), '承認待ちの上限を保存しました', null, true, ['approval-limit-mode', 'approval-limit']); return;
   }
-  if (action === 'assign-owner') { const value = $('#task-owner').value; await mutate(data => setOwner(data, id, value), '担当者を保存しました', true, ['task-owner']); return; }
+  if (action === 'activity' && !cloudMode) {
+    openPanel('activity','','',element.dataset.owner);
+    return;
+  }
+  if (action === 'milestone' && !cloudMode && state?.goals.length) {
+    openPanel('milestone', id);
+    $('#milestone-name').focus();
+    return;
+  }
+  if (action === 'add-outcome' && !cloudMode && state?.goals.length) {
+    openPanel(action,id);
+    $('#outcome-title').focus();
+    return;
+  }
+  if (action === 'place-task' && !cloudMode && panel?.type === 'task' && panel.id === id) {
+    const placement = { parentId:$('#task-parent').value, estimateRole:$('#task-estimate-role').value || null };
+    const origin = panel;
+    const saved = await mutate(data => placeTask(data,findTask(data,id),placement), '所属を更新しました', true, ['task-parent','task-estimate-role']);
+    if (saved && panel === origin) panel.returnTaskId = id;
+    return;
+  }
+  if (action === 'assign-owner') {
+    const value = $('#task-owner').value;
+    const team = cloudMode ? null : coOwnerInput();
+    await mutate(data => {
+      setOwner(data, id, value);
+      if (team) setCoOwners(findTask(data,id),team);
+    }, '担当者を保存しました', true, ['task-owner','task-co-owners']);
+    return;
+  }
   if (action === 'assign-iteration') { const value = $('#task-iteration').value || null; await mutate(data => setIteration(data, id, value), 'イテレーションの割当を保存しました', true, ['task-iteration']); return; }
-  if (action === 'estimate') { const input = $('#task-estimate').value.trim(); await mutate(data => setEstimate(data, id, input ? Number(input) : null), 'Estimateを保存しました', true, ['task-estimate']); return; }
+  if (action === 'estimate') {
+    const input = $('#task-estimate');
+    if (!input.reportValidity()) return;
+    const points = input.value === '' ? null : input.valueAsNumber;
+    const origin = panel;
+    if (await mutate(data => setEstimate(data, id, points), 'Estimateを保存しました', true, ['task-estimate'])) {
+      if (origin?.fromPeriodTask && panel === origin) panel.returnTaskId = id;
+    }
+    return;
+  }
   if (action === 'evidence') { const value = $('#task-evidence').value.trim(); await mutate(data => { findTask(data, id).evidence = value; }, '成果の根拠を保存しました', true, ['task-evidence']); return; }
   if (action === 'criteria') { const lines = $('#task-criteria').value.split('\n').map(line => line.trim()).filter(Boolean); await mutate(data => setTaskCriteria(data, id, lines), '完了条件を保存しました', true, ['task-criteria']); return; }
   if (action === 'dependencies') {
@@ -1003,6 +1201,7 @@ document.addEventListener('click', async event => {
   }
   if (action === 'resolve') { const choice = $('#decision-choice').value, reason = $('#decision-reason').value; await mutate(data => resolveDecision(data, id, choice, reason), '判断を保存しました', true, ['decision-choice', 'decision-reason']); return; }
   if (action === 'add-decision') {
+    if (!$('#decision-estimate').reportValidity()) return;
     const projectId = workspace.selectedProjectId, estimate = $('#decision-estimate').value.trim();
     const input = { title: $('#decision-title').value, options: $('#decision-options').value.split('\n').map(line => line.trim()).filter(Boolean), evidence: $('#decision-evidence').value, decider: $('#decision-decider').value.trim() || null, estimatePoints: estimate ? Number(estimate) : null };
     await mutate(data => addDecision(data, projectId, id, input), '判断待ちを登録しました', true, ['decision-title', 'decision-options', 'decision-evidence', 'decision-decider', 'decision-estimate']); return;
@@ -1060,6 +1259,35 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || store.status().readOnly) return;
   const fields = new FormData(form), type = form.dataset.form;
+  if (type === 'activity' && !cloudMode && panel?.type === type) {
+    const entry = {owner:panel.owner,...Object.fromEntries(fields)};
+    if (await mutate(data=>recordActivity(data,entry),'稼働を記録しました',false)) {
+      closePanel();
+      const source = [...document.querySelectorAll('button.staff-state')].find(button=>
+        button.dataset.owner === entry.owner && button.getClientRects().length);
+      (source ?? $('.staff-toggle'))?.focus();
+    }
+    return;
+  }
+  if (type === 'milestone' && !cloudMode && panel?.type === type) {
+    const { projectId, id } = panel;
+    if (projectId !== workspace.selectedProjectId) return;
+    const input = Object.fromEntries(fields);
+    if (state.milestones?.some(m => m.id === id)) input.id = id;
+    let savedId;
+    const saved = await commitWorkspace(draft => updateProject(draft, projectId, data => {
+      savedId = saveMilestone(data, projectId, input);
+    }), '中間マイルストーンを保存しました', closePanel, false);
+    if (saved) {
+      const visible = (selector, key) => [...document.querySelectorAll(selector)]
+        .find(el => el.dataset.id === key && el.getClientRects().length);
+      const target = visible('.checkpoint-row button', savedId)
+        ?? visible('.overview-actions [data-action="milestone"]', input.goalId)
+        ?? $('summary[aria-label="プロジェクトの操作"]');
+      target?.focus();
+    }
+    return;
+  }
   if (type === 'period' && !cloudMode && panel?.type === 'period') {
     const { projectId, id, owner: taskId } = panel;
     if (projectId !== workspace.selectedProjectId) return;
@@ -1113,13 +1341,23 @@ document.addEventListener('submit', async event => {
   const title = String(fields.get('title')).trim();
   const projectId = panel?.projectId;
   const number = fields.get('issueNumber') ? Number(fields.get('issueNumber')) : null;
+  if (type === 'add-outcome' && !cloudMode && panel?.type === type && projectId === workspace.selectedProjectId) {
+    await commitWorkspace(draft => updateProject(draft,projectId,data =>
+      addOutcome(data, projectId, {title, goalId:fields.get('goalId')})), '成果を保存しました', finishRegistration);
+    return;
+  }
   if (type === 'add-project') {
     await commitWorkspace(draft => registerProject(draft, { name: title, repositoryUrl: String(fields.get('repositoryUrl') || '').trim() || null }), 'プロジェクトを保存しました', () => { finishRegistration(); expandedIterations.clear(); collapsedPeriodGoals.clear(); });
   } else if (projectId && projectId === workspace.selectedProjectId) {
     const input = { title, issueNumber: number, goalId: fields.get('goalId'), status: fields.get('status'), criteria: String(fields.get('criteria') || '').split('\n').map(line => line.trim()).filter(Boolean) };
     await commitWorkspace(draft => updateProject(draft, projectId, data => {
       if (type === 'add-goal') addGoal(data, projectId, input);
-      else if (type === 'add-task') addTask(data, projectId, input);
+      else if (type === 'add-task') {
+        const estimate = fields.get('estimatePoints');
+        const outcome = !cloudMode && data.parentIssues.find(p => p.outcome && p.id === input.goalId);
+        const task = addTask(data, projectId, {...input, estimatePoints: estimate ? Number(estimate) : null, goalId:outcome ? outcome.goalId : input.goalId});
+        if (outcome) placeTask(data,task,{parentId:outcome.id});
+      }
     }), type === 'add-goal' ? '目標を保存しました' : '作業を保存しました', finishRegistration);
   }
 });
