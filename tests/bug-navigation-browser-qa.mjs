@@ -37,6 +37,16 @@ try {
     const row=page.locator('.report-row').filter({hasText:'#101'});
     await row.scrollIntoViewIfNeeded();await row.focus();
     const start=await location();assert.ok(start.y>0,'一覧下部から開始する');
+    if(!previous && width===800){
+      await page.route('**/api/bugs/reports',r=>r.fulfill({status:503,json:{error:'一覧の取得失敗'}}),{times:1});
+      await page.reload();
+      await page.getByText(/一覧の取得失敗/).first().waitFor();
+      await page.reload();
+      await row.waitFor();
+      await page.waitForFunction(y=>Math.abs(scrollY-y)<=1,start.y);
+      assert.equal(await page.locator('#search').inputValue(),'架空');
+      assert.equal(await page.locator('#report-count').textContent(),'17 / 19件');
+    }
     if(width===800)await screenshot('01-list-bottom');
     await row.press('Enter');await page.locator('#detail h2').filter({hasText:'予約一覧が更新されない'}).waitFor();
     if(!previous && width===800) {

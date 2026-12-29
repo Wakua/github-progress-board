@@ -12,6 +12,15 @@ function points(value) {
   return value;
 }
 function normalize(input,snapshot) {
+  // revision は順序を含む全作業キーに対応する。版・ビルド名を各行で再送しない。
+  // 更新前の画面から届くキー付きの形式も受け付ける。
+  if (Array.isArray(input?.taskPoints)) {
+    keys(input,'people,revision,taskPoints');
+    if (input.revision !== snapshot.revision) throw new TestStoreError(409,'load_conflict');
+    if (input.taskPoints.length !== snapshot.tasks.length) fail();
+    input={revision:input.revision,people:input.people,
+      tasks:snapshot.tasks.map(({key},i)=>({key,points:input.taskPoints[i]}))};
+  }
   keys(input,'people,revision,tasks');
   if (input.revision !== snapshot.revision) throw new TestStoreError(409,'load_conflict');
   if (!Array.isArray(input.tasks) || !Array.isArray(input.people) ||

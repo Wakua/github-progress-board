@@ -65,7 +65,7 @@ function associations(plan, bugs) {
   return {ids,source};
 }
 
-function detail(db, bugs, target) {
+function detail(db, bugs, target, onPlan) {
   const base = db.prepare('SELECT values_json FROM test_plans WHERE id=? AND deleted_at IS NULL').get(target.id);
   if (!base) throw new TestStoreError(404,'plan_deleted');
   const header = JSON.parse(base.values_json);
@@ -94,6 +94,7 @@ function detail(db, bugs, target) {
     return output;
   }
   const {ids,source} = associations(plan,bugs);
+  onPlan?.(plan);
   output.sources.reports = missingLinks && source === 'complete' ? 'partial' : source;
   const rows = new Map(plan.results.map(r=>[unitKey(r),r]));
   const conditions = new Map(plan.conditions.map(env=>[env.id,env]));
@@ -146,13 +147,13 @@ function detail(db, bugs, target) {
   return output;
 }
 
-export function releaseReadiness(getStore, bugs, params) {
+export function releaseReadiness(getStore, bugs, params, onPlan) {
   const target = queryTarget(params);
   try {
     const db = getStore().db;
     db.exec('BEGIN');
     try {
-      const response = target ? detail(db,bugs,target) : choices(db);
+      const response = target ? detail(db,bugs,target,onPlan) : choices(db);
       db.exec('COMMIT');
       return response;
     } catch (error) {

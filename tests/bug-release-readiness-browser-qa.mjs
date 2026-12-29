@@ -199,6 +199,18 @@ try {
   }
 
   await decision.click();
+  await page.route('**/api/testing/release-readiness?*',async route=>{
+    const response=await route.fetch(),data=await response.json();
+    data.sources.results='partial';
+    const unit=data.units.find(row=>row.required);
+    Object.assign(unit,{reason:'missing',href:null});
+    await route.fulfill({response,json:data});
+  },{times:1});
+  await retry.click();
+  await page.getByText(/判断保留。TC-.*公開条件/).waitFor();
+  assert.equal(await page.locator('.release-unit').count(),0);
+  await retry.click();
+  await page.locator('.release-unit').first().waitFor();
   planScope(store.db,1,{...first,candidateBuild:'rc2'});
   await page.reload();
   await page.getByText(/計画を選び直してください/).waitFor();

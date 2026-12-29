@@ -16,7 +16,12 @@ export function remainingWork(scope,data) {
   const {sources,summary,units}=data;
   if(!data.scope || scopeKey(data.scope)!==scopeKey(scope) || data.scope.revision!==scope.revision ||
      data.scope.configured!==scope.configured ||
-     sources.scope!=='complete' || sources.results!=='complete') throw Error('scope');
+     sources.scope!=='complete') throw Error('scope');
+  if(sources.results==='partial' && Array.isArray(units)){
+    const lost=units.filter(u=>u.required && u.planId===scope.planId && u.reason==='missing');
+    if(lost.length)throw Object.assign(Error('missing'),{lost});
+  }
+  if(sources.results!=='complete')throw Error('scope');
   if(!scope.configured) return null;
   const required=units.filter(u=>u.required===true);
   const rows=required.filter(u=>u.reason!=='passed');
@@ -306,8 +311,14 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
     totals.replaceChildren(score);
     score.textContent='確認中…';
   }
-  function failure() {
+  function failure(error) {
     if(select.disabled)caption.textContent='計画を取得できません';
+    if(error?.lost?.length){
+      const first=error.lost[0];
+      const more=error.lost.length>1?' ほか'+(error.lost.length-1)+'組':'';
+      score.textContent='判断保留。'+first.caseId+' / '+first.envId+more+'が計画にありません。テスト計画の「公開条件」を見直してください。';
+      return;
+    }
     score.textContent='残りの組を確認できません。再取得してください。';
   }
   async function load(scope) {
@@ -324,7 +335,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
       if(token!==serial)return;
       loaded={scope,work:remainingWork(scope,data)};
       await display();
-    }catch{if(token===serial)failure();}
+    }catch(error){if(token===serial)failure(error);}
   }
   async function refresh(withReports=false) {
     if(editing())return;

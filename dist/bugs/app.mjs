@@ -1086,7 +1086,8 @@ function unfinished() {
 }
 window.addEventListener('beforeunload',e=>{ if(unfinished()){e.preventDefault();e.returnValue='';} });
 window.addEventListener('pagehide',()=>{
-  if (!actor || restoringViews) return;
+  // 初回の一覧取得が失敗したとき、未復元の検索条件と位置を空の画面で上書きしない。
+  if (!actor || restoringViews || returnList) return;
   recordPosition();
   remember('reports',{
     selected, filters:filterPanel.snapshot(), query:$('#search').value,

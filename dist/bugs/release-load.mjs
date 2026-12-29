@@ -43,6 +43,7 @@ async function request(scope,signal,change) {
     body:change ? JSON.stringify(change) : undefined
   });
   if (res.status===409) throw Object.assign(Error('予定か負荷が変わりました。入力内容を手元に書き留め、一覧を再取得してください。'),{conflict:true});
+  if (res.status===413) throw Error('負荷の入力が大きすぎます。候補者の数や名前の長さを確認してください。');
   if (res.status===400) throw Error('入力した名前とptを確認してください。');
   if (!res.ok) throw Error('負荷を確認できません。一覧を再取得してください。');
   const data = await res.json();
@@ -190,7 +191,7 @@ function edit(root,data,byId,save) {
     enabled.forEach(input=>{input.disabled = true;});
     notice.textContent = '保存中…';
     try {
-      await save({revision,tasks:tasks.map(({key,points})=>({key,points})),
+      await save({revision,taskPoints:tasks.map(task=>task.points),
         people:people.map(({name,role,available,other})=>({name,role,available,other}))});
       dialog.close();
     } catch (error) {

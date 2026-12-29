@@ -79,6 +79,12 @@ export function resultBugs(store, worker, allowedRepository) {
       if (!entry.linkedBug) {
         db.prepare('INSERT INTO plan_bug_links(history_id,report_id,repository,issue_number) VALUES(?,?,?,?)')
           .run(entry.id,reportId,repository,number);
+        // 関連付け以前の再発を、この組での新しい再テストの起点にしない。
+        const {cycle}=store.db.prepare("SELECT max(id) AS cycle FROM report_events WHERE report_id=? AND result='unresolved'").get(reportId);
+        if(cycle!=null){
+          db.exec('CREATE TABLE IF NOT EXISTS release_link_cycles(history_id INTEGER PRIMARY KEY REFERENCES plan_bug_links(history_id) ON DELETE CASCADE, cycle INTEGER NOT NULL) STRICT');
+          db.prepare('INSERT INTO release_link_cycles VALUES(?,?)').run(entry.id,cycle);
+        }
         entry.linkedBug={reportId,repository,number};
       }
       db.exec('COMMIT');

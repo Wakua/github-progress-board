@@ -67,8 +67,8 @@ export async function handleTestApi(req, res, pathname, getStore, loadDecisionTa
     if (pathname === '/api/testing/cases' && req.method === 'PUT') { const body = await readJson(req); send(200, getStore().save(body)); return; }
     if (pathname === '/api/testing/release-schedule' || pathname === '/api/testing/release-load') {
       if (!['GET','PUT'].includes(req.method)) throw new TestStoreError(405,'invalid_request');
-      const change = req.method === 'PUT' ? await readJson(req) : undefined;
       const load = pathname === '/api/testing/release-load' ? releaseLoad : null;
+      const change = req.method === 'PUT' ? await readJson(req,load ? 1500000 : undefined) : undefined;
       send(200,releaseSchedule(getStore,bugs,reportStore,params,change,load));
       return;
     }

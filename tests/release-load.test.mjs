@@ -105,3 +105,73 @@ test('欠落・重複・別の対象や不正なptを一括保存せず、取得
   bugs.db.exec('ALTER TABLE missing_reports RENAME TO reports');
   assert.deepEqual(await load(),data);
 });
+
+test('不合格の訂正で見込みと残ptを保ち、再テストの実施で別の予定にする',async t=>{
+  const {store,units,load,schedule}=await setup(t);
+  const unit=units[1];
+  const row=async()=> (await load()).tasks.find(task=>task.caseId===unit.caseId);
+  await schedule(await row(),'再確認係');
+  await load(changeFor(await load(),[]));
+  const prior=await row();
+  let plan=store.loadPlans().plans[0];
+  const input=()=>({planId:plan.id,revision:plan.revision,...unit,requestId:crypto.randomUUID()});
+  plan=store.correctResult({...input(),corrector:'訂正係',status:'Failed',actual:'内容を補足'});
+  const after=await row();
+  assert.equal(after.key,prior.key);
+  assert.equal(after.at,at);
+  assert.equal(after.assignee,'再確認係');
+  assert.equal(after.points,1.5);
+  assert.notEqual(after.href,prior.href);
+  // 訂正履歴のIDで保存された移行前の予定も読み出せる。
+  const old=JSON.parse(prior.key);
+  old[6]=plan.history[0].id;
+  store.db.prepare('UPDATE release_schedule SET item_key=? WHERE item_key=?').run(JSON.stringify(old),prior.key);
+  store.db.prepare('UPDATE release_load SET id=? WHERE id=?').run(JSON.stringify(old),prior.key);
+  assert.equal((await row()).points,1.5);
+  assert.equal((await row()).assignee,'再確認係');
+  plan=store.setRetest({...input(),required:true});
+  plan=store.recordRetest({...input(),status:'Failed',performer:'再確認係',actual:'再発',build:'rc1'});
+  assert.equal((await row()).points,null);
+  assert.equal((await row()).at,null);
+});
+
+test('関連付け以前の再発で再テスト予定を消さず、関連付け後の再発だけで区切る',async t=>{
+  const {resultBugs}=await import('../server/test-result-bugs.mjs');
+  const {store,bugs,ids,units,load,schedule}=await setup(t);
+  const unit=units[1], id=ids[1], actor=bugs.sharedActor();
+  const repository='example/fiction';
+  const fields=()=>({requestId:crypto.randomUUID(),revision:bugs.getReport(actor,id).revision,targetVersion:'rc1',developerNote:''});
+  function recur(){
+    for(let i=0;i<4 && bugs.getReport(actor,id).status!=='checking';i++)bugs.updateStatus(actor,id,fields());
+    bugs.recordConfirmation(actor,id,{...fields(),result:'unresolved',version:'rc1',note:''});
+  }
+  const plan=store.loadPlans().plans[0],entryId=plan.history[0].id;
+  store.db.prepare('DELETE FROM plan_bug_links WHERE history_id=?').run(entryId);
+  const row=async()=> (await load()).tasks.find(task=>task.caseId===unit.caseId);
+  await schedule(await row(),'再確認係');
+  await load(changeFor(await load(),[]));
+  const prior=await row();
+  recur();
+  bugs.db.prepare("UPDATE registration_queue SET state='registered',issue_number=101,repository=? WHERE report_id=?").run(repository,id);
+  const link=resultBugs(bugs,{client:{repository}},repository);
+  link.link(store.db,{planId:plan.id,revision:plan.revision,...unit,entryId,reportId:id,repository,number:101});
+  assert.deepEqual((await row()).reportIds,[id]);
+  assert.equal((await row()).key,prior.key);
+  assert.equal((await row()).points,prior.points);
+  assert.equal((await row()).at,at);
+  recur();
+  assert.equal((await row()).at,null);
+  assert.equal((await row()).points,null);
+});
+
+test('負荷は順序を含む更新番号を照合し、長い候補名を全作業に繰り返さずに保存する',async t=>{
+  const {load,select,scope,send}=await setup(t);
+  Object.assign(scope,select('候'.repeat(500)));
+  const data=await load();
+  const body={revision:data.revision,taskPoints:data.tasks.map((_,i)=>i+0.25),people:[]};
+  const saved=await load(body);
+  assert.deepEqual(saved.tasks.map(t=>t.points),body.taskPoints);
+  assert.equal((await send('load',body)).status,409);
+  assert.equal((await send('load',{...body,revision:saved.revision,taskPoints:[]})).status,400);
+  assert.equal((await send('load',{...body,revision:saved.revision,people:['x'.repeat(1500000)]})).status,413);
+});

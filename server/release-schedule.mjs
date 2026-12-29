@@ -47,7 +47,36 @@ function reportCycles(store, reports) {
   return cycles;
 }
 
-function scheduleItems(detail, reportStore) {
+// 訂正は元の実施にまとめ、表示用の履歴IDは変えない。
+function scheduleHistory(db,plan) {
+  const linked = new Map();
+  const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+  if(has.get('release_link_cycles')){
+    const query=db.prepare('SELECT history_id,cycle FROM release_link_cycles JOIN plan_history ON id=history_id WHERE plan_id=?');
+    for(const row of query.all(Number(plan.id.slice(3)))) linked.set(row.history_id,row.cycle);
+  }
+  const runs=new Map(),groups=new Map(),beforeLink=new Map();
+  // 同じ報告が複数回関連する場合は最初の関連を使う。
+  for(const h of plan.history.slice().reverse()){
+    const a=h.after;
+    if(!a?.caseId || !a.envId || a.retestChanged)continue;
+    const group=JSON.stringify([a.caseId,a.envId]);
+    if(!h.corrector || !groups.has(group))groups.set(group,[]);
+    const entries=groups.get(group);
+    entries.push(h.id);
+    runs.set(h.id,entries);
+    for(const id of [h.reportId,h.linkedBug?.reportId]){
+      if(!id)continue;
+      const key=JSON.stringify([a.caseId,a.envId,id]);
+      if(!beforeLink.has(key))beforeLink.set(key,linked.get(h.id)??0);
+    }
+  }
+  const schedule=has.get('release_schedule') && db.prepare('SELECT 1 FROM release_schedule WHERE item_key=?');
+  const load=has.get('release_load') && db.prepare('SELECT 1 FROM release_load WHERE id=?');
+  return {runs,beforeLink,saved:key=>schedule?.get(key)||load?.get(key)};
+}
+
+function scheduleItems(detail, reportStore, history) {
   const {version,candidateBuild,planId} = detail.scope;
   const cycles = reportCycles(reportStore,detail.reports);
   const items = [];
@@ -66,8 +95,16 @@ function scheduleItems(detail, reportStore) {
   for (const unit of remaining) {
     const {caseId,envId,caseTitle,condition,reportIds} = unit;
     // 候補での新しい実施と再発だけを区切りにする。関連報告の追加だけでは増やさない。
-    const cycle = reportIds.reduce((value,id)=>Math.max(value,cycles.get(id).cycle ?? 0),0);
-    add('retest',[planId,caseId,envId,unit.latest?.entryId ?? null,cycle],
+    const cycle = reportIds.reduce((value,id)=>{
+      const event=cycles.get(id).cycle ?? 0;
+      const prior=history.beforeLink.get(JSON.stringify([caseId,envId,id])) ?? 0;
+      return event>prior ? Math.max(value,event) : value;
+    },0);
+    // 旧版で訂正後に予定や残ptを保存した場合は、そのキーを維持する。
+    const entries=history.runs.get(unit.latest?.entryId) ?? [unit.latest?.entryId ?? null];
+    const saved=entries.length>1 ? entries.findLast(id=>history.saved(JSON.stringify(
+      [version,candidateBuild,'retest',planId,caseId,envId,id,cycle]))) : null;
+    add('retest',[planId,caseId,envId,saved ?? entries[0],cycle],
       {planId,caseId,envId,caseTitle,condition,reportIds,reason:unit.reason,href:unit.href,observed:unit.observed,initialRun:unit.reason==='not_run'});
   }
   return items;
@@ -104,7 +141,8 @@ export function releaseSchedule(getStore, bugs, reportStore, params, change = un
   const db = getStore().db;
   const plan = db.prepare('SELECT revision FROM test_plans WHERE id=? AND deleted_at IS NULL');
   const before = plan.get(id);
-  const detail = releaseReadiness(getStore,bugs,new URLSearchParams({planId,candidateBuild}));
+  let planData;
+  const detail = releaseReadiness(getStore,bugs,new URLSearchParams({planId,candidateBuild}),value=>{planData=value;});
   if (!detail.scope) unavailable();
   if (!detail.scope.configured || detail.scope.version !== version || detail.scope.revision !== revision) conflict();
   const required = detail.units.filter(row=>row.required === true);
@@ -120,7 +158,7 @@ export function releaseSchedule(getStore, bugs, reportStore, params, change = un
     const current = readScope(db,{id:planId,version});
     if (!before || plan.get(id)?.revision !== before.revision || current.revision !== revision ||
         current.candidateBuild !== candidateBuild) conflict();
-    const items = readItems(db,scheduleItems(detail,reportStore));
+    const items = readItems(db,scheduleItems(detail,reportStore,scheduleHistory(db,planData)));
     if (!load && change !== undefined) saveItem(db,items,change);
     const response = load ? load(db,target,items,change) : {scope:target,items};
     db.exec('COMMIT');
