@@ -128,6 +128,12 @@ test('判断作業の条件と進捗をCLIで上書きせず、画面での判�
   const edit = action => store.transact(draft => updateProject(draft,'two',action));
   edit(data => addDecision(data,'two','t',{title:'会場を決める',options:['東館','西館']}));
   const {id,decisionId} = (await list()).tasks.find(t=>t.decisionId);
+  const [parentId] = save({op:'outcome.add',goalId:'g',title:'会場の決定'});
+  save({op:'task.update',id,parentId,owner:'担当A',estimateRole:'budget',estimatePoints:0});
+  const decision = (await list()).tasks.find(t=>t.id===id);
+  assert.equal(decision.parentId,parentId);
+  assert.equal(decision.estimateRole,'budget');
+  assert.equal(decision.decisionId,decisionId);
   const original = store.snapshot();
   for (const attempt of [
     {op:'task.update',id,criteria:[]}, {op:'task.update',id,title:'別の判断'},

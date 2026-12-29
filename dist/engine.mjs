@@ -1,4 +1,4 @@
-import { countedPoints, missingEstimatesFor } from './manual-outcome.mjs';
+import { budgetLowerBound, countedPoints, missingEstimatesFor } from './manual-outcome.mjs';
 import { capacityLimit, sumEstimates, assessLoad } from './capacity.mjs';
 export function createSample() {
   const sampleEstimates = { read: 0.5, timeline: 1, preview: 2, move: 3, multi: 1, delete: 1, format: 0.5, save: 2, restore: 1, check: 1,
@@ -219,7 +219,13 @@ function hasRemainingWork(state, task) {
 }
 function workloadBucket(state, tasks) {
   const totals = sumEstimates(tasks.map(t => hasEstimate(t) ? countedPoints(state,t) : null));
-  if (tasks.some(t => t.estimateRole === 'budget')) totals.missingEstimates = missingEstimatesFor(state,tasks);
+  if (totals.missingEstimates && tasks.some(t => t.estimateRole === 'budget')) {
+    const ids = new Set(tasks.map(t => t.id));
+    const lowerBounds = tasks.filter(t => t.estimateRole === 'budget' && countedPoints(state,t) === null)
+      .map(t => budgetLowerBound(state,t,ids));
+    totals.knownPoints = sumEstimates([totals.knownPoints, ...lowerBounds]).knownPoints;
+    totals.missingEstimates = missingEstimatesFor(state,tasks);
+  }
   return { tasks, ...totals };
 }
 // limit は capacityLimit の結果。渡さないとき、と担当者のいない作業（未担当）には、上限を当てない。
@@ -232,15 +238,16 @@ export function workloadForTasks(state, tasks, limit = null) {
   }
   return [...groups].map(([owner, assigned]) => {
     const remaining = assigned.filter(t => hasRemainingWork(state,t));
-    const active = [], ready = [], waiting = [];
+    const active = [], ready = [], waiting = [], unallocated = [];
     for (const task of remaining) {
-      if (blockers(state, task).length) waiting.push(task);
+      if (task.status === 'done') unallocated.push(task);
+      else if (blockers(state, task).length) waiting.push(task);
       else if (task.status === 'active') active.push(task);
       else if (task.status === 'todo') ready.push(task);
       else waiting.push(task);
     }
     const bucket = workloadBucket(state, remaining);
-    return { owner, assigned, ...bucket, load: owner === null ? null : assessLoad(bucket, limit), active: workloadBucket(state, active), ready: workloadBucket(state, ready), waiting: workloadBucket(state, waiting) };
+    return { owner, assigned, ...bucket, load: owner === null ? null : assessLoad(bucket, limit), active: workloadBucket(state, active), ready: workloadBucket(state, ready), waiting: workloadBucket(state, waiting), unallocated: workloadBucket(state, unallocated) };
   });
 }
 // 上限との比較は期間全体の作業で行う。目標を絞った内訳には、その目標以外の作業が入らないため当てない。

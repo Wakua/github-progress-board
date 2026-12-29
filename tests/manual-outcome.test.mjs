@@ -108,6 +108,49 @@ test('明細を完了するとその見積だけを完了分に加え、枠の�
   assert.equal(plan.goals[0].progress.percent,23);
 });
 
+test('未入力の明細を含む期間は確認できる下限だけで超過を判定する', () => {
+  const {a,save,store}=setup();
+  const [id]=save({op:'task.add',goalId:'g',parentId:a,title:'受付',owner:'担当A',
+    iterationId:'period',status:'todo',estimateRole:'detail'});
+  const load=()=>{
+    const {data}=store.snapshot().projects[1];
+    return workloadForTasks(data,iterationWork(data,'period').tasks,{points:5,days:5,phase:'upcoming'})[0];
+  };
+  const row=load();
+  assert.equal(row.points,null);
+  assert.equal(row.missingEstimates,1);
+  assert.equal(row.knownPoints,10);
+  assert.deepEqual(row.load,{limit:5,days:5,phase:'upcoming',status:'over',excess:5,atLeast:true});
+  assert.equal(row.unallocated.points,null);
+  save({op:'task.update',id:'shared',estimatePoints:12});
+  assert.equal(load().knownPoints,12);
+  save({op:'task.update',id:'shared',estimatePoints:3,iterationId:null});
+  assert.equal(load().knownPoints,7);
+  save({op:'task.update',id:'shared',iterationId:'period'},{op:'task.update',id,iterationId:null});
+  assert.equal(load().knownPoints,3);
+  assert.equal(load().load.status,'unknown');
+  save({op:'task.update',id,iterationId:'period',estimatePoints:0});
+  assert.equal(load().points,10);
+  assert.equal(load().load.atLeast,false);
+});
+
+test('完了した見積枠の未分解分は待ちに含めず、使い切れば残量から外す', () => {
+  const {store,save}=setup();
+  const load=()=>{
+    const {data}=store.snapshot().projects[1];
+    return workloadForTasks(data,data.tasks)[0];
+  };
+  const row=load();
+  assert.equal(row.points,10);
+  assert.equal(row.unallocated.points,7);
+  assert.deepEqual(row.unallocated.tasks.map(t=>t.id),['budget']);
+  assert.equal(row.ready.points,3);
+  assert.equal(row.waiting.tasks.length,0);
+  save({op:'task.update',id:'shared',estimatePoints:10});
+  assert.equal(load().unallocated.tasks.length,0);
+  assert.equal(load().points,10);
+});
+
 test('0ptの明細が完了しても未分解分を減らさない',()=>{
   const {store}=setup();
   const {data}=store.snapshot().projects[1];

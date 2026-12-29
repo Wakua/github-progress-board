@@ -11,7 +11,13 @@ export function planWorkspaceMigration(current, incoming) {
     if (existing) {
       if (canonical(existing) !== canonical(project)) throw new Error(`同じプロジェクトIDの異なるデータがあります：${project.name}。両方を書き出し、内容を確認してください。既存データは上書きしません。`);
       skipped.push(project.id);
-    } else { next.projects.push(structuredClone(project)); added.push(project.id); }
+    } else {
+      if (project.data.parentIssues.some(parent => parent.outcome)) {
+        throw new Error('成果のある計画はクラウドに移行できません。クラウドでは所属や見積枠を変更できないため、ブラウザ保存で続けてください。');
+      }
+      next.projects.push(structuredClone(project));
+      added.push(project.id);
+    }
   }
   if (!current.projects.length) next.selectedProjectId = incoming.selectedProjectId;
   validateWorkspace(next);

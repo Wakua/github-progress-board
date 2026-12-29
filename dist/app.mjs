@@ -905,8 +905,12 @@ function renderPanelContent() {
     const period = state.iterations.find(i => i.id === id);
     const rows = period ? iterationWorkload(state, id, goalId || undefined) : workloadForTasks(state, orderedTasks(state, goalId || undefined).filter(t => !state.iterations.some(i => i.id === t.iterationId)));
     const row = rows.find(item => item.owner === owner);
-    $('#drawer-title').textContent = `${owner || '未担当'}の未完了作業`;
-    body.innerHTML = `<p class="panel-goal">${escape(period ? iterationLabel(period) : '未割当・割当未確認')}${goalId ? ` · ${escape(findGoal(state, goalId).shortTitle || findGoal(state, goalId).title)}` : ''}</p><p class="workload-detail-total">${row ? workloadPoints(row) : '0pt'}<small>残り ${row?.tasks.length || 0}件</small></p>${workloadLimitMarkup(row?.load)}${row?.tasks.length ? [['active', '作業中'], ['ready', '着手可能'], ['waiting', '待ち・確認']].filter(([key]) => row[key].tasks.length).map(([key, label]) => `<section class="detail-section workload-detail-section"><h3>${label} <span class="muted-count">${workloadPoints(row[key])}</span></h3><ul class="compact-task-list">${row[key].tasks.map(task => workloadTaskRow(task, !goalId)).join('')}</ul></section>`).join('') : '<p class="empty-message">未完了の作業はありません。</p>'}<details class="panel-note"><summary>ポイントの集計方法</summary><p>見積枠は未分解分、ほかは未完了のEstimateを集計します。上限は1日1ptの目安で、実際の稼働時間や不在は表しません。</p></details>`;
+    const unallocatedCount = row?.unallocated.tasks.length ?? 0;
+    const count = unallocatedCount
+      ? `未完了 ${row.tasks.length - unallocatedCount}件 · 未分解 ${unallocatedCount}件`
+      : `残り ${row?.tasks.length || 0}件`;
+    $('#drawer-title').textContent = `${owner || '未担当'}の${unallocatedCount ? '未完了作業と未分解分' : '未完了作業'}`;
+    body.innerHTML = `<p class="panel-goal">${escape(period ? iterationLabel(period) : '未割当・割当未確認')}${goalId ? ` · ${escape(findGoal(state, goalId).shortTitle || findGoal(state, goalId).title)}` : ''}</p><p class="workload-detail-total">${row ? workloadPoints(row) : '0pt'}<small>${count}</small></p>${workloadLimitMarkup(row?.load)}${row?.tasks.length ? [['active', '作業中'], ['ready', '着手可能'], ['waiting', '待ち・確認'], ['unallocated', '未分解']].filter(([key]) => row[key].tasks.length).map(([key, label]) => `<section class="detail-section workload-detail-section"><h3>${label} <span class="muted-count">${workloadPoints(row[key])}</span></h3><ul class="compact-task-list">${row[key].tasks.map(task => workloadTaskRow(task, !goalId)).join('')}</ul></section>`).join('') : '<p class="empty-message">未完了の作業はありません。</p>'}<details class="panel-note"><summary>ポイントの集計方法</summary><p>見積枠は未分解分、ほかは未完了のEstimateを集計します。上限は1日1ptの目安で、実際の稼働時間や不在は表しません。</p></details>`;
     return;
   }
   if (type === 'overdue') {

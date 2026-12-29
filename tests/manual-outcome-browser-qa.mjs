@@ -164,6 +164,13 @@ try {
   assert.equal((await read()).tasks[2].estimateRole,undefined);
   assert.equal(await page.locator('#task-parent').evaluate(el=>el.getBoundingClientRect().right<=innerWidth),true);
   await page.locator('#task-parent').selectOption('g');
+  const beforeSave = await page.locator('#task-parent').elementHandle();
+  await button('Estimateを更新').click();
+  await page.waitForFunction(previous=>!previous.isConnected && !document.querySelector('main').hasAttribute('aria-busy'), beforeSave);
+  assert.equal(await page.locator('#task-parent').inputValue(),'g');
+  assert.equal(await page.locator('#task-estimate-role').isDisabled(),true);
+  assert.equal(await page.locator('#task-estimate-role').inputValue(),'');
+  assert.equal((await read()).tasks[2].parentId,added.ids[0]);
   await button('所属を更新').focus();
   await page.keyboard.press('Enter');
   await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).projects[0].data.tasks[2].parentId==='g',STORAGE_KEY);

@@ -82,6 +82,16 @@ export function budgetBreakdown(data, budget) {
     excessPoints:difference === null ? null : Math.max(0,-difference)};
 }
 
+// 未入力の明細がすべて残量の対象なら、その見積を増やしても枠と明細の合計は減らない。
+// 別期間や完了済みの明細に未入力があると、枠の残りを保証できない。
+export function budgetLowerBound(data, budget, remainingIds) {
+  if (budget.estimatePoints == null) return 0;
+  const details = includedDetails(data, budget);
+  if (details.some(t => t.estimatePoints == null && !remainingIds.has(t.id))) return 0;
+  const known = sumEstimates(details.map(t => t.estimatePoints)).knownPoints;
+  return Math.max(0, round(budget.estimatePoints - known));
+}
+
 export const countedPoints = (data, task) => task.estimateRole === 'budget'
   ? budgetBreakdown(data, task).unallocatedPoints : task.estimatePoints;
 
