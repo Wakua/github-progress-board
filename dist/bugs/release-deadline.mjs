@@ -59,30 +59,37 @@ export function compareDeadline(items, byId) {
   if (!publish) hold.push('公開予定未入力');
   if (missing.size) hold.push('予定不足 '+missing.size+'件');
   if (reversed.size) hold.push('順序を確認');
-  const decision = !tests.length ? '残りの組なし' : hold.length ? '日程保留 · '+hold.join(' · ') :
-    '最終見込み '+latest.at.replace('T',' ')+' · '+timing(latest.at,publish);
-  return {decision,missing,reversed,comparisons,publish};
+  const ready = tests.length && !hold.length;
+  const headline = !tests.length ? '残りの組なし' : ready ? latest.at.replace('T',' ') : '日程保留';
+  const reason = !tests.length ? '' : ready ? timing(latest.at,publish) : hold.join(' · ');
+  const decision = [(ready ? '最終見込み ' : '')+headline,reason].filter(Boolean).join(' · ');
+  return {decision,headline,reason,missing,reversed,comparisons,publish};
 }
 
 export function clearDeadline(header) {
-  header.querySelector('.deadline-summary')?.remove();
+  for(const group of header.parentElement.querySelectorAll('.needs-input'))group.classList.remove('needs-input');
   for (const note of header.parentElement.querySelectorAll('.deadline-note')) note.remove();
 }
 
-export function showDeadline(header,items,byId,controls) {
+export function showDeadline(header,items,byId,controls,forecast) {
   clearDeadline(header);
-  const {decision,missing,reversed,comparisons,publish} = compareDeadline(items,byId);
+  const {headline,reason,missing,reversed,comparisons,publish} = compareDeadline(items,byId);
   const summary = document.createElement('strong');
   summary.className = 'deadline-summary';
-  summary.textContent = decision;
+  const value=document.createElement('b');
+  value.textContent=headline;
+  const note=document.createElement('small');
+  note.textContent=reason;
+  summary.classList.toggle('late',reason.startsWith('+')||headline==='日程保留');
+  summary.append(value,' ',note);
   summary.setAttribute('aria-live','polite');
-  header.append(summary);
+  forecast.replaceChildren(forecast.firstElementChild,summary);
   for (const [key,buttons] of controls) {
     const comparison = comparisons.get(key);
     const parts = [];
     if (comparison) {
       if (missing.has(key) && comparison.ranks.length) parts.push(comparison.ranks.join('・'));
-      parts.push(publish ? '公開 '+publish.replace('T',' ') : '公開予定未入力');
+      if(!publish)parts.push('公開予定未入力');
       if (comparison.delta) parts.push(comparison.delta);
     }
     if (missing.has(key)) parts.push(missing.get(key).join('・')+'不足');
@@ -95,7 +102,11 @@ export function showDeadline(header,items,byId,controls) {
         note.classList.add('deadline-alert');
       }
       note.textContent = parts.join(' · ');
-      button.after(note);
+      const time=button.querySelector('.work-time');
+      if(time)time.append(note);
+      else button.after(note);
+      const details=button.closest('.schedule-report');
+      if(details && note.classList.contains('deadline-alert'))details.classList.add('needs-input');
     }
   }
 }

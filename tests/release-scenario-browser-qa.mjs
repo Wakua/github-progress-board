@@ -21,7 +21,7 @@ try {
     external.push(url);
     return route.abort();
   });
-  const button=page.getByRole('button',{name:'担当を試算'});
+  const button=page.getByRole('button',{name:'担当を試算',exact:true});
   const dialog=page.getByRole('dialog');
   const shot=async name=>{
     const extra=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('#remaining-units,dialog[open]')].map(el=>el.scrollWidth-el.clientWidth));
@@ -36,6 +36,16 @@ try {
   await page.goto(origin+'/bugs/');
   await button.click({trial:true});
   await shot('01-list');
+  const rows=page.locator('.release-unit');
+  for(const [index,row] of (await rows.all()).entries()){
+    const action=row.locator('.row-trial');
+    await action.click();
+    assert.match(await dialog.getByLabel('試算する作業').locator('option:checked').innerText(),new RegExp('TC-'+(index+1)));
+    await dialog.getByLabel('仮の担当').selectOption('秋山');
+    await dialog.getByRole('button',{name:'試算を取り消す'}).click();
+    assert.ok(await action.evaluate(el=>el===document.activeElement));
+  }
+  assert.deepEqual(await snapshot(),before);
   await button.click();
   const target=dialog.getByLabel('試算する作業');
   const person=dialog.getByLabel('仮の担当');
@@ -96,7 +106,7 @@ try {
   await dialog.waitFor({state:'hidden'});
   await page.reload();
   await button.click({trial:true});
-  assert.match(await page.locator('.release-totals').innerText(),/合格 0 \/ 必須 3組/);
+  assert.match(await page.locator('.release-totals').innerText(),/必須テスト\s*0 \/ 3\s*合格/);
   assert.match(await page.locator('.deadline-summary').innerText(),/17:30/);
   assert.equal(await page.locator('.release-unit [data-rank="A"]').count(),2);
   assert.equal(await page.locator('.release-unit [data-rank="B"]').count(),1);
