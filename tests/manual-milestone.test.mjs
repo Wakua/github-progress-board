@@ -83,11 +83,28 @@ test('作業のない目標も節目を表示し、軸を延ばしても作業�
   }
 });
 
+test('先に登録した目標に節目しかなくても、作業のある目標より先に表示する',()=>{
+  const {store,save}=fixture();
+  save({...first,goalId:'h'});
+  const data=store.snapshot().projects[1].data;
+  data.goals.reverse();
+  const {input,result,milestone}=manualGanttModel(data,'2027-01-01');
+  const groups=releaseGoalGroups(milestone,result.tasks,input.issues);
+  assert.deepEqual(groups.map(g=>g.key),['local:h','local:g']);
+  assert.equal(goalSchedule(groups[0]).total,0);
+});
+
 test('中間マイルストーンを含むブラウザ保存の移行は、どの計画も変更する前に止める',()=>{
   const {save,store}=fixture();
   save(first);
   const incoming=store.snapshot(), current=emptyWorkspace(), before=structuredClone(incoming);
   assert.throws(()=>planWorkspaceMigration(current,incoming),/「two」に中間マイルストーン.*1件も移行しません/);
   assert.deepEqual(incoming,before);
+  assert.deepEqual(current,emptyWorkspace());
+  const existing=planWorkspaceMigration(incoming,incoming);
+  assert.deepEqual(existing.skipped,['one','two']);
+  assert.deepEqual(existing.added,[]);
+  save({op:'outcome.add',goalId:'g',title:'会場設営'});
+  assert.throws(()=>planWorkspaceMigration(current,store.snapshot()),/「two」に成果.*「two」に中間マイルストーン/);
   assert.deepEqual(current,emptyWorkspace());
 });

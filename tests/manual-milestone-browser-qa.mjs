@@ -18,9 +18,10 @@ try {
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
-  const page=await browser.newPage({viewport:{width:800,height:800}});
+  const context=await browser.newContext({viewport:{width:800,height:800}});
+  const page=await context.newPage();
   const errors=[];
-  await page.route('**/*',r=>{
+  await context.route('**/*',r=>{
     if (new URL(r.request().url()).origin===base) return r.continue();
     errors.push('外部通信');
     return r.abort();
@@ -54,6 +55,11 @@ try {
   await page.locator('#milestone-date').fill('2027-01-07');
   await button('登録して保存').click();
   await page.locator('.checkpoint-row').waitFor();
+  assert.equal(await page.locator('.checkpoint-row button:focus').count(),1);
+  await page.keyboard.press('Enter');
+  await page.locator('#milestone-name').waitFor();
+  assert.equal(await page.locator('#milestone-name').inputValue(),'会場下見');
+  await page.keyboard.press('Escape');
   await manage();
   await button('CLI接続を許可').click();
   await page.locator('summary[aria-label="プロジェクトの操作"]').click();
@@ -91,18 +97,40 @@ try {
   await cli(id,(await cli(id)).revision,ops,/画面で編集中/);
   await button('更新して保存').click();
   await page.locator('#detail-dialog').waitFor({state:'hidden'});
+  assert.match(await page.locator('.checkpoint-row button:focus').innerText(),/公開リハーサル/);
   const final=await cli(id);
   assert.deepEqual(final.milestones.map(m=>m.date),['2027-01-08','2027-01-21']);
   assert.deepEqual(final.tasks,current.tasks);
   assert.deepEqual((await read()).tasks,data.tasks);
+  await page.clock.setFixedTime(new Date('2027-01-05T03:00:00Z'));
   await page.reload();
   await button('開演準備').click();
   async function checkRows(view) {
     await view.locator('.checkpoint-row time',{hasText:'2027/01/21'}).waitFor({timeout:4000});
     assert.equal(await view.locator('.checkpoint-row').count(),2);
     assert.equal(await view.locator('[data-checkpoint-date]').count(),2);
+    // 1月5日を基準に、各目盛りで1月8日と21日の中央に旗があるかを測る。
+    for (const [scale,first,days] of [['day',4,1],['week',4,7],['month',1,31]]) {
+      await view.locator(`.scale-buttons button[data-scale="${scale}"]:visible`).click();
+      const ticks=view.locator('.dates:visible > span');
+      for (const date of [8,21]) {
+        const tick=await ticks.nth(Math.floor((date-first)/days)).boundingBox();
+        const flag=await view.locator(`[data-checkpoint-date="2027-01-${String(date).padStart(2,'0')}"]`).boundingBox();
+        const expected=tick.x+tick.width*((date-first)%days+0.5)/days;
+        const actual=flag.x+flag.width/2;
+        assert.ok(Math.abs(actual-expected)<1,`${scale} 1/${date}: ${actual} vs ${expected}`);
+      }
+    }
   }
   await checkRows(page);
+  const search=page.locator('[data-gantt-filter="search"]:visible');
+  await search.fill('一致する作業なし');
+  await page.locator('.gantt-filter-empty:visible').waitFor();
+  assert.equal(await page.locator('.checkpoint-row:visible').count(),0);
+  await search.fill('舞台を整える');
+  await page.locator('.checkpoint-row:visible').first().waitFor();
+  assert.equal(await page.locator('.checkpoint-row:visible').count(),2);
+  await search.fill('');
   await page.locator('.goal-heading button',{hasText:'内訳'}).first().click();
   await page.locator('[data-gantt=details-body]',{hasText:'公開リハーサル'}).waitFor();
   await page.keyboard.press('Escape');
@@ -115,6 +143,22 @@ try {
   await offline.goto(pathToFileURL(file).href);
   await checkRows(offline);
   assert.equal(await offline.locator('.add-checkpoint,.checkpoint-row button').count(),0);
+  // 一方のタブで保存した後、もう一方の編集中の名前で上書きできない。
+  const peer=await context.newPage();
+  peer.setDefaultTimeout(6000);
+  peer.on('pageerror',e=>errors.push(e.message));
+  await peer.goto(base);
+  for (const tab of [page,peer]) {
+    await tab.locator('.checkpoint-row button',{hasText:'公開リハーサル'}).click();
+  }
+  await page.locator('#milestone-name').fill('古いタブの変更');
+  await peer.locator('#milestone-date').fill('2027-01-22');
+  await peer.getByRole('button',{name:'更新して保存'}).click();
+  await page.locator('#storage-warning').waitFor();
+  assert.ok(await button('更新して保存').isDisabled());
+  assert.deepEqual((await read()).milestones.map(m=>[m.title,m.date]),
+    [['会場下見','2027-01-08'],['公開リハーサル','2027-01-22']]);
+  await peer.close();
   const blank=emptyWorkspace();
   const project=registerProject(blank,{name:'次回'},()=> 'demo2');
   addGoal(project.data,project.id,{title:'開催準備'},()=> 'goal2');
@@ -128,6 +172,11 @@ try {
   await page.locator('#tab-gantt').click();
   await page.locator('.checkpoint-row',{hasText:'打合せ'}).waitFor();
   assert.equal((await read()).tasks.length,0);
+  await page.locator('.checkpoint-row button').click();
+  await page.locator('#milestone-date').fill('2099-01-01');
+  await button('更新して保存').click();
+  await page.locator('.checkpoint-row .unavailable',{hasText:'表示範囲外'}).waitFor();
+  assert.equal(await page.locator('[data-checkpoint-date]').count(),0);
   assert.deepEqual(errors,[]);
   console.log('画面とCLIの双方向更新、別計画・競合拒否、再読込、折り畳み、オフライン表示を確認');
 } finally {

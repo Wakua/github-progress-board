@@ -1190,8 +1190,18 @@ document.addEventListener('submit', async event => {
     if (projectId !== workspace.selectedProjectId) return;
     const input = Object.fromEntries(fields);
     if (state.milestones?.some(m => m.id === id)) input.id = id;
-    await commitWorkspace(draft => updateProject(draft, projectId, data => saveMilestone(data, projectId, input)),
-      '中間マイルストーンを保存しました', closePanel, false);
+    let savedId;
+    const saved = await commitWorkspace(draft => updateProject(draft, projectId, data => {
+      savedId = saveMilestone(data, projectId, input);
+    }), '中間マイルストーンを保存しました', closePanel, false);
+    if (saved) {
+      const visible = (selector, key) => [...document.querySelectorAll(selector)]
+        .find(el => el.dataset.id === key && el.getClientRects().length);
+      const target = visible('.checkpoint-row button', savedId)
+        ?? visible('.overview-actions [data-action="milestone"]', input.goalId)
+        ?? $('summary[aria-label="プロジェクトの操作"]');
+      target?.focus();
+    }
     return;
   }
   if (type === 'period' && !cloudMode && panel?.type === 'period') {
