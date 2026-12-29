@@ -73,12 +73,21 @@ function validateProject(project) {
   if (!object(data) || data.project !== project.name) fail('プロジェクトのデータを確認してください。');
   for (const key of ['goals', 'parentIssues', 'tasks', 'iterations', 'decisions', 'history', 'order']) array(data[key], key);
   const issues = [...data.goals, ...data.parentIssues, ...data.tasks];
-  const entities = [...issues, ...data.iterations, ...data.decisions];
+  const milestones = data.milestones === undefined ? [] : data.milestones;
+  array(milestones, '中間マイルストーン');
+  const entities = [...issues, ...data.iterations, ...data.decisions, ...milestones];
   for (const entity of entities) {
     if (!object(entity) || entity.projectId !== project.id) fail('別プロジェクトのデータが混入しています。');
     id(entity.id); text(entity.title, '名前', true);
   }
   unique(entities.map(entity => entity.id), 'プロジェクト内のID');
+  for (const mark of milestones) {
+    text(mark.title, '中間マイルストーン名', true, 100);
+    if (!data.goals.some(goal => goal.id === mark.goalId)) fail('このプロジェクトの目標を選んでください。');
+    if (typeof mark.date !== 'string' || mark.date.startsWith('0000') || !iterationTiming({startDate:mark.date, durationDays:1}).endDate) {
+      fail('中間マイルストーンの日付を確認してください。');
+    }
+  }
   for (const issue of issues) issueNumber(issue.issueNumber);
   unique(issues.filter(issue => issue.issueNumber !== null).map(issue => issue.issueNumber), 'プロジェクト内のIssue番号');
   for (const parent of [...data.goals, ...data.parentIssues]) {
@@ -230,6 +239,23 @@ export function addGoal(data, projectId, { title, issueNumber: number = null }, 
   text(title, '目標名', true); issueNumber(number);
   const goal = { id: makeId(), projectId, title: title.trim(), issueNumber: number, issueState: 'unknown' };
   data.goals.push(goal); return goal;
+}
+
+// Milestones belong to a goal, independently of work estimates and iteration dates.
+export function saveMilestone(data, projectId, input) {
+  const marks = data.milestones ??= [];
+  const mark = input.id === undefined
+    ? { id:crypto.randomUUID(), projectId }
+    : marks.find(item => item.id === input.id && item.projectId === projectId);
+  if (!mark) fail('このプロジェクトの中間マイルストーンを選んでください。');
+  if ('title' in input) {
+    text(input.title, '中間マイルストーン名', true, 100);
+    mark.title = input.title.trim();
+  }
+  if ('goalId' in input) mark.goalId = input.goalId;
+  if ('date' in input) mark.date = input.date;
+  if (input.id === undefined) marks.push(mark);
+  return mark.id;
 }
 
 export function addTask(data, projectId, { title, goalId, issueNumber: number = null, status = 'unknown', criteria = [], estimatePoints = null }, makeId = () => crypto.randomUUID()) {

@@ -28,11 +28,11 @@ export function manualGanttModel(data, baseDate) {
         phase:read(null), workProgressPercent:read(null)},
     });
   }
+  // 極端な日付でも日単位の目盛りが画面を固めないよう、期間は詳細に残す。
+  const inRange = date => Math.abs(Date.parse(date)-Date.parse(baseDate)) <= 3660 * 86400000;
   // 棒は割当期間を示す。見積から作業日数や公開見込みを推測しない。
   for (const row of ordered) {
     const {iteration, startDate, endDate} = taskTiming(data, row, baseDate);
-    // 極端な日付でも日単位の目盛りが画面を固めないよう、期間は詳細に残す。
-    const inRange = date => Math.abs(Date.parse(date)-Date.parse(baseDate)) <= 3660 * 86400000;
     const scheduled = startDate && endDate && inRange(startDate) && inRange(endDate);
     const gap = !iteration ? '未割当' : !startDate ? '期間未設定' : '表示範囲外';
     tasks.push({
@@ -44,8 +44,12 @@ export function manualGanttModel(data, baseDate) {
       durationDisplay:scheduled ? iteration.durationDays+'日間' : gap, diagnosticIds:[],
     });
   }
+  const checkpoints = (data.milestones ?? []).map(({id,goalId,title,date})=>({
+    id, goalKey:keyOf(goalId), title, date,
+    inRange:inRange(date),
+  })).sort((a,b)=>a.date.localeCompare(b.date));
   const taskKeys = tasks.map(t=>t.key);
-  const milestone = {key:manualKey, title:'手動計画', manual:true, taskKeys,
+  const milestone = {key:manualKey, title:'手動計画', manual:true, checkpoints, taskKeys,
     targetTaskKeys:taskKeys, diagnosticIds:[], criticalTaskKeys:[]};
   return {
     milestone,

@@ -43,6 +43,12 @@ export function releaseGoalGroups(milestone, tasks, issues) {
   const groups = groupGanttTasks(tasks.filter(task => targets.has(task.key)), issues);
   const roots = new Set(issues.filter(issue => !issue.external && issue.parent.problem === null && issue.parent.value === null).map(issue => issue.key));
   const goals = groups.filter(group => group.children && roots.has(group.key));
+  if (milestone.manual) {
+    const marked = new Set(milestone.checkpoints?.map(mark => mark.goalKey));
+    for (const key of roots) {
+      if (marked.has(key) && !goals.some(goal => goal.key === key)) goals.push({key,children:[]});
+    }
+  }
   const others = [];
   const ungrouped = groups.filter(group => group.task || !roots.has(group.key));
   if (ungrouped.length) others.push({key:'ungrouped', title:'目標のない・特定できない作業', children:ungrouped});

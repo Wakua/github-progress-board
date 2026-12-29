@@ -749,3 +749,19 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
   .gantt-wide .name-header span:nth-child(2){padding-right:6px}
   .gantt-wide .name-header:has(.name-grip:focus-visible)>span:not(.name-grip){align-self:start;padding-top:4px}
 }
+
+/* 手動計画の中間マイルストーン。作業の棒と区別し、固定列に日付を残す。 */
+.gantt-wide .parent-heading .add-checkpoint{
+  flex:none;white-space:nowrap;font-size:11px;color:var(--accent);background:none;border:0;padding:0 3px;min-height:0
+}
+.gantt-wide .checkpoint-row .name>*{
+  display:flex;align-items:center;gap:5px;min-width:0;min-height:0;padding:0 6px;background:none;border:0;
+  font:inherit;color:var(--accent);text-align:left;white-space:nowrap
+}
+.gantt-wide .checkpoint-row .name>*::before{content:'⚑';font-size:14px}
+.gantt-wide .checkpoint-row .name>*>span{overflow:hidden;text-overflow:ellipsis}
+.gantt-wide .checkpoint-row .name>button:hover span,.gantt-wide .add-checkpoint:hover{text-decoration:underline}
+.gantt-wide .checkpoint-row time{margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums}
+.gantt-wide .checkpoint-row [data-checkpoint-date]{
+  position:absolute;top:50%;transform:translate(-50%,-50%);font-size:16px;line-height:1;color:var(--accent);z-index:1
+}
