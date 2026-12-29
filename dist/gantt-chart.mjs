@@ -324,7 +324,21 @@ function load() {
         label.dataset.owner = activity.owner;
         label.setAttribute('aria-label',label.title);
       }
-      toggle.after(label);
+      const intake = document.createElement(options.editMilestones ? 'button' : 'span');
+      intake.className = 'staff-intake';
+      intake.dataset.state = activity.intake.state;
+      intake.textContent = '依頼'+activity.intake.label;
+      const when = activity.intake.recordedAt
+        ? new Date(activity.intake.recordedAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（日本時間）'
+        : '有効な回答なし';
+      intake.title = activity.owner+'への新規依頼 · '+activity.intake.label+' · '+when;
+      if (options.editMilestones) {
+        intake.type = 'button';
+        intake.dataset.action = 'intake';
+        intake.dataset.owner = activity.owner;
+        intake.setAttribute('aria-label',intake.title);
+      }
+      toggle.after(label,intake);
     }
   }
   for (const button of chart.querySelectorAll('.gantt-plan-relation button')) {

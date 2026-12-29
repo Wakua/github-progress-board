@@ -143,3 +143,72 @@ test('同期間100件の重複警告を返し、中継できない大きさは�
   assert.equal(checkManualReply({assignmentWarnings:warnings}).assignmentWarnings.length,4950);
   assert.throws(()=>checkManualReply({text:'あ'.repeat(5600000)}),/大きすぎます/);
 });
+
+const intake=(owner,state)=>({op:'intake.set',owner,state});
+
+test('新規依頼の可否を稼働と別に保存し、主担当も共同担当も作業の選択を求めない',async()=>{
+  const {a,save,read,data}=fixture();
+  save({op:'task.update',id:a,coOwners:['乙']},activity('乙','waiting',a),activity('甲','working',a));
+  const before=data();
+  save(intake('乙','yes'),intake('甲','no'));
+  const {intake:answers,...rest}=data();
+  assert.deepEqual(rest,before);
+  assert.equal(answers.length,2);
+  assert.deepEqual((await read()).availability.map(p=>[p.owner,p.state,p.intake.state,p.taskIds]),
+    [['甲','working','no',[a]],['乙','waiting','yes',[a]]]);
+  save(activity('乙','unknown'));
+  assert.deepEqual(data().intake,answers);
+  save(intake('乙','check'));
+  const after=await read();
+  assert.equal(after.availability[1].intake.state,'check');
+  assert.ok(after.availability[1].intake.recordedAt);
+});
+
+test('未記録と日替わりは要確認。空きから依頼可を推測しない',async()=>{
+  const {save,read,data}=fixture();
+  save(activity('甲','free'));
+  assert.deepEqual((await read()).availability[0].intake,{state:'check',recordedAt:null});
+  save(intake('甲','yes'));
+  const plan=data();
+  plan.intake[0].recordedAt='2027-01-04T14:59:59Z';
+  assert.equal(availability(plan,'2027-01-04')[0].intake.state,'yes');
+  assert.deepEqual(availability(plan,'2027-01-05')[0].intake,{state:'check',recordedAt:null});
+});
+
+test('期間・作業状態・担当変更では該当する人の回答だけを失効させる',async()=>{
+  const {a,b,save,first,read}=fixture();
+  const states=async()=>Object.fromEntries((await read()).availability.map(p=>[p.owner,p.intake.state]));
+  save(intake('甲','yes'),intake('乙','no'),{op:'period.update',id:first,endDate:'2027-01-04'});
+  assert.deepEqual(await states(),{甲:'check',乙:'no'});
+  save(intake('甲','yes'),{op:'progress.set',id:a,status:'active'});
+  assert.deepEqual(await states(),{甲:'check',乙:'no'});
+  save(intake('甲','yes'),{op:'task.update',id:b,coOwners:['甲']},{op:'task.update',id:b,coOwners:[]});
+  assert.deepEqual(await states(),{甲:'check',乙:'no'});
+  save({op:'task.update',id:a,coOwners:['乙']},intake('乙','yes'),intake('甲','no'));
+  assert.deepEqual(await states(),{甲:'no',乙:'yes'});
+  save({op:'task.update',id:a,owner:'乙',coOwners:['甲']});
+  assert.deepEqual(await states(),{甲:'check',乙:'check'});
+});
+
+test('古いタブで変更された割当を読み込んでも以前の依頼可は使わない',()=>{
+  const {save,store,saved,open}=fixture();
+  save(intake('甲','yes'));
+  const stale=store.snapshot();
+  assert.throws(()=>planWorkspaceMigration(emptyWorkspace(),stale),/新規依頼.*1件も移行しません/);
+  stale.projects[0].data.tasks[0].status='active';
+  const raw=JSON.stringify(stale);
+  saved.set(STORAGE_KEY,raw);
+  const loaded=open();
+  assert.equal(loaded.status().readOnly,false);
+  assert.equal(availability(loaded.snapshot().projects[0].data)[0].intake.state,'check');
+  assert.equal(saved.get(STORAGE_KEY),raw);
+});
+
+test('新規依頼に作業ID、未登録の担当、不正値を含む一括更新は保存しない',()=>{
+  const {a,save,store}=fixture();
+  const before=store.snapshot();
+  for(const op of [{...intake('甲','yes'),taskId:a},intake('丙','yes'),intake('甲','working'),intake('乙',null)]) {
+    assert.throws(()=>save(intake('乙','yes'),op));
+    assert.deepEqual(store.snapshot(),before);
+  }
+});

@@ -16,7 +16,7 @@ export function planWorkspaceMigration(current, incoming) {
     const hasOutcomes = project.data.parentIssues.some(parent => parent.outcome);
     if (hasOutcomes) blocked.push(`「${project.name}」`);
     if (project.data.milestones?.length) marked.push(`「${project.name}」`);
-    const hasTeam = project.data.activities?.length || project.data.tasks.some(t=>t.coOwners?.length);
+    const hasTeam = project.data.intake?.length || project.data.activities?.length || project.data.tasks.some(t=>t.coOwners?.length);
     if (hasTeam) shared.push(`「${project.name}」`);
     if (!hasTeam && !hasOutcomes && !project.data.milestones?.length) {
       next.projects.push(structuredClone(project));
@@ -25,7 +25,7 @@ export function planWorkspaceMigration(current, incoming) {
   }
   if (blocked.length || marked.length || shared.length) {
     const reasons = [
-      shared.length ? `${shared.join('、')}に共同担当または稼働の記録があります。クラウドでは編集できません。` : '',
+      shared.length ? `${shared.join('、')}に共同担当または稼働の記録、新規依頼の回答のいずれかがあります。クラウドでは編集できません。` : '',
       blocked.length ? `${blocked.join('、')}に成果があります。クラウドでは所属や見積枠を変更できません。` : '',
       marked.length ? `${marked.join('、')}に中間マイルストーンがあります。クラウドでは編集できません。` : '',
     ];

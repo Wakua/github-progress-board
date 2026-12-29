@@ -61,8 +61,53 @@ export function recordActivity(data, {owner,state,taskId=null}) {
   return owner;
 }
 
+export const intakeNames = { yes:'可', no:'不可', check:'要確認' };
+
+function intakeStamp(data, owner) {
+  // 旧版からの更新でも、主担当と共同担当の交替や日程の変更を検出する。
+  return JSON.stringify(assigned(data,owner).map(task=>{
+    const period = data.iterations.find(i=>i.id===task.iterationId);
+    return [task.id,taskOwner(task)===owner,task.status,task.iterationId,period?.startDate,period?.durationDays];
+  }).sort(([a],[b])=>a<b?-1:a>b?1:0));
+}
+
+export function recordIntake(data, {owner,state}) {
+  if (typeof owner!=='string' || !assigned(data,owner).length) throw new Error('この計画の担当者を選んでください。');
+  if (typeof state!=='string' || !Object.hasOwn(intakeNames,state)) throw new Error('新規依頼の可否を確認してください。');
+  const entries = (data.intake ?? []).filter(entry=>entry.owner!==owner);
+  entries.push({owner,state,recordedAt:new Date().toISOString(),stamp:intakeStamp(data,owner)});
+  data.intake = entries;
+  return owner;
+}
+
+export function invalidateIntake(data) {
+  if (!data.intake) return;
+  data.intake = data.intake.filter(entry=>entry.stamp===intakeStamp(data,entry.owner));
+  if (!data.intake.length) delete data.intake;
+}
+
+function intakeFor(data,owner,today) {
+  const entry = data.intake?.find(item=>item.owner===owner);
+  if (entry && todayInTokyo(new Date(entry.recordedAt))===today && entry.stamp===intakeStamp(data,owner)) {
+    return {state:entry.state,recordedAt:entry.recordedAt};
+  }
+  return {state:'check',recordedAt:null};
+}
+
 export function validateAvailability(data, reading = false) {
   for (const task of data.tasks) validateTeam(task);
+  if (data.intake !== undefined) {
+    if (!Array.isArray(data.intake)) throw new Error('新規依頼の記録を確認してください。');
+    const owners = new Set();
+    for (const record of data.intake) {
+      if (!record || typeof record.owner!=='string' || !record.owner || owners.has(record.owner) ||
+          typeof record.state!=='string' || !Object.hasOwn(intakeNames,record.state) ||
+          typeof record.stamp!=='string' || typeof record.recordedAt!=='string' ||
+          !Number.isFinite(Date.parse(record.recordedAt))) throw new Error('新規依頼の記録を確認してください。');
+      owners.add(record.owner);
+    }
+    if (reading) invalidateIntake(data);
+  }
   if (data.activities === undefined) return;
   if (!Array.isArray(data.activities)) throw new Error('稼働の記録を確認してください。');
   const seen = new Set();
@@ -93,13 +138,14 @@ export function availability(data, today=todayInTokyo()) {
     people.get(name).push(task);
   }
   return [...people].map(([owner,tasks])=>{
+    const intake = intakeFor(data,owner,today);
     const entry = data.activities?.find(a=>a.owner===owner);
     if (entry && todayInTokyo(new Date(entry.recordedAt))===today) {
-      return {owner,state:entry.state,taskIds:entry.taskId ? [entry.taskId] : [],recordedAt:entry.recordedAt};
+      return {owner,intake,state:entry.state,taskIds:entry.taskId ? [entry.taskId] : [],recordedAt:entry.recordedAt};
     }
     const working = tasks.filter(t=>t.status==='active');
     const waiting = tasks.filter(t=>t.status==='review');
-    return {owner,state:working.length?'working':waiting.length?'waiting':'unknown',
+    return {owner,intake,state:working.length?'working':waiting.length?'waiting':'unknown',
       taskIds:(working.length ? working : waiting).map(t=>t.id),recordedAt:null};
   });
 }

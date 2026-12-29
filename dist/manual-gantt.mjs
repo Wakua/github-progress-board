@@ -1,4 +1,4 @@
-import { availability, assignmentWarnings, activityNames } from './manual-availability.mjs';
+import { availability, assignmentWarnings, activityNames, intakeNames } from './manual-availability.mjs';
 import { orderedTasks, statusLabel, taskOwner, taskTiming } from './engine.mjs';
 
 export const manualKey = 'manual';
@@ -49,7 +49,8 @@ export function manualGanttModel(data, baseDate) {
     id, goalKey:keyOf(goalId), title, date,
     inRange:inRange(date),
   })).sort((a,b)=>a.date.localeCompare(b.date));
-  const staff = availability(data,baseDate).map(({owner,state,taskIds,recordedAt})=>({
+  const staff = availability(data,baseDate).map(({owner,state,taskIds,recordedAt,intake})=>({
+    intake:{...intake,label:intakeNames[intake.state]},
     owner, state, label:activityNames[state], keys:taskIds.map(keyOf), recordedAt,
   }));
   const warnings = assignmentWarnings(data);

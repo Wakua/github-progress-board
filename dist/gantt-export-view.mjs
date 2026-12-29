@@ -26,7 +26,7 @@ if (!plan && options.groups.length) {
 }
 
 const exportDate = milestone.manual ? null : new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(input.fetchedAt));
-document.getElementById('export-date').textContent = milestone.manual ? '手動計画 · 基準日 ' + input.baseDate + (milestone.staff?.length ? ' · 稼働は保存時点' : '') : '取得 ' + exportDate + ' JST · 基準日 ' + input.baseDate;
+document.getElementById('export-date').textContent = milestone.manual ? '手動計画 · 基準日 ' + input.baseDate + (milestone.staff?.length ? ' · 稼働・依頼可否は保存時点' : '') : '取得 ' + exportDate + ' JST · 基準日 ' + input.baseDate;
 
 const view = {
   ...options,

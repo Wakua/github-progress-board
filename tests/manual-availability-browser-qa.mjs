@@ -115,6 +115,15 @@ try {
     assert.equal(code,0,err);
     return JSON.parse(out);
   }
+  const intake=name=>page.locator('button.staff-intake[data-owner="'+name+'"]');
+  const answer=async(owner,value)=>{
+    await intake(owner).click();
+    assert.equal(await page.locator('#activity-task').count(),0);
+    await page.locator('#intake-state').selectOption(value);
+    await button('可否を記録').click();
+    await page.locator('#detail-dialog').waitFor({state:'hidden'});
+    assert.ok(await intake(owner).evaluate(el=>el===document.activeElement));
+  };
   const current=await cli(id);
   assert.deepEqual(current.tasks[0].coOwners,['井上']);
   assert.equal(current.availability.filter(a=>a.state==='working').length,2);
@@ -134,14 +143,31 @@ try {
   await cli(id,current.revision,ops,/版が変わりました/);
   assert.equal((await read()).tasks[2].estimatePoints,0);
   assert.deepEqual((await cli(id)).goals,current.goals);
+  await page.setViewportSize({width:390,height:820});
+  const beforeIntake=await read();
+  assert.equal(await intake('森').textContent(),'依頼要確認');
+  await answer('井上','yes');
+  await answer('青木','no');
+  const fromUI=await cli(id);
+  const intakeStates=plan=>Object.fromEntries(plan.availability.map(a=>[a.owner,a.intake.state]));
+  assert.deepEqual(intakeStates(fromUI),{青木:'no',井上:'yes',森:'check'});
+  const updates=[{op:'intake.set',owner:'青木',state:'yes'},{op:'intake.set',owner:'井上',state:'check'}];
+  await cli('other',fromUI.revision,updates,/一致しません/);
+  await cli(id,fromUI.revision,updates);
+  await cli(id,fromUI.revision,updates,/版が変わりました/);
   await page.reload();
   if(await mode.getAttribute('aria-pressed')!=='true') await mode.click();
-  await page.setViewportSize({width:390,height:820});
   assert.equal(await state('井上').textContent(),'確認待ち');
   assert.equal(await state('青木').textContent(),'不明');
   await state('井上').click();
   assert.equal(await page.locator('#activity-task').inputValue(),'b');
   await page.keyboard.press('Escape');
+  assert.equal(await intake('青木').textContent(),'依頼可');
+  assert.equal(await intake('井上').textContent(),'依頼要確認');
+  assert.equal(await state('井上').textContent(),'確認待ち');
+  const {intake:answers,...rest}=await read();
+  assert.equal(answers.length,2);
+  assert.deepEqual(rest,beforeIntake);
   const file=join(dir,'plan.html');
   const [download]=await Promise.all([page.waitForEvent('download'),button('HTMLを保存').click()]);
   await download.saveAs(file);
@@ -153,6 +179,8 @@ try {
   await offline.getByRole('button',{name:'担当者別',exact:true}).click();
   assert.equal(await offline.locator('.staff-state',{hasText:'確認待ち'}).count(),1);
   assert.equal(await offline.locator('button.staff-state').count(),0);
+  assert.equal(await offline.locator('.staff-intake[data-state=yes]').count(),1);
+  assert.equal(await offline.locator('button.staff-intake').count(),0);
   assert.equal(await offline.locator('[data-task="local:a"]').count(),2);
   await offline.locator('button[data-task="local:a"]').first().click();
   await offline.locator('[data-gantt=details-body]',{hasText:'共同担当'}).waitFor();
@@ -197,7 +225,7 @@ try {
     await stale.close();
   }
   assert.deepEqual(errors,[]);
-  console.log('担当別の表示、共同担当、重複、画面とCLIの稼働更新、集計、競合、再読込とオフラインに合格');
+  console.log('担当別の表示、共同担当、重複、画面とCLIの稼働・新規依頼の更新、集計、競合、再読込とオフラインに合格');
 } finally {
   await browser.close();
   server.closeAllConnections();
