@@ -45,8 +45,7 @@ function writeView(change) {
 }
 const attentionReasonFilters = new Map();
 const attentionMe = new Map(Object.entries(readView().attentionMe || {}).filter(([, value]) => typeof value === 'string'));
-let viewTab = ['gantt','my-work','iterations','attention','release'].includes(readView().tab) ? readView().tab : null;
-let entryProject;
+let viewTab, entryProject, chosenTab;
 // 担当者の絞り込みは { all: true } か { owner: 担当者名 | null（未担当） }。担当者名と「全員」が衝突しないように種類で分ける。
 const validOwnerFilter = value => value && typeof value === 'object' && (value.all === true || typeof value.owner === 'string' || value.owner === null);
 const githubDisclosures = new Map();
@@ -369,13 +368,17 @@ function renderViewTabs(project) {
   const available = !cloudMode && open.length>0;
   $('#tab-release').hidden = !hasRelease;
   $('#tab-gantt').hidden = !available;
-  if ((entryProject !== undefined && entryProject !== project.id) || !viewTab) {
-    viewTab = config ? 'release' : available ? 'gantt' : 'my-work'; // 開発とテストの初期表示を明示した設定は優先する。
+  if (entryProject !== project.id) {
+    const saved=readView();
+    // 古い設定は最初のプロジェクトだけで使う。取得中の代替表示を選択として保存しない。
+    const matches=saved.tabProject===project.id || (saved.tabProject===undefined && entryProject===undefined);
+    chosenTab=matches && ['gantt','my-work','iterations','attention','release'].includes(saved.tab) ? saved.tab : null;
+    if (saved.tab && saved.tabProject===undefined) writeView({tab:chosenTab,tabProject:project.id});
+    entryProject=project.id;
   }
-  entryProject = project.id;
+  viewTab=chosenTab ?? (config?'release':available?'gantt':'my-work');
   if (viewTab==='gantt' && !available) viewTab=hasRelease?'release':'my-work';
-  if (!hasRelease && viewTab === 'release') viewTab = 'my-work';
-  if (viewTab !== readView().tab) writeView({tab:viewTab});
+  if (!hasRelease && viewTab==='release') viewTab='my-work';
   for (const tab of document.querySelectorAll('.view-tab')) {
     const selected = tab.dataset.view === viewTab;
     tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
@@ -400,7 +403,7 @@ function renderViewTabs(project) {
   $('#attention-panel').innerHTML = renderAttention(project);
 }
 function selectView(view, focus = false) {
-  viewTab = view; writeView({ tab: view }); render();
+  chosenTab = view; writeView({tab:view,tabProject:entryProject}); render();
   if (focus) document.querySelector(`.view-tab[data-view="${view}"]`).focus();
 }
 function render() {
@@ -427,7 +430,7 @@ function render() {
   $('#recovery-file-label').hidden = cloudMode || !status.readOnly;
   $('#project-switch').innerHTML = '<option value="">全体一覧</option>' + workspace.projects.map(project => `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('');
   $('#project-switch').value = workspace.selectedProjectId || '';
-  if (entryProject !== project?.id || viewTab !== 'gantt') releaseGantt.savePosition();
+  if (entryProject !== project?.id || (chosenTab && chosenTab !== 'gantt')) releaseGantt.savePosition();
   $('#entry-fetched').innerHTML=project?.githubSnapshot?snapshotAgeMarkup(project.githubSnapshot):'';
   $('#project-detail').hidden = !project;
   $('#projects-overview').hidden = !!project;

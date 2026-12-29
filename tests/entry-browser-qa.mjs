@@ -116,8 +116,11 @@ try {
     assert.equal(await find('#report-form textarea').inputValue(),'調査中');
     await find('#report-form textarea').fill('');
     await click('#close-form');
+    const unexpected=dialog=>{errors.push(dialog.type());void dialog.dismiss();};
+    p.on('dialog',unexpected);
     await click('#progress-link');
     await find('.gantt-wide').waitFor();
+    p.off('dialog',unexpected);
     await click('.entry-tools summary');
     await click('[data-action=manage]');
     await click('[data-action=add-project]');
@@ -133,6 +136,16 @@ try {
     await find('#project-switch').selectOption(id);
     await find('.gantt-wide').waitFor();
     await click('#bug-reporting-link');
+    await click('#progress-link');
+    await find('.gantt-wide').waitFor();
+    // 同一プロジェクトで取得前と取得後を再現。別の領域との往復でも代替表示を残さない。
+    const pending=densityWorkspace(true);
+    delete pending.projects[0].githubSnapshot;
+    await p.evaluate(([k,v])=>localStorage.setItem(k,JSON.stringify(v)),[STORAGE_KEY,pending]);
+    await p.reload();
+    await find('#tab-my-work[aria-selected=true]').waitFor();
+    await click('#bug-reporting-link');
+    await p.evaluate(([k,v])=>localStorage.setItem(k,JSON.stringify(v)),[STORAGE_KEY,densityWorkspace(true)]);
     await click('#progress-link');
     await find('.gantt-wide').waitFor();
     const position=change=>p.evaluate(change=>{
