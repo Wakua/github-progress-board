@@ -1,3 +1,4 @@
+import { recall, remember } from '../entry-state.mjs';
 import { mountCaseEditor } from './case-view.mjs';
 import { createCaseRepository } from './repository.mjs';
 const { editor, ready } = mountCaseEditor(document.querySelector('main'), { repository: createCaseRepository() });
@@ -17,4 +18,17 @@ if (params.get('new') === '1') {
 }
 else if (caseId) void ready.then(() => {
   if (editor.snapshot().cases.some(item => item.id === caseId)) editor.select(caseId);
+});
+
+window.addEventListener('pagehide',()=>{
+  const { selected,category,status,scrollTop,phase }=editor.snapshot();
+  if (phase==='ready') remember('cases',{selected,category,status,scrollTop,y:scrollY});
+});
+const saved=!location.search && recall('cases');
+if (saved) void ready.then(()=>{
+  const {cases,categories}=editor.snapshot();
+  if (categories.includes(saved.category) || !saved.category) editor.filter(saved);
+  if (cases.some(item=>item.id===saved.selected)) editor.select(saved.selected);
+  editor.setScroll(saved.scrollTop);
+  requestAnimationFrame(()=>window.scrollTo(0,Number(saved.y)||0));
 });

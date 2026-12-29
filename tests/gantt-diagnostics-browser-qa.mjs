@@ -99,6 +99,7 @@ async function checkOwners(page, suffix) {
   const parent = button('その他の作業');
   await parent.click();
   assert.equal(await parent.getAttribute('aria-expanded'), 'false');
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   const phase = page.getByRole('checkbox', { name: '未分類', exact: true });
   await phase.uncheck();
   await page.getByText('該当する作業はありません').waitFor();
@@ -112,8 +113,12 @@ async function checkOwners(page, suffix) {
   await parent.click();
   await findOwner.selectOption({ label: '担当不明' });
   assert.equal(await parent.getAttribute('aria-expanded'), 'true');
-  assert.match(await chart.locator('.task-button:visible').innerText(), /結合確認/);
+  const matches = chart.locator('.task-button:visible:not(:has(.gantt-prerequisite))');
+  assert.match(await matches.innerText(), /結合確認/);
+  assert.deepEqual(await chart.locator('.task-button:visible:has(.gantt-prerequisite)').evaluateAll(rows =>
+    rows.map(row => Number(row.dataset.task.split('/').at(-1))).sort()), [201, 202]);
 
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   const noMatches = page.getByText('該当する作業はありません');
   await phase.uncheck();
   await noMatches.waitFor();
@@ -129,6 +134,7 @@ async function checkOwners(page, suffix) {
   const release = chart.locator('[data-gantt="release-toggle"]');
   await release.click();
   assert.equal(await release.getAttribute('aria-expanded'), 'false');
+  await page.locator('.phase-menu').click();
   await phase.uncheck();
   await noMatches.waitFor();
   await phase.check();
