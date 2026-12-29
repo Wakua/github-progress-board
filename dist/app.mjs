@@ -392,7 +392,7 @@ function renderViewTabs(project) {
   $('#release-panel').hidden = !direct && viewTab !== 'release';
   $('#release-panel').setAttribute('aria-labelledby',direct ? 'tab-gantt' : 'tab-release');
   releaseGantt.update(project.githubSnapshot, project.id, direct || viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
-    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct, direct ? project.data : null);
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct, direct ? {data:project.data, waiting:Boolean(project.repositoryUrl && !project.githubSnapshot?.planning)} : null);
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);

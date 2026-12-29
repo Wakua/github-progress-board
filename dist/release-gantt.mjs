@@ -79,7 +79,7 @@ function singleReleaseGroups(model, milestone) {
 // UI selections are scoped to the local project and this session, never written to a snapshot.
 export function createReleaseGantt(root, publicationByRelease = new Map()) {
   const selections = new Map();
-  let manualData, direct = false, currentCard, stopLinks;
+  let manual, direct = false, currentCard, stopLinks;
   const releasePicker=document.createElement('select');
   releasePicker.setAttribute('aria-label','ガントのリリース');
   releasePicker.className='entry-release';
@@ -98,7 +98,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     const {owner, query, priority, mode, phases, dark, relax, allLines}=selection.filters.get(key);
     const fold=selection.folds.get(key);
     const {chart}=controller.capture();
-    remember('gantt.'+projectId, {
+    const position = {
       release:selection.release, source:selection.selectedProjectId,
       task:chart.history.at(-1) ?? currentCard.dataset.returnTask,
       filterX:currentCard.querySelector('.gantt-filters').scrollLeft,
@@ -106,7 +106,12 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       parents:[...fold.parents], collapsed:fold.collapsed,
       summary:currentCard.querySelector('.count-head [aria-expanded]')?.ariaExpanded==='true',
       filters:{owner,query,priority,mode,phases:[...phases],dark,relax,allLines},
-    });
+    };
+    const storageKey = 'gantt.'+projectId;
+    // 仮表示中の絞り込みも復元できるように、前回選んだリリースとは分けておく。
+    remember(storageKey, selection.temporary
+      ? {...recall(storageKey), pendingManual:position}
+      : position);
   }
   window.addEventListener('pagehide',savePosition);
   let controller, mountedRelease, lastKey = '', snapshot, projectId, status = '', statusGantt, visibleStatus;
@@ -122,17 +127,21 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       return;
     }
     visibleStatus = null;
-    const saved = direct ? recall('gantt.'+projectId) : null;
+    let saved = direct ? recall('gantt.'+projectId) : null;
+    const hasManual = Boolean(manual?.data.tasks.length);
     if (direct) {
       selection.overview = false;
       const open = githubPlan(snapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
-      const hasManual = Boolean(manualData?.tasks.length);
       const initial = open.length === 1 ? open[0].url : !open.length && hasManual ? manualKey : '';
       if (hasManual) open.push({url:manualKey, title:'手動計画'});
       releasePicker.setAttribute('aria-label', hasManual ? 'ガントの表示対象' : 'ガントのリリース');
-      if (!open.some(m=>m.url===selection.release)) {
-        selection.release = open.find(m=>m.url===saved?.release)?.url ?? initial;
+      // 取得待ちの仮表示は利用者の選択に含めず、取得後に選び直す。
+      if (selection.temporary || !open.some(m=>m.url===selection.release)) {
+        const restored = open.find(m=>m.url===saved?.release);
+        selection.release = restored?.url ?? initial;
+        selection.temporary = Boolean(manual?.waiting && !restored && initial === manualKey);
       }
+      if (selection.temporary) saved = saved?.pendingManual;
       if (!selection.release) present(false);
       releasePicker.replaceChildren(new Option(hasManual ? '表示対象を選択' : 'リリースを選択',''),...open.map(m=>
         new Option(hasManual && m.url !== manualKey ? 'GitHub · '+m.title : m.title,m.url)));
@@ -141,6 +150,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       releasePicker.hidden=open.length<2;
       releasePicker.onchange=()=>{
         savePosition();
+        selection.temporary=false;
         selection.release=releasePicker.value;
         selection.showAll=true;
         present(false);
@@ -178,7 +188,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     }
     const resume = saved && saved.release===selection.release && !previous;
     if (direct && selection.release === manualKey) {
-      const model = manualGanttModel(manualData, selection.baseDate);
+      const model = manualGanttModel(manual.data, selection.baseDate);
       mount({model, milestone:model.milestone, selection, previous, resume, saved, view, releaseTasks:[]});
       return;
     }
@@ -378,7 +388,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       if (!visible) { destroy(); lastKey=''; return; }
       const date = todayInTokyo();
       const nextKey = JSON.stringify([nextProjectId,date,nextSnapshot,nextStatusGantt,nextManual]);
-      manualData = nextManual;
+      manual = nextManual;
       if (projectId !== nextProjectId) { destroy(); lastKey = ''; }
       snapshot = nextSnapshot; projectId = nextProjectId; status = localStatus; statusGantt = nextStatusGantt;
       if(!selections.has(slot)) selections.set(slot,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date,status:{detailed:false,expanded:new Set(),scroll:null}});

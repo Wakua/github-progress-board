@@ -216,6 +216,50 @@ try {
     assert.equal(await find('.gantt').getAttribute('data-milestone'),key);
     assert.equal(await p.locator(manualTask).count(),0);
     assert.equal(await readPlan(),savedPlan);
+
+    // 取得前の仮表示で前回の選択を上書きしない。同じページで取得が終わる場合も確認する。
+    await p.evaluate(([k,v])=>localStorage.setItem(k,JSON.stringify(v)),[STORAGE_KEY,pending]);
+    await p.reload();
+    await click('#tab-gantt');
+    await find('[data-gantt-filter=search]').fill('手動作業');
+    await p.reload();
+    await find(manualTask).waitFor();
+    assert.equal(await find('[data-gantt-filter=search]').inputValue(),'手動作業');
+
+    const repo=pending.projects[0].repositoryUrl;
+    await p.route(base+'api/local-github', route=>route.fulfill({json:{
+      schemaVersion:1, csrfToken:'a'.repeat(64), repositories:[repo],
+    }}));
+    const checkRefresh=async(workspace,expected)=>{
+      const snapshot=structuredClone(workspace.projects[0].githubSnapshot);
+      delete snapshot.projectId;
+      const ready=Promise.withResolvers();
+      const request=p.waitForRequest(base+'api/github/refresh');
+      await p.route(base+'api/github/refresh',async route=>{
+        await ready.promise;
+        await route.fulfill({json:snapshot});
+      },{times:1});
+      await p.evaluate(([k,v])=>localStorage.setItem(k,JSON.stringify(v)),[STORAGE_KEY,pending]);
+      await p.goto(base);
+      await find('#tab-gantt').evaluate(b=>b.click());
+      await find(manualTask).waitFor();
+      await request;
+      ready.resolve();
+      await find('.entry-release').waitFor();
+      assert.equal(await find('.entry-release').inputValue(),expected);
+    };
+    await checkRefresh(fixture,source.milestones[1].url);
+    assert.equal(await find('[data-gantt-filter=search]').inputValue(),'');
+    await find('.entry-release').selectOption('manual');
+    await checkRefresh(fixture,'manual');
+    await click('#bug-reporting-link');
+    await p.evaluate(()=>sessionStorage.clear());
+    const single=densityWorkspace(true);
+    await checkRefresh(single,single.projects[0].githubSnapshot.planning.milestones[0].url);
+    await click('#bug-reporting-link');
+    await p.evaluate(()=>sessionStorage.clear());
+    await checkRefresh(fixture,'');
+    await find('#release-panel .empty-message').waitFor();
     await p.close();
     console.log(width+'px OK');
   }
