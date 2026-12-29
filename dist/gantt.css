@@ -721,3 +721,31 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
 @container(max-width:610px){
   .gantt-wide:has(.count-groups:not([hidden])) .gantt-chart-view:not(.relax) .row:not(.header){--row:22px}
 }
+
+
+/* The grip straddles the fixed column edge without consuming row or ruler space. */
+.gantt-wide .timeline-frame{--min-name-width:256px}
+@container(max-width:610px){.gantt-wide .timeline-frame{--min-name-width:144px}}
+.gantt-wide .name-grip{
+  position:absolute;z-index:1;right:-8px;top:0;bottom:0;width:24px;
+  display:grid;place-items:center;cursor:col-resize;touch-action:none;user-select:none;
+  color:var(--accent);
+}
+.gantt-wide .name-grip::before{
+  content:"";width:3px;height:20px;border-inline:2px solid currentColor;
+  box-sizing:content-box;background:var(--soft);transform:translateX(4px)
+}
+.gantt-wide .name-grip:is(:hover,:focus-visible,:active){
+  outline:2px solid currentColor;outline-offset:-4px
+}
+@container(max-width:380px){
+  .gantt-wide .timeline-frame[data-fit]{--min-name-width:108px}
+}
+.gantt-wide .name-grip:focus-visible::after{
+  content:'← → 幅　Enter 戻す';position:absolute;right:21px;bottom:1px;
+  font-size:10px;line-height:12px;white-space:nowrap;background:var(--soft)
+}
+@container(max-width:610px){
+  .gantt-wide .name-header span:nth-child(2){padding-right:6px}
+  .gantt-wide .name-header:has(.name-grip:focus-visible)>span:not(.name-grip){align-self:start;padding-top:4px}
+}
