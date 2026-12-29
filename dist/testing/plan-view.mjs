@@ -1031,7 +1031,7 @@ window.addEventListener('pagehide',()=>{
  if (!loadError && !busy) remember('plan',{id:current()?.id, y:scrollY, list:el('plans')?.scrollTop});
 });
 load(params.get('plan')||remembered?.id,{followResult:fromResult}).then(()=>{
- if (remembered && selected===remembered.id) requestAnimationFrame(()=>{
+ if (remembered && (selected||null)===(remembered.id||null)) requestAnimationFrame(()=>{
    window.scrollTo(0,Number(remembered.y)||0);
    if (el('plans')) el('plans').scrollTop=Number(remembered.list)||0;
  });

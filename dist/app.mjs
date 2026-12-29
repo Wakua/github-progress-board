@@ -217,7 +217,7 @@ function localGithubMarkup(project, scopeRepository = false) {
   const text = status.phase === 'loading' ? 'GitHubを取得中…' : status.message || (status.phase === 'updated' ? '自動更新済み。' : '登録済みrepositoryを自動更新します。');
   // 1画面目に作業が入るよう、取得の状態と再取得を1行にまとめる。
   const scope = scopeRepository && key ? '選択中の取得先 '+key.slice(19)+' · ' : '';
-  return `<p class="footnote local-github-line" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
+  return `<p class="footnote local-github-line${status.phase==='error'?' fetch-failed':''}" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
 }
 function statusGanttGithubMarkup(project) {
   const config = getStatusGanttConfig();
@@ -370,11 +370,12 @@ function renderViewTabs(project) {
   $('#tab-release').hidden = !hasRelease;
   $('#tab-gantt').hidden = !available;
   if ((entryProject !== undefined && entryProject !== project.id) || !viewTab) {
-    viewTab = config ? 'release' : available ? 'gantt' : 'my-work';
+    viewTab = config ? 'release' : available ? 'gantt' : 'my-work'; // 開発とテストの初期表示を明示した設定は優先する。
   }
   entryProject = project.id;
   if (viewTab==='gantt' && !available) viewTab=hasRelease?'release':'my-work';
   if (!hasRelease && viewTab === 'release') viewTab = 'my-work';
+  if (viewTab !== readView().tab) writeView({tab:viewTab});
   for (const tab of document.querySelectorAll('.view-tab')) {
     const selected = tab.dataset.view === viewTab;
     tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
@@ -426,6 +427,8 @@ function render() {
   $('#recovery-file-label').hidden = cloudMode || !status.readOnly;
   $('#project-switch').innerHTML = '<option value="">全体一覧</option>' + workspace.projects.map(project => `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('');
   $('#project-switch').value = workspace.selectedProjectId || '';
+  if (entryProject !== project?.id || viewTab !== 'gantt') releaseGantt.savePosition();
+  $('#entry-fetched').innerHTML=project?.githubSnapshot?snapshotAgeMarkup(project.githubSnapshot):'';
   $('#project-detail').hidden = !project;
   $('#projects-overview').hidden = !!project;
   $('#open-overview').hidden = !project;

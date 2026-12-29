@@ -5,25 +5,32 @@ export function matchingPlans(plans, key) {
     plan.issue.trim().replace(/\/$/,'').toLowerCase()===key.toLowerCase());
 }
 
-export function bindTestLinks(card) {
+export function bindTestLinks(card,selectedTask) {
   let request;
   const observer=new MutationObserver(changes=>{
     const body=card.querySelector('[data-gantt="details-body"]');
     if (!body || body.querySelector('.entry-plans') || !changes.some(c=>c.target===body)) return;
     request?.abort();
-    const issue=body.querySelector('a[href*="/issues/"][target="_blank"]');
+    const key=selectedTask();
+    const issue=[...body.querySelectorAll('a[target="_blank"]')].find(a=>a.href===key && a.pathname.includes('/issues/'));
     if (!issue || !card.querySelector('dialog[open]')) return;
     const slot=document.createElement('div');
     slot.className='entry-plans';
     const button=document.createElement('button');
     button.type='button'; button.textContent='関連するテスト計画';
-    slot.append(button); issue.parentElement.before(slot);
+    const message=document.createElement('span');
+    message.setAttribute('role','status');
+    slot.append(button,message); issue.parentElement.before(slot);
     button.onclick=async()=>{
       request=new AbortController();
       button.disabled=true;
+      message.textContent='';
       try {
         const response=await fetch('/api/testing/plans',{headers:{'X-Test-Client':'1'},signal:request.signal});
-        if (!response.ok) throw new Error();
+        if (!response.ok) {
+          message.textContent='テスト計画を取得できません（HTTP '+response.status+'）';
+          return;
+        }
         const matches=matchingPlans((await response.json()).plans,issue.href);
         slot.replaceChildren();
         for (const plan of matches) {
@@ -34,9 +41,11 @@ export function bindTestLinks(card) {
         }
         if (!matches.length) slot.textContent='関連するテスト計画なし';
         slot.querySelector('a')?.focus();
-      } catch {
+      } catch (error) {
+        if (error.name!=='AbortError') message.textContent='テスト計画の通信または応答に問題があります。';
+      } finally {
         button.disabled=false;
-        button.textContent='テスト計画を再取得';
+        if (message.textContent) button.textContent='テスト計画を再取得';
       }
     };
   });

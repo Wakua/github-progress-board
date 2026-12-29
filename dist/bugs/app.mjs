@@ -959,13 +959,21 @@ document.ondragover=document.ondrop=event=>{
 let returnList=null, quickFilters=[];
 function connectEntry() {
   returnList=deepLink ? null : recall('reports');
-function unfinished() {
-  return $('#report-dialog').open || $('#body-dialog').open || draftFiles.files.length>0 ||
-    [...document.querySelectorAll('#detail form')].some(form=>form.hasFiles?.() || form.dataset.changed==='true');
-}
-$('#detail').addEventListener('input',e=>{
-  if (e.target.form && e.target.type!=='file') e.target.form.dataset.changed='true';
+const initialValues=new WeakMap();
+const inputValue=control=>['checkbox','radio'].includes(control.type)?control.checked:control.value;
+$('#detail').addEventListener('focusin',e=>{
+  if (e.target.form && !initialValues.has(e.target)) initialValues.set(e.target,inputValue(e.target));
 });
+$('#detail').addEventListener('input',e=>{
+  if (e.target.form && e.target.type!=='file') e.target.dataset.edited='true';
+});
+function unfinished() {
+  const draft=$('#report-form').elements;
+  return !!(draft.body.value || draft.reportedVersion.value || draft.kind.value!=='bug' ||
+    checkedCategories($('#category-choices')).length || $('#body-dialog').open || draftFiles.files.length ||
+    [...document.querySelectorAll('#detail form')].some(form=>form.hasFiles?.() ||
+      [...form.elements].some(el=>el.dataset.edited && initialValues.get(el)!==inputValue(el))));
+}
 window.addEventListener('beforeunload',e=>{ if(unfinished()){e.preventDefault();e.returnValue='';} });
 window.addEventListener('pagehide',()=>{
   if (actor && !returnList) remember('reports',{

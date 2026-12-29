@@ -96,10 +96,12 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     const key=currentCard.dataset.milestone, selection=selections.get((direct?'chart:':'list:')+projectId);
     const {owner, query, priority, mode, phases, dark, relax, allLines}=selection.filters.get(key);
     const fold=selection.folds.get(key);
+    const {chart}=controller.capture();
     remember('gantt.'+projectId, {
       release:selection.release, source:selection.selectedProjectId,
-      task:currentCard.querySelector('dialog[open] [data-gantt=details-body] a[target=_blank]')?.href ?? currentCard.dataset.returnTask,
-      scale:selection.scales[key], x:controller.capture().chart.scroll, y:window.scrollY,
+      task:chart.history.at(-1) ?? currentCard.dataset.returnTask,
+      filterX:currentCard.querySelector('.gantt-filters').scrollLeft,
+      scale:selection.scales[key], x:chart.scroll, y:window.scrollY,
       parents:[...fold.parents], collapsed:fold.collapsed,
       summary:currentCard.querySelector('.count-head [aria-expanded]')?.ariaExpanded==='true',
       filters:{owner,query,priority,mode,phases:[...phases],dark,relax,allLines},
@@ -141,7 +143,8 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     }
     if (direct && !selection.release) {
       destroy();
-      root.replaceChildren();
+      root.innerHTML='<div data-local-github>'+(typeof status==='function' ? status(false) : status)+'</div>'+
+        '<p class="empty-message">リリースを選択してください。</p>';
       return;
     }
     const view = selection.overview ? 'plan' : selection.release;
@@ -240,7 +243,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     const selectedProjectId = selection.selectedProjectId === undefined && choices.length === 1
       ? choices[0].id : selection.selectedProjectId;
     const model = releaseGanttModel(snapshot, {...selection, selectedProjectId});
-    if (!selection.overview || choices.length > 1 || (!model.result && choices.length === 1)) {
+    if ((!direct && !selection.overview) || choices.length > 1 || (!model.result && choices.length === 1)) {
       root.insertAdjacentHTML('beforeend','<label class="gantt-source">計算に使うProject <select aria-label="計算に使うProject"><option value="">選択してください</option>'+choices.map(p=>'<option value="'+esc(p.id)+'"'+(p.id===model.selectedProjectId?' selected':'')+'>'+esc(p.title)+'</option>').join('')+'</select></label>');
       const picker = root.querySelector('[aria-label="計算に使うProject"]');
       picker.onchange = () => {
@@ -303,7 +306,10 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },
       onSourceProject:(key,id)=>{ selection.sourceProjectIds[key] = id || null; draw(); } };
     if (!selection.filters.has(milestone.key)) selection.filters.set(milestone.key, {});
-    if (direct && groups.length) present(true);
+    if (direct) {
+      present(groups.length>0);
+      releasePicker.hidden=releasePicker.options.length<3;
+    }
     controller = mountFilteredGantt(card.querySelector('.gantt-chart-view'), model.input, model.result, milestone, chartOptions, {
       host: card.querySelector('.gantt-filters'), selection: selection.filters.get(milestone.key),
     });
@@ -312,9 +318,10 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     if (previous) controller.restore(previous);
     if (direct && groups.length) {
       currentCard=card;
-      if (!resume || !saved.summary) card.querySelector('.count-head [aria-expanded="true"]')?.click();
+      if (!((resume || previous) && saved?.summary)) card.querySelector('.count-head [aria-expanded="true"]')?.click();
       if (resume) {
         const state=controller.capture();
+        card.querySelector('.gantt-filters').scrollLeft=Number(saved.filterX)||0;
         state.chart.scroll=Number(saved.x)||0;
         controller.restore(state);
         requestAnimationFrame(()=>{
@@ -332,7 +339,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
         const key=event.target.closest('[data-task]')?.dataset.task;
         if (key) card.dataset.returnTask=key;
       });
-      stopLinks=bindTestLinks(card);
+      stopLinks=bindTestLinks(card,()=>controller.capture().chart.history.at(-1));
     }
   }
   function focusRelease() {
@@ -346,8 +353,9 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     }
   }
   return {
+    savePosition,
     update(nextSnapshot, nextProjectId, visible, localStatus = '', nextStatusGantt = null, nextDirect = false) {
-      if (direct && (!visible || nextProjectId!==projectId || direct!==nextDirect)) savePosition();
+      // 呼出側でパネルを隠す前に位置を記録する。
       if (!visible || nextProjectId!==projectId || direct!==nextDirect) {
         destroy(); lastKey=''; present(false);
       }
@@ -361,10 +369,15 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       if(!selections.has(slot)) selections.set(slot,{release:'',sourceProjectIds:{},scales:{},folds:new Map(),filters:new Map(),baseDate:date,status:{detailed:false,expanded:new Set(),scroll:null}});
       selections.get((direct?'chart:':'list:')+projectId).baseDate = date;
       if(nextKey !== lastKey) {
-        if(direct) present(false);
+        if (direct && currentCard) savePosition();
         const releaseFocus = root.contains(document.activeElement) && document.activeElement.dataset.release;
         lastKey = nextKey;
         draw();
+        // 更新で日程が計算できなくなっても、通常の操作部へ戻れるようにする。
+        if (direct && !currentCard) {
+          present(false);
+          releasePicker.hidden=releasePicker.options.length<3;
+        }
         if (releaseFocus) {
           const buttons = [...root.querySelectorAll('button[data-release]')];
           (buttons.find(button => button.dataset.release === releaseFocus) || buttons[0])?.focus();

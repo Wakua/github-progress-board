@@ -18,6 +18,7 @@
 .entry-top a:is(:hover,[aria-current]){color:white;background:#294b5f;box-shadow:inset 0 -3px #60d7c8}
 .entry-top :is(#account,#storage-label){font:12px/1.4 sans-serif;margin-left:auto;color:#cee0eb;background:none;border:0;padding:0}
 .entry-tools{position:relative;margin-left:10px}
+#entry-fetched:not(:empty){color:#173445;margin-bottom:8px}
 .entry-tools summary{cursor:pointer;padding:10px;list-style:none}
 .entry-tools>div{position:absolute;right:0;top:43px;background:white;border-radius:8px;padding:10px;box-shadow:0 6px 24px #152d4340;width:min(330px,94vw)}
 .entry-tools :is(.workspace-toolbar,.actions){display:grid;gap:8px;margin:0;padding:0}
@@ -35,7 +36,9 @@
 .entry-chart .entry-full{display:inline-flex}
 .entry-chart :is(.project-bar,#project-meta,#approval-queue),.entry-expanded :is(.entry-top,.view-tabs){display:none}
 .entry-chart :is(.app,main,#project-detail,#release-panel){max-width:none;width:100%;margin:0;padding:0;gap:0}
-.entry-chart #release-panel>:not(.gantt){display:none}
+.entry-chart #release-panel>:not(.gantt,.gantt-source,[data-local-github],.empty-message){display:none}
+.entry-chart #release-panel>[data-local-github]:not(:has(.fetch-failed)){display:none}
+.entry-expanded #release-panel>:is(.gantt-source,[data-local-github]){display:none!important}
 .entry-chart .gantt-wide{min-height:calc(100svh - 90px)}
 .entry-chart .gantt-wide .card{min-height:calc(100svh - 169px)}
 .entry-expanded .entry-sub{position:absolute;right:0;top:0;z-index:6;width:auto;background:none;border:0;padding:0 5px}
@@ -74,7 +77,7 @@
 .entry-expanded .gantt-wide .gantt-export{margin-right:81px}
 .entry-expanded .entry-sub{height:39px}
 .entry-expanded .entry-sub .entry-full{font-size:12px;padding:0 5px;height:29px;background:#fff;color:#172f43}
-.entry-chart:not(.entry-expanded) .gantt-wide .gantt-chart-view:not(.relax) .row:not(.header){--row:20px}
+.entry-chart .gantt-wide .gantt-chart-view:not(.relax) .row:not(.header){--row:20px}
 .entry-plans a{display:block;padding:6px}
 .entry-sub .view-tabs button.view-tab[aria-selected=true]{background:#fff!important;color:#006f67!important;box-shadow:inset 0 -3px #108077!important}
 .entry-top #storage-label,.entry-top #project-switch{background:#173445!important;color:#eef8fe!important}

@@ -61,7 +61,7 @@ function mountEntry() {
     top.append($('#storage-label'));
     const tools=document.createElement('details');
     tools.className='entry-tools';
-    tools.innerHTML='<summary aria-label="プロジェクトの操作">•••</summary><div></div>';
+    tools.innerHTML='<summary aria-label="プロジェクトの操作">•••</summary><div><div id="entry-fetched"></div></div>';
     tools.lastElementChild.append($('.workspace-toolbar'),$('#open-overview'));
     top.append(tools);
     document.addEventListener('click',e=>{ if(!tools.contains(e.target)||e.target.closest('button')) tools.open=false; });
@@ -80,10 +80,12 @@ function mountEntry() {
     toggle.className='entry-full'; toggle.type='button';
     row.append(toggle);
     function expand(full) {
+      const chart=$('.gantt-wide');
+      const offset=chart?.getBoundingClientRect().top;
       document.body.classList.toggle('entry-expanded',full);
       toggle.textContent=full?'通常表示':'全画面';
       toggle.setAttribute('aria-pressed',String(full));
-      window.scrollTo(0,0);
+      if (chart && offset<0) window.scrollBy(0,chart.getBoundingClientRect().top-offset);
       window.dispatchEvent(new Event('resize'));
     }
     toggle.setAttribute('aria-pressed','false');

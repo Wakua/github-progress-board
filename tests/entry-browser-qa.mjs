@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { createProgressServer } from '../server.mjs';
 import { BugStore } from '../server/bug-store.mjs';
 import { TestStore } from '../server/test-store.mjs';
-import { STORAGE_KEY } from '../dist/workspace.mjs';
+import { STORAGE_KEY, registerProject } from '../dist/workspace.mjs';
 import { densityWorkspace } from './gantt-density-fixture.mjs';
-import { seedCase, proposal, save } from './support/test-plan-fixture.mjs';
+import { seedCase, proposal, save, recordFixture } from './support/test-plan-fixture.mjs';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -24,7 +24,8 @@ try {
   const plan = proposal(tests,[seedCase(tests,'電子錠を解錠する')]);
   plan.name='貸出・返却の確認';
   plan.issue='https://github.com/example/gantt-sample/issues/511';
-  save(tests,plan);
+  const started=save(tests,{...save(tests,plan),state:'In Progress'});
+  recordFixture(tests,started);
   tests.close();
   server = createProgressServer({ repositories: [], dataDir, testDataDir, githubRepository: null, testBugRepository: null });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -54,7 +55,15 @@ try {
     await p.reload();
     await find('.gantt-wide').waitFor();
     await checkTabs();
+    const visibleRows=()=>p.locator('.gantt-wide .row:not(.header)').evaluateAll(rows=>rows.filter(row=>{
+      const b=row.getBoundingClientRect();
+      return b.height>0 && b.top>=0 && b.bottom<=innerHeight &&
+        row.contains(document.elementFromPoint(16,b.bottom-1));
+    }).length);
+    const normal=await visibleRows();
+    assert.ok(normal>0);
     await click('.entry-full');
+    assert.ok(await visibleRows()>=normal);
     assert.equal(await find('.entry-top').isVisible(),false);
     assert.equal(await find('.gantt-export button').evaluate(button=>{
       const box=button.getBoundingClientRect();
@@ -63,11 +72,17 @@ try {
     await click('.entry-full');
     await find('[data-gantt-filter=search]').fill('解錠');
     await click('[data-task$="/511"]');
+    await p.route('**/api/testing/plans',r=>r.fulfill({status:503}),{times:1});
+    await click('.entry-plans button');
+    await find('.entry-plans [role=status]:has-text("503")').waitFor();
     await click('.entry-plans button');
     await click('.entry-plans a');
     await find('#plan-title').waitFor();
     await checkTabs();
     assert.match(await find('.entry-version').innerText(),/1\.4\.0/);
+    await click('#result-TC-1-windows');
+    assert.match(await find('#modal').innerText(),/実施ビルド\s+未記録/);
+    await p.keyboard.press('Escape');
     await click('#bug-reporting-link');
     await find('.report-row').waitFor().catch(async e=>{ console.log(await p.locator('body').innerText(),errors,writes);throw e; });
     await checkTabs();
@@ -89,6 +104,20 @@ try {
     await find('.report-row').waitFor();
     await click('#progress-link');
     await find('.gantt-wide').waitFor();
+    await click('#bug-reporting-link');
+    await click('#new-report');
+    await find('#report-form textarea').fill('調査中');
+    await click('#close-form');
+    let blocked=false;
+    p.once('dialog',async dialog=>{blocked=dialog.type()==='beforeunload';await dialog.dismiss();});
+    await click('#progress-link');
+    await click('#new-report');
+    assert.equal(blocked,true);
+    assert.equal(await find('#report-form textarea').inputValue(),'調査中');
+    await find('#report-form textarea').fill('');
+    await click('#close-form');
+    await click('#progress-link');
+    await find('.gantt-wide').waitFor();
     await click('.entry-tools summary');
     await click('[data-action=manage]');
     await click('[data-action=add-project]');
@@ -96,6 +125,38 @@ try {
     await click('form.registration-form button[type=submit]');
     await find('[data-action=add-goal]').waitFor();
     assert.equal(await find('#tab-gantt').isVisible(),false);
+    const fixture=densityWorkspace(true), id=fixture.projects[0].id;
+    registerProject(fixture,{name:'東館'});
+    await p.evaluate(([k,v])=>{sessionStorage.clear();localStorage.setItem(k,JSON.stringify(v));},[STORAGE_KEY,fixture]);
+    await p.reload();
+    await click('#tab-iterations');
+    await find('#project-switch').selectOption(id);
+    await find('.gantt-wide').waitFor();
+    await click('#bug-reporting-link');
+    await click('#progress-link');
+    await find('.gantt-wide').waitFor();
+    const position=change=>p.evaluate(change=>{
+      const timeline=document.querySelector('.gantt-wide .timeline-scroll');
+      if (change) { timeline.scrollLeft=80; window.scrollTo(0,180); }
+      return [timeline.scrollLeft,scrollY];
+    },change);
+    const before=await position(true);
+    assert.ok(before[1]>0 && (width!==390 || before[0]>0));
+    await find('#tab-my-work').evaluate(b=>b.click());
+    await find('#tab-gantt').evaluate(b=>b.click());
+    await p.waitForFunction(y=>scrollY===y,before[1]);
+    assert.deepEqual(await position(false),before);
+    const source=fixture.projects[0].githubSnapshot.planning;
+    source.milestones.push({...source.milestones[0],number:2,url:source.milestones[0].url.slice(0,-1)+'2',title:'第2期'});
+    source.issues[0].milestoneNumber=2;
+    fixture.selectedProjectId=id;
+    await p.evaluate(([k,v])=>{sessionStorage.clear();localStorage.setItem(k,JSON.stringify(v));},[STORAGE_KEY,fixture]);
+    await p.reload();
+    await find('.entry-release').selectOption({index:1});
+    await find('.entry-release').selectOption({index:2});
+    const key=await find('.gantt').getAttribute('data-milestone');
+    await p.reload();
+    assert.equal(await find('.gantt').getAttribute('data-milestone'),key);
     await p.close();
     console.log(width+'px OK');
   }
