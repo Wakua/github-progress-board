@@ -1,0 +1,148 @@
+/* 領域と作業の二段を、各画面の操作部から独立させる。 */
+.entry-top,.entry-sub,.entry-top *,.entry-sub *{box-sizing:border-box}
+.entry-top,.entry-sub,.entry-top [role=navigation],.entry-project,.entry-sub .view-tabs{
+ display:flex;align-items:center;flex-wrap:nowrap;gap:0;margin:0;border:0;
+ font:600 14px/1.4 "Yu Gothic UI",Meiryo,sans-serif;white-space:nowrap
+}
+.entry-top{height:48px;background:#173445;color:#fff;padding:0 18px;position:relative;z-index:10}
+.entry-top svg{height:18px;width:18px;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round;fill:none;flex:none}
+.entry-project>svg{background:#108077;padding:4px;height:27px;width:27px;border-radius:6px}
+.entry-project{margin-right:24px;gap:6px;min-width:0}
+.entry-project #project-switch{font:inherit;max-width:min(20vw,240px);width:auto;min-width:0;color:white;background:#173445;border:0;padding:0 3px;cursor:pointer;min-height:32px}
+.entry-top a,.entry-sub :is(a,button,.view-tab){
+ display:inline-flex;align-items:center;gap:8px;font:inherit;min-width:0;max-width:none;
+ border:0;border-radius:0;box-shadow:none;padding:0 4px;width:auto;height:41px;
+ text-decoration:none;background:transparent;cursor:pointer;color:inherit;letter-spacing:normal
+}
+.entry-top a{padding:0 17px;height:48px;color:#cedee9}
+.entry-top a:is(:hover,[aria-current]){color:white;background:#294b5f;box-shadow:inset 0 -3px #60d7c8}
+.entry-top :is(#account,#storage-label){font:12px/1.4 sans-serif;margin-left:auto;color:#cee0eb;background:none;border:0;padding:0}
+.entry-tools{position:relative;margin-left:10px}
+#entry-fetched:not(:empty){color:#173445;margin-bottom:8px}
+.entry-tools summary{cursor:pointer;padding:10px;list-style:none}
+.entry-tools>div{position:absolute;right:0;top:43px;background:white;border-radius:8px;padding:10px;box-shadow:0 6px 24px #152d4340;width:min(330px,94vw)}
+.entry-tools :is(.workspace-toolbar,.actions){display:grid;gap:8px;margin:0;padding:0}
+.entry-tools #open-overview{margin-top:8px;width:100%}
+.entry-sub,.entry-sub .view-tabs{gap:16px;font-size:13px;padding:0;background:transparent;overflow:visible}
+.entry-sub{height:42px;min-height:42px;padding:0 16px;background:white;color:#172f43;border-bottom:1px solid #dce4ea;width:100%;border-radius:0}
+.entry-sub :is(a,button):is(:hover,[aria-selected=true],[aria-current=page]){box-shadow:inset 0 -3px #108077;color:#006f67;background:#f4fcfb}
+.entry-sub :is(.entry-full,.entry-add,#new-report){margin-left:auto;padding:0 10px;border:1px solid #c5d2dd;border-radius:6px;height:33px;min-height:0}
+.entry-sub :is(.entry-add,#new-report){background:#006e67;color:white;border-color:#006e67}
+.entry-sub .entry-add:hover{background:#005751;color:white}
+.entry-sub :focus-visible,.entry-top :focus-visible{outline:3px solid #ef952a;outline-offset:-3px}
+:is(.entry-sub,.entry-top) [hidden]{display:none!important}
+.entry-sub .entry-short{display:none}
+.entry-sub .entry-full{display:none}
+.entry-chart .entry-full{display:inline-flex}
+.entry-chart :is(.project-bar,#project-meta,#approval-queue),.entry-expanded :is(.entry-top,.view-tabs){display:none}
+.entry-chart :is(.app,main,#project-detail,#release-panel){max-width:none;width:100%;margin:0;padding:0;gap:0}
+.entry-chart #release-panel>:not(.gantt,.gantt-source,[data-local-github],.empty-message){display:none}
+.entry-chart #release-panel>[data-local-github]:not(:has(.fetch-failed)){display:none}
+.entry-expanded #release-panel>:is(.gantt-source,[data-local-github]){display:none!important}
+.entry-chart .gantt-wide{min-height:calc(100svh - 90px)}
+.entry-chart .gantt-wide .card{min-height:calc(100svh - 169px)}
+.entry-expanded .entry-sub{position:absolute;right:0;top:0;z-index:6;width:auto;background:none;border:0;padding:0 5px}
+.entry-expanded .entry-full{background:white}
+.entry-expanded .gantt-wide{min-height:100svh}
+.entry-expanded .gantt-wide .card{min-height:calc(100svh - 79px)}
+.entry-expanded .wide-head{padding-right:95px}
+.entry-top [aria-current]{font-weight:700}
+.entry-top + main,.entry-sub + main{margin-top:0}
+.entry-return{outline:2px solid #108077;outline-offset:-2px}
+@media(max-width:800px){
+ .entry-top{padding:0 10px;font-size:13px}
+ .entry-top :is(#storage-label,#account){display:none}
+ .entry-top a{padding:0 10px}
+ .entry-project{margin-right:10px}
+ .entry-sub,.entry-sub .view-tabs{gap:6px;font-size:12px}
+ .entry-sub{padding:0 8px}
+ .entry-chart:not(.entry-expanded) .gantt-wide .card{min-height:calc(100svh - 190px)}
+}
+@media(max-width:620px){
+ .entry-top{justify-content:space-between}
+ .entry-top [role=navigation]{flex:1;justify-content:space-evenly}
+ .entry-top a{padding:0 5px}
+ .entry-top a svg,.entry-sub .entry-long{display:none}
+ .entry-sub .entry-short{display:inline}
+ .entry-project{position:relative;margin-right:2px}
+ .entry-project #project-switch{position:absolute;inset:0;opacity:0;width:100%;height:100%}
+ .entry-project:focus-within{outline:3px solid #ef952a}
+ .entry-tools{margin:0}
+ .entry-tools summary{padding:8px 3px}
+ .entry-sub :is(.entry-full,.entry-add,#new-report){padding:0 6px}
+ .entry-sub{overflow-x:auto}
+ .entry-sub :is(a,button,.view-tab){flex:none;padding:0 2px}
+}
+
+.entry-expanded .gantt-wide .gantt-export{margin-right:81px}
+.entry-expanded .entry-sub{height:39px}
+.entry-expanded .entry-sub .entry-full{font-size:12px;padding:0 5px;height:29px;background:#fff;color:#172f43}
+.entry-chart .gantt-wide .gantt-chart-view:not(.relax) .row:not(.header){--row:20px}
+.entry-plans a{display:block;padding:6px}
+.entry-sub .view-tabs button.view-tab[aria-selected=true]{background:#fff!important;color:#006f67!important;box-shadow:inset 0 -3px #108077!important}
+.entry-top #storage-label,.entry-top #project-switch{background:#173445!important;color:#eef8fe!important}
+@media(max-width:620px){
+ .entry-expanded .gantt-wide .title-row{padding-right:138px}
+ .entry-expanded .gantt-wide .title-row .publication{margin-right:-130px}
+ .entry-expanded .gantt-wide .gantt-export{margin-right:68px}
+}
+
+/* 一覧を開いたときは見出しと行を主役にし、登録済みの詳細やフォームは従来どおり使える。 */
+nav.entry-sub{max-width:none;margin:0}
+.entry-version{font-size:14px;background:#e2f4f0;color:#145b58;padding:9px 14px;border-radius:6px;margin:12px 0;overflow-wrap:anywhere}
+.entry-top + .entry-sub:has(+ #app) {max-width:none}
+body:has(.plan-list),body:has(#workspace .list):not(:has(.mobile-open,.board)){
+ background:#f4f7fa;color:#172f43;min-height:100vh
+}
+#app:has(.plan-list),main:has(#workspace .list):not(:has(.mobile-open,.board)){max-width:1100px;margin:auto;padding:28px}
+#app:has(.plan-list) .toolbar,.plan-list,#workspace:not(:has(.mobile-open,.board)) .list{background:transparent;border:0;box-shadow:none}
+#app:has(.plan-list) .toolbar button,#workspace:not(:has(.mobile-open,.board)) :is(#refresh,.list button,.list summary,.list input){
+ background:white;color:#172f43;border-color:#c5d2dd
+}
+.plan-list button.plan-row,#workspace:not(:has(.mobile-open,.board)) .list button.report-row{
+ background:white;color:#172f43;border:1px solid #dbe4ea;border-radius:7px;padding:14px;margin:0 0 5px;min-height:60px
+}
+.plan-list .plan-info small,.plan-list .muted,.plan-list .open-plan,#workspace:not(:has(.mobile-open,.board)) .list :is(.muted,.meta,.area,.report-text,.report-head,.search){color:#435e73}
+.plan-list button.plan-row:hover,#workspace:not(:has(.mobile-open,.board)) .list button.report-row:is(:hover,.active){border-color:#00766b;background:#edf9f6}
+#workspace:not(:has(.mobile-open,.board)) .list{padding:0;color:#172f43}
+#workspace:not(:has(.mobile-open,.board)) .list .view-toggle button[aria-pressed=true]{background:#006e67;color:#fff}
+#workspace:not(:has(.mobile-open,.board)) .list .filters{margin-top:8px}
+#workspace:not(:has(.mobile-open,.board)) .list .filter-menu{color:#eef5fa}
+#workspace:not(:has(.mobile-open,.board)) .list .filter-menu input{accent-color:#0f8179}
+@media(max-width:620px){
+ #app:has(.plan-list),main:has(#workspace .list):not(:has(.mobile-open,.board)){padding:15px 12px}
+ .entry-sub .tab-count{display:none}
+}
+
+@media(max-width:620px){
+ .entry-top .entry-project #project-switch{width:28px}
+ .entry-sub .view-tabs button.view-tab{font-size:12px;padding-inline:2px}
+}
+.entry-sub:not(:has(.view-tabs)){overflow-x:auto}
+.entry-sub a{flex-shrink:0}
+.entry-top + nav.entry-sub{margin:0;padding-block:0;justify-content:flex-start;flex-wrap:nowrap}
+.entry-sub .view-tabs .view-tab{margin:0}
+.entry-tools .actions button{white-space:normal}
+body:has(#plan-title) {background:#f4f7fa;color:#172f43;min-height:100vh}
+#app:has(#plan-title) :is(.panel,.sidebar,.toolbar,.plan-row,.panel-head,.summary,.section,button:not(.primary,.danger),.results th,.results td){
+ background:#fff;color:#172f43;border-color:#dce4ea
+}
+#app:has(#plan-title) :is(small,.muted,th){color:#496379}
+#app:has(#plan-title) .plan-row[aria-current=true],#app:has(#plan-title) button:not(:disabled):hover{color:#006e67;background:#e2f4f0}
+#app:has(#plan-title) .panel :is(a,summary){color:#006e67}
+#app:has(#plan-title) .panel .history li{color:#243d50;background:white}
+#app:has(#plan-title) .panel button.quiet{color:#006e67}
+#workspace:not(:has(.mobile-open,.board)) .list .view-toggle button[aria-pressed="true"]{background:#006e67;color:white}
+#workspace:not(:has(.mobile-open,.board)) .list .status.workflow-received{background:#ecf2fa;color:#2b4875}
+#workspace:not(:has(.mobile-open,.board)) .list .status.workflow-checking{background:#fff1d6;color:#805000}
+#workspace:not(:has(.mobile-open,.board)) .list .empty{color:#466075}
+
+#app:has(#plan-title) :is(.result-line span:first-child,.result-rates strong,.hint,.optional summary){color:#36566b}
+
+.entry-sub .entry-release{width:auto;max-width:25vw;margin:0 0 0 auto;color:#172f43;background:white;font:inherit;padding:5px;border:1px solid #c5d2dd;border-radius:6px}
+.entry-expanded .entry-release{display:none}
+.entry-release:not([hidden])+.entry-full{margin-left:0}
+@media(max-width:620px){
+ .entry-sub:has(.entry-release:not([hidden])):not(.entry-expanded .entry-sub){flex-wrap:wrap;height:auto;padding-block:3px}
+ .entry-sub .entry-release{max-width:calc(100% - 80px)}
+}

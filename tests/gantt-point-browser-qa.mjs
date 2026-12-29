@@ -65,7 +65,7 @@ try {
     assert.ok(result[202].border > result[301].border);
     assert.equal(result[210].stroke,result[202].stroke);
     assert.ok(await view.locator('.legend').getByText('0日',{exact:true}).isVisible());
-    assert.ok(await view.locator('.legend').getByText('クリティカル',{exact:true}).isVisible());
+    assert.ok(await view.locator('.legend').getByText('太枠はクリティカルパス',{exact:true}).isVisible());
     assert.equal(await view.locator('[data-gantt=due-marker]').count(),1);
     assert.ok(await view.locator('.critical-edge:visible').count()>0);
     return result;
