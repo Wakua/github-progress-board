@@ -128,6 +128,37 @@ try {
     await click('form.registration-form button[type=submit]');
     await find('[data-action=add-goal]').waitFor();
     assert.equal(await find('#tab-gantt').isVisible(),false);
+
+    // GitHubのない計画に登録し、未割当から期間を設定して再読込する。
+    for (const [type,title] of [['goal','展示準備'],['task','作品を並べる']]) {
+      await click('[data-action=add-'+type+']');
+      await find('#registration-title').fill(title);
+      await click('form.registration-form button[type=submit]');
+      await find('[data-action=add-goal]').waitFor();
+    }
+    await p.reload();
+    await click('#tab-gantt');
+    const manualTask='.gantt-wide button[data-task^="local:"]';
+    await find(manualTask).waitFor();
+    assert.match(await find('.gantt-wide .row:has([data-task])').innerText(),/未割当/);
+    await click('#tab-iterations');
+    await click('#iterations-panel [data-action=task]');
+    await click('[data-action=period-task]');
+    await find('#period-name').fill('設営');
+    await find('#period-start').fill('2027-03-10');
+    await find('#period-end').fill('2027-03-12');
+    await click('[data-form=period] button[type=submit]');
+    await find('#period-name').waitFor({state:'detached'});
+    await p.reload();
+    await click('#tab-gantt');
+    await click(manualTask);
+    const detail='[data-gantt=details-body]';
+    assert.match(await find(detail).innerText(),/2027-03-10 ～ 2027-03-12/);
+    assert.equal(await p.locator(detail+' a').count(),0);
+    await p.keyboard.press('Escape');
+    await find('[data-gantt=details]').waitFor({state:'hidden'});
+    assert.equal(await p.locator('[data-bar]').count(),1);
+    await checkTabs();
     const fixture=densityWorkspace(true), id=fixture.projects[0].id;
     registerProject(fixture,{name:'東館'});
     await p.evaluate(([k,v])=>{sessionStorage.clear();localStorage.setItem(k,JSON.stringify(v));},[STORAGE_KEY,fixture]);
@@ -170,6 +201,21 @@ try {
     const key=await find('.gantt').getAttribute('data-milestone');
     await p.reload();
     assert.equal(await find('.gantt').getAttribute('data-milestone'),key);
+
+    // 手動計画の選択を再読込後も維持し、元のリリースへ戻れる。
+    const readPlan=()=>p.evaluate(k=>localStorage.getItem(k),STORAGE_KEY);
+    const savedPlan=await readPlan();
+    await find('.entry-release').selectOption('manual');
+    await p.reload();
+    await find(manualTask).waitFor();
+    assert.equal(await find('.entry-release').inputValue(),'manual');
+    assert.equal(await p.locator('button[data-task]').count(),2);
+    await find('[data-gantt-filter=search]').fill('手動作業');
+    assert.equal(await p.locator('.gantt-prerequisite').count(),1);
+    await find('.entry-release').selectOption({index:2});
+    assert.equal(await find('.gantt').getAttribute('data-milestone'),key);
+    assert.equal(await p.locator(manualTask).count(),0);
+    assert.equal(await readPlan(),savedPlan);
     await p.close();
     console.log(width+'px OK');
   }

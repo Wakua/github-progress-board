@@ -1,10 +1,10 @@
 import { releaseComparison } from './gantt-calendar.mjs';
 
 export function wideTask(item, owner, phase, progress, title, flags, critical, prerequisite, escape, { waiting, conflict, stage, priority, selected }) {
-  const name = title.replace(/^#\d+\s+/, '');
+  const name = item.manualStatus ? title : title.replace(/^#\d+\s+/, '');
   const period = !item.earliestStart ? '' :
     [item.earliestStart,item.earliestFinish].map(x=>x.date.replaceAll('-','/')).join('–');
-  const info = [title,stage ?? phase,owner,progress,item.durationDisplay,period,flags,waiting && '前提待ち',conflict && '担当の重複'].filter(Boolean).join(' · ');
+  const info = [title,item.manualStatus ? item.iterationTitle : stage ?? phase,owner,progress,item.durationDisplay,period,flags,waiting && '前提待ち',conflict && '担当の重複'].filter(Boolean).join(' · ');
   const filterLabel = priority === selected ? 'の絞り込みを解除' : 'で絞り込み';
   const badge = ['P0','P1','P2'].includes(priority)
     ? '<button type="button" class="priority-tag" data-priority="'+priority+'" title="'+priority+filterLabel+
@@ -12,7 +12,7 @@ export function wideTask(item, owner, phase, progress, title, flags, critical, p
   return '<div class="name">'+badge+'<button class="task-button" type="button" data-task="'+escape(item.key)+
     '" aria-description="'+escape(info)+'" aria-label="'+escape(title)+'の詳細'+(item.durationDays===0?'、0日':'')+(critical?'、クリティカル':'')+'" title="'+escape(info)+'">'+
     (critical ? '<span class="critical-mark" aria-hidden="true">CP</span>' : '')+
-    '<span class="gantt-phase-tag'+(stage ? ' test-stage' : '')+(stage==='システムテスト' ? ' system' : '')+'" data-phase="'+phase+'">'+(stage ? stage.replace('テスト','<wbr>テスト') : phase.replace('公開準備','公開<wbr>準備'))+'</span>'+
+    '<span class="gantt-phase-tag'+(stage ? ' test-stage' : '')+(stage==='システムテスト' ? ' system' : '')+'" data-phase="'+phase+'">'+(item.manualStatus ? escape(item.manualStatus) : stage ? stage.replace('テスト','<wbr>テスト') : phase.replace('公開準備','公開<wbr>準備'))+'</span>'+
     (prerequisite ? '<span class="gantt-prerequisite">前提</span>' : '')+
     (item.iterationOverflow ? '<span class="warn">期間外</span>' : '')+
     '<span class="task-name">'+escape(name)+'</span>'+
@@ -22,26 +22,27 @@ export function wideTask(item, owner, phase, progress, title, flags, critical, p
     '</span></button></div>';
 }
 
-export function arrangeWideGantt(root, selection, baseDate, theme, publication, redraw, groups) {
+export function arrangeWideGantt(root, selection, baseDate, theme, publication, redraw, groups, manual) {
   const $ = selector=>root.querySelector(selector);
   $('.name-header').innerHTML = '<span>工程・作業</span><span>担当</span>';
+  if (manual) $('.name-header').firstElementChild.textContent='状態・作業';
   for (const control of root.querySelectorAll('[data-parent]')) {
     const full = control.textContent;
     control.setAttribute('aria-label',full);
-    control.textContent = full.replace(/^#\d+\s+/,'');
+    control.textContent = manual ? full : full.replace(/^#\d+\s+/,'');
     control.title = full;
   }
-  for (const owner of root.querySelectorAll('.wide-owner')) owner.title = '担当と重複を確認（Alt + Enter）';
+  for (const owner of root.querySelectorAll('.wide-owner')) owner.title = manual ? '作業の詳細' : '担当と重複を確認（Alt + Enter）';
   const title = $('.title-row');
   title.querySelector('h2').insertAdjacentHTML('beforebegin','<span class="logo" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M4 6h7M9 12h11M6 18h8"/></svg></span>');
   title.querySelector('h2').after(theme);
-  theme.insertAdjacentHTML('afterend','<span class="dateTop">基準日　'+baseDate.split('-').map(Number).join('/')+'</span>'+releaseComparison(publication,baseDate));
+  theme.insertAdjacentHTML('afterend','<span class="dateTop">基準日　'+baseDate.split('-').map(Number).join('/')+'</span>'+(manual ? '' : releaseComparison(publication,baseDate)));
   const evidence = document.createElement('div');
   evidence.className = 'schedule-evidence';
   $('.card').after(evidence);
   evidence.append($('.summary'),$('.gantt-relations'),$('[data-gantt="alerts"]'));
   const basis = $('[data-gantt="release-details"]');
-  basis.textContent = '計算・凡例';
+  basis.textContent = manual ? '期間' : '計算・凡例';
   const tools = $('.timeline-toolbar');
   tools.insertAdjacentHTML('beforeend','<button type="button" class="density">行を詰める</button><button type="button" class="today">今日</button>');
   tools.append($('.scale-buttons'));
@@ -90,6 +91,12 @@ export function arrangeWideGantt(root, selection, baseDate, theme, publication, 
     overlap.className = 'key wide-overlap';
     overlap.textContent = '担当の重複';
     footer.append(overlap);
+  }
+  if (manual) {
+    footer.querySelector('.critical-mark').parentElement.remove();
+    footer.querySelector('.point-key').parentElement.remove();
+    footer.querySelector('.remainder').textContent = '割当期間';
+    fill.textContent = '完了';
   }
   footer.append($('[data-gantt="visible-range"]'));
   $('.card').append(footer);

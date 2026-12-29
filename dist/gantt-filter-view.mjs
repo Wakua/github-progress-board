@@ -112,7 +112,7 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     theme.onclick = () => { selection.dark = !selection.dark; updateTheme(); };
     updateTheme();
     options.theme = theme;
-    mountCountSummary(host,input,milestone,options,selection,update);
+    if (!milestone.manual) mountCountSummary(host,input,milestone,options,selection,update);
   }
   const search = host.querySelector('[type="search"]');
   if (wide) search.placeholder = '作業名を検索';
@@ -133,6 +133,10 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     owner.add(new Option(taskOwnerLabel(name), String(index), false, name === selection.owner));
   }
   const syncFilters = wide && wideFilters(host,selection,update);
+  if (wide && milestone.manual) {
+    host.querySelector('.phase-menu').remove();
+    host.querySelector('.modes').remove();
+  }
   const conflict = new Set(result.overlaps.flatMap(entry=>entry.taskKeys));
   function include(entry,issue) {
     if (selection.priority && options.countRows?.get(entry.key)?.priority !== selection.priority) return false;

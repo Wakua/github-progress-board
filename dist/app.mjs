@@ -365,7 +365,7 @@ function renderViewTabs(project) {
   const config = getStatusGanttConfig();
   const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
   const open = githubPlan(project.githubSnapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
-  const available = !cloudMode && open.length>0;
+  const available = !cloudMode && (open.length>0 || project.data.tasks.length>0);
   $('#tab-release').hidden = !hasRelease;
   $('#tab-gantt').hidden = !available;
   if (entryProject !== project.id) {
@@ -376,7 +376,9 @@ function renderViewTabs(project) {
     if (saved.tab && saved.tabProject===undefined) writeView({tab:chosenTab,tabProject:project.id});
     entryProject=project.id;
   }
-  viewTab=chosenTab ?? (config?'release':available?'gantt':'my-work');
+  // GitHub取得待ちの間に、リリースの代わりに手動計画を選択・記憶しない。
+  const initialGantt = available && (open.length > 0 || !project.repositoryUrl);
+  viewTab=chosenTab ?? (config?'release':initialGantt?'gantt':'my-work');
   if (viewTab==='gantt' && !available) viewTab=hasRelease?'release':'my-work';
   if (!hasRelease && viewTab==='release') viewTab='my-work';
   for (const tab of document.querySelectorAll('.view-tab')) {
@@ -390,7 +392,7 @@ function renderViewTabs(project) {
   $('#release-panel').hidden = !direct && viewTab !== 'release';
   $('#release-panel').setAttribute('aria-labelledby',direct ? 'tab-gantt' : 'tab-release');
   releaseGantt.update(project.githubSnapshot, project.id, direct || viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
-    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct);
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct, direct ? project.data : null);
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);

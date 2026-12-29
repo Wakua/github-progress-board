@@ -25,8 +25,8 @@ if (!plan && options.groups.length) {
   chart.parentElement.prepend(save);
 }
 
-const exportDate = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(input.fetchedAt));
-document.getElementById('export-date').textContent = '取得 ' + exportDate + ' JST · 基準日 ' + input.baseDate;
+const exportDate = milestone.manual ? null : new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(input.fetchedAt));
+document.getElementById('export-date').textContent = milestone.manual ? '手動計画 · 基準日 ' + input.baseDate : '取得 ' + exportDate + ' JST · 基準日 ' + input.baseDate;
 
 const view = {
   ...options,
