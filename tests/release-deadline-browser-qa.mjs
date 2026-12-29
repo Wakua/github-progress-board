@@ -77,6 +77,7 @@ try {
   await retest.scrollIntoViewIfNeeded();
   assert.match(await summary.textContent(),/日程保留.*予定不足 1件/);
   assert.match(await row.locator('.release-check .deadline-note').innerText(),/A・B.*\+1時間30分.*担当不足/);
+  assert.match(await retest.getAttribute('aria-description'),/担当不足/);
   await capture('01-missing');
   const rank = row.locator('[data-rank="A"]');
   await rank.click();
@@ -88,6 +89,7 @@ try {
   assert.match(await row.locator('.release-check .deadline-note').innerText(),/B・C.*担当不足/);
   assert.match(await summary.textContent(),/日程保留.*予定不足 1件/);
   await save(retest,'森',at('17:30'));
+  assert.doesNotMatch(await retest.getAttribute('aria-description') || '',/担当不足/);
   assert.match(await summary.textContent(),/17:30.*\+1時間30分/);
   await page.reload();
   await summary.waitFor();

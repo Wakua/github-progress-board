@@ -226,11 +226,21 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
     }
     return true;
   }
+  let viewScope, onlyRequired=false, expanded=new Set();
+  function rememberView() {
+    if(!content.querySelector('.work-grid'))return;
+    onlyRequired=!!content.querySelector('.carry-group')?.hidden;
+    expanded=new Set([...content.querySelectorAll('details[open][data-key]')].map(d=>d.dataset.key));
+  }
   function display() {
     if(!loaded || editing())return;
     const {scope,work}=loaded;
-    const onlyRequired=content.querySelector('.carry-group')?.hidden;
-    const expanded=new Set([...content.querySelectorAll('details[open][data-key]')].map(d=>d.dataset.key));
+    rememberView();
+    if(viewScope!==scopeKey(scope)){
+      viewScope=scopeKey(scope);
+      onlyRequired=false;
+      expanded.clear();
+    }
     reportButtons.clear();
     content.replaceChildren();
     totals.replaceChildren(score);
@@ -298,6 +308,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
     return mountReleaseSchedule(content,scope,byId,rows,{publish,forecast,missing,expanded});
   }
   function pending() {
+    rememberView();
     loaded=null;toggle.hidden=jump.hidden=true;reportButtons.clear();content.replaceChildren();
     totals.replaceChildren(score);
     score.textContent='確認中…';

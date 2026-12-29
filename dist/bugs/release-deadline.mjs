@@ -68,10 +68,8 @@ export function compareDeadline(items, byId) {
 
 export function clearDeadline(header) {
   for(const group of header.parentElement.querySelectorAll('.needs-input'))group.classList.remove('needs-input');
-  for (const note of header.parentElement.querySelectorAll('.deadline-note')) {
-    note.closest('button')?.removeAttribute('aria-description');
-    note.remove();
-  }
+  for (const button of header.parentElement.querySelectorAll('.schedule-edit[aria-description]'))button.removeAttribute('aria-description');
+  for (const note of header.parentElement.querySelectorAll('.deadline-note'))note.remove();
 }
 
 export function showDeadline(header,items,byId,controls,forecast) {
