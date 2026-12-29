@@ -39,6 +39,9 @@ try {
     const start=await location();assert.ok(start.y>0,'一覧下部から開始する');
     if(width===800)await screenshot('01-list-bottom');
     await row.press('Enter');await page.locator('#detail h2').filter({hasText:'予約一覧が更新されない'}).waitFor();
+    if(!previous && width===800) {
+      await page.reload();await back().waitFor();
+    }
     if(width===800)await screenshot('02-detail');
     if(width===390)await screenshot('03-mobile-detail');
     if(previous&&width>760) {
@@ -58,7 +61,8 @@ try {
     positions.push({width,start,restored,focused:await focused(page.locator('.report-row.active'))});
     if(width===390)await screenshot('04-mobile-return');
     if(!previous) {
-      assert.ok(Math.abs(start.y-restored.y)<=1,'一覧の位置を復元する');
+      assert.equal(await page.locator('#more').getAttribute('aria-expanded'),'true');
+      assert.ok(Math.abs(start.y-restored.y)<=1,'幅'+width+'pxで一覧の位置を復元する '+start.y+' → '+restored.y);
       assert.equal(await focused(page.locator('.report-row.active')),true);
       assert.equal(new URL(page.url()).searchParams.has('report'),false);
       assert.equal(await page.locator('#search').inputValue(),'架空');
@@ -83,13 +87,39 @@ try {
       assert.equal(await focused(page.locator('.board-card.active')),true);
       positions.push({width,mode:'board',start,restored});
       const decision=page.locator('.entry-sub [aria-controls=release-readiness]');
-      await decision.click();
-      await page.reload();
+      const inbox=page.locator('.entry-sub [aria-controls=inbox]');
+      if(width===390) {
+        let release;
+        const held=new Promise(resolve=>{release=resolve;});
+        await page.route('**/api/bugs/reports',async route=>{await held;await route.continue();},{times:1});
+        await page.reload({waitUntil:'commit'});
+        await decision.click();
+        release();
+      } else {
+        await decision.click();
+        await page.reload();
+      }
       await page.locator('.board-card').first().waitFor({state:'attached'});
-      await page.locator('.entry-sub [aria-controls=inbox]').click();
+      await inbox.click();
       const reopened=await location();
       assert.ok(Math.abs(reopened.boardX-restored.boardX)<=1);
       assert.ok(Math.abs(reopened.y-restored.y)<=1);
+      if(width===390) {
+        let resume;
+        const pause=new Promise(resolve=>{resume=resolve;});
+        const path='**/api/bugs/reports/search';
+        await page.route(path,async route=>{await pause;await route.continue();},{times:1});
+        const pending=page.waitForRequest(path);
+        await page.reload({waitUntil:'commit'});
+        await pending;
+        await decision.click();
+        resume();
+        await page.locator('.board-card').first().waitFor({state:'attached'});
+        await inbox.click();
+        const afterSearch=await location();
+        assert.ok(Math.abs(afterSearch.boardX-restored.boardX)<=1);
+        assert.ok(Math.abs(afterSearch.y-restored.y)<=1);
+      }
       await page.locator('#view-list').click();
       checks.push('幅'+width+'pxのかんばんで、元の札・ページ位置・横スクロール位置を復元');
     }
@@ -169,6 +199,17 @@ try {
       await tab.close();
     }
     checks.push('幅390pxのかんばんで横位置100・220・360pxから詳細を開き、同じ列の位置を保持し、別の列に移った札は全体が見える分だけ補正');
+    // 更新完了の通知が表示されるため、初回表示の位置とは別に検証する。
+    await page.goto(fixture.origin+'/bugs/');
+    await page.locator('#view-list').click();
+    await page.locator('.report-row').first().click();
+    await back().waitFor();
+    const refresh=page.locator('#refresh');
+    await refresh.press('Enter');
+    await page.waitForFunction(()=>!document.querySelector('#refresh').disabled);
+    assert.ok(await focused(refresh));
+    await back().press('Enter');
+    checks.push('詳細で更新を終えても更新ボタンのフォーカスを保つ');
     // #284 役割の再読込だけが失敗したときは、一覧へ戻る前に警告と再取得の入口が見える。
     await page.setViewportSize({width:390,height:844});
     await page.goto(fixture.origin+'/bugs/');

@@ -125,9 +125,19 @@ async function refresh({afterStatusSave=false,allowDetail,restorePosition=false}
       scheduleStatusRefresh();
       return readFailure('報告の詳細',error.message);
     }
-  } else if(deepLink) {const id=deepLink;deepLink=null;try{await openReport(id);}catch(error){notice(error.message,true);}}
+  } else if(deepLink) {
+    const id=deepLink;
+    deepLink=null;
+    try {
+      await openReport(id);
+      if(restorePosition && selected===id && $('#detail').classList.contains('mobile-open')) {
+        listPosition.y=showingRelease?positions.release:positions.inbox;
+        listPosition.boardX=positions.boardX;
+      }
+    } catch(error) { notice(error.message,true); }
+  }
   scheduleStatusRefresh();
-  if(restorePosition)await ready;
+  if(restorePosition && showingRelease)await ready;
 }
 function renderList() {
   const box=$('#reports'); box.replaceChildren();
@@ -197,12 +207,17 @@ function setView(mode,render=true) {
   if(mode==='board')$('#detail').classList.remove('mobile-open');
   if(render)renderList();
 }
+function clearReportLink() {
+  const url=new URL(location.href);
+  url.searchParams.delete('report');
+  history.replaceState({...history.state,fromPanel:null},'',url);
+}
 function closeReport() {
   clearConfirmationNotice();
   reportRequest++;
   $('#detail').classList.remove('mobile-open');
   if (quickFilters.length) $('.list-head').append($('#refresh'));
-  const url=new URL(location.href);url.searchParams.delete('report');history.replaceState(history.state,'',url);
+  clearReportLink();
   const board=$('.board');if(board)board.scrollLeft=listPosition.boardX;
   // 詳細の更新で条件に合わなくなった報告には戻れないため、一覧の見出しを次の操作の起点にする。
   const origin=listPosition.workRef;
@@ -245,7 +260,7 @@ async function openReport(id,move=true,allowDetail,workRef) {
   if(!move&&detailReport?.id===id&&detailReport.revision>report.revision)return;
   if(position)listPosition=position;
   selected=id;renderList();
-  if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(history.state,'',url);}
+  if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState({...history.state,fromPanel:id},'',url);}
   renderKnownDetail(report,move);
 }
 const confirmationSaved='確認結果を保存しました。';
@@ -912,7 +927,9 @@ $('#search').oninput=event=>{if(!event.isComposing)queueSearch();};
 $('#search').addEventListener('compositionend',queueSearch);
 // 「更新」は、GitHubに登録済みの全報告のタグをまとめて取り直してから、一覧を読み直す。タグを取れなくても、一覧は読み直す。
 $('#refresh').onclick=async()=>{
-  const button=$('#refresh');button.disabled=true;
+  const button=$('#refresh');
+  const focused=document.activeElement===button;
+  button.disabled=true;
   try {
     let tagError='';
     if(actor.github.enabled)try {await api('github/tags',json({}));} catch(error) {tagError=error.message;}
@@ -930,7 +947,10 @@ $('#refresh').onclick=async()=>{
     }
     notice(message,Boolean(tagError||failed.length),rolesError?rolesNotice(rolesError):'');
   } catch(error) {notice(error.message,true);}
-  finally {button.disabled=false;}
+  finally {
+    button.disabled=false;
+    if(focused && document.activeElement===document.body)button.focus({preventScroll:true});
+  }
 };
 $('#new-report').onclick=async()=>{
   try {
@@ -983,7 +1003,7 @@ document.ondragover=document.ondrop=event=>{
 };
 // 領域を離れる時は編集中の報告や未送信の添付を確認する。入力値は保存しない。
 let returnList=null, quickFilters=[];
-let showingRelease=false;
+let showingRelease=false, restoringViews=false;
 // 非表示の一覧から横位置を読むと0になるため、切り替える前に控える。
 const positions={inbox:0, release:0, boardX:0};
 function recordPosition() {
@@ -1013,7 +1033,12 @@ function connectViews() {
     if (showingRelease===next) return;
     // 切替前に開いた報告の遅い応答で、移動先を覆わない。
     reportRequest++;
-    if (!initial) recordPosition();
+    // 初期取得が終わるまでは、まだ空の画面の位置で前回値を上書きしない。
+    if (!initial) {
+      if (!restoringViews) recordPosition();
+      if (location.search && new URLSearchParams(location.search).has('report')) clearReportLink();
+      deepLink=null;
+    }
     showingRelease=next;
     inbox.hidden=next;
     release.hidden=!next;
@@ -1028,6 +1053,7 @@ function connectViews() {
   listTab.onclick=()=>switchPanel(false);
   releaseTab.onclick=()=>switchPanel(true);
   listTab.disabled=releaseTab.disabled=false;
+  $('#filter-groups').hidden=!returnList?.expanded;
   positions.inbox=Number(returnList?.y)||0;
   positions.boardX=Number(returnList?.x)||0;
   positions.release=Number(returnList?.releaseY)||0;
@@ -1041,7 +1067,8 @@ function connectViews() {
 }
 
 function connectEntry() {
-  returnList=deepLink ? null : recall('reports');
+  // 他の入口から指定された報告には以前の検索を適用しない。
+  returnList=deepLink && history.state?.fromPanel!==deepLink ? null : recall('reports');
 const initialValues=new WeakMap();
 const inputValue=control=>['checkbox','radio'].includes(control.type)?control.checked:control.value;
 $('#detail').addEventListener('focusin',e=>{
@@ -1059,10 +1086,11 @@ function unfinished() {
 }
 window.addEventListener('beforeunload',e=>{ if(unfinished()){e.preventDefault();e.returnValue='';} });
 window.addEventListener('pagehide',()=>{
-  if (!actor || returnList) return;
+  if (!actor || restoringViews) return;
   recordPosition();
   remember('reports',{
     selected, filters:filterPanel.snapshot(), query:$('#search').value,
+    expanded:!$('#filter-groups').hidden,
     y:positions.inbox, x:positions.boardX, releaseY:positions.release,
   });
 });
@@ -1103,14 +1131,15 @@ try { showActor(await api('me'));
     },
     openReport:(id,ref)=>openReport(id,true,undefined,ref).catch(error=>notice(error.message,true))
   });
-  const position=returnList;
+  restoringViews=!!returnList;
   const restore=new AbortController();
   const cancel=()=>restore.abort();
-  if(position)for(const type of ['pointerdown','keydown','wheel'])window.addEventListener(type,cancel,{signal:restore.signal});
-  try { await refresh({restorePosition:!!position}); }
-  catch(error){cancel();throw error;}
-  if (position && !restore.signal.aborted) {
+  if(restoringViews)for(const type of ['pointerdown','keydown','wheel'])window.addEventListener(type,cancel,{signal:restore.signal});
+  try {
+    await refresh({restorePosition:restoringViews});
+    if (restoringViews && !restore.signal.aborted && !$('#detail').classList.contains('mobile-open')) restorePosition();
+  } finally {
+    restoringViews=false;
     cancel();
-    restorePosition();
   }
 } catch(error) { notice(error.message,true); }
