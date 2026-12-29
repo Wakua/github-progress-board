@@ -391,7 +391,7 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)){
   --bg:#f6f9fd;--green:#076c53;--amber:#8b4612;color:var(--ink);background:var(--bg);
 }
 body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark))
-:is(.topbar,.project-bar,.view-tabs,.workspace-toolbar,.view-tab,.brand,.field,select,.button,.count,.footnote,.sample-label,.approval-queue,.badge,.text-button,.empty-message,.gantt-source){
+:is(.topbar,.project-bar,.view-tabs,.workspace-toolbar,.view-tab,.brand,.field,select,.button,.count,.footnote,.sample-label,.approval-queue,.badge,.text-button,.empty-message,.gantt-source):not(:where(#detail-dialog *)){
   color:var(--ink);background:#fff;border-color:var(--line);
 }
 body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark))
@@ -749,3 +749,32 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
   .gantt-wide .name-header span:nth-child(2){padding-right:6px}
   .gantt-wide .name-header:has(.name-grip:focus-visible)>span:not(.name-grip){align-self:start;padding-top:4px}
 }
+
+/* 手動計画の中間マイルストーン。作業の棒と区別し、固定列に日付を残す。 */
+.gantt-wide .parent-heading .add-checkpoint{
+  flex:none;white-space:nowrap;font-size:11px;color:var(--accent);background:none;border:0;padding:0 3px;min-height:0
+}
+.gantt-wide .checkpoint-row .name>*{
+  display:flex;align-items:center;gap:5px;min-width:0;min-height:0;padding:0 6px;background:none;border:0;
+  font:inherit;color:var(--accent);text-align:left;white-space:nowrap
+}
+.gantt-wide .checkpoint-row .name>*::before{content:'⚑';font-size:14px}
+.gantt-wide .checkpoint-row .name>*>span{overflow:hidden;text-overflow:ellipsis}
+.gantt-wide .checkpoint-row .name>button:hover span,.gantt-wide .add-checkpoint:hover{text-decoration:underline}
+.gantt-wide .checkpoint-row time{margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums}
+.gantt-wide .checkpoint-row [data-checkpoint-date]{
+  position:absolute;top:50%;transform:translate(-50%,-50%);font-size:16px;line-height:1;color:var(--accent);z-index:1
+}
+
+.gantt-wide button.staff-state::after{content:' ▾'}
+.gantt-wide .goal-heading .staff-state{white-space:nowrap}
+.gantt-wide .goal-heading:has(.staff-state) .fold-button{flex:auto;min-width:0}
+.gantt-wide .goal-heading:has(.staff-state) .goal-metrics{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.gantt-wide .goal-heading .staff-state{flex:none;min-height:0;height:18px;line-height:16px;border:1px solid currentColor;border-radius:5px;padding:0 6px;font-size:11px;color:var(--muted);background:var(--soft)}
+.gantt-wide .staff-state[data-state=working]{color:#165ab0;background:#e3f0ff}
+.gantt-wide .staff-state[data-state=free]{color:#096349;background:#dcf6ed}
+.gantt-wide .staff-state[data-state=waiting]{color:#834508;background:#fff0cc}
+.gantt-wide button.staff-state:hover{text-decoration:underline}
+#drawer-body .assignment-warning:not([hidden]){white-space:pre-line;border-left:3px solid #d78a24;padding:5px 9px;margin-block:8px;font-size:13px}
+#drawer-body #task-co-owners{min-height:52px}
+.gantt-wide .staff-toggle[aria-pressed=true]{background:#0c625f;color:#fff}
