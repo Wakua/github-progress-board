@@ -1,3 +1,5 @@
+import { startManualSession } from './manual-session.mjs';
+import { savePeriod } from './manual-period.mjs';
 import { githubPlan, snapshotItemTitle } from './github-planning.mjs';
 import { renderGithubWork, githubNextActionText, githubOwners, renderGithubPeriods, githubItemPlanning, githubGoalTree, githubAttentionItems, githubMineItems, githubUrgentSummary, NEXT_ACTION_ASSIGNED } from './github-planning-view.mjs';
 import { createReleaseGantt } from './release-gantt.mjs';
@@ -15,10 +17,10 @@ let storage;
 try { storage = window.localStorage; } catch { storage = { getItem() { throw new Error('ブラウザの保存領域を利用できません。'); } }; }
 const cloudMode = document.documentElement.dataset.storageMode === 'cloud';
 const store = cloudMode ? createCloudWorkspaceStore(window.fetch.bind(window), { storage }) : createWorkspaceStore(storage);
-let workspace, state, viewProjectId;
+let workspace, state, viewProjectId, manualSession;
 let busy = false;
 const exclusive = action => navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : Promise.resolve().then(action);
-const editingActions = new Set(['prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
+const editingActions = new Set(['connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
 const expandedIterations = new Map();
 const collapsedPeriodGoals = new Set();
 let panel = null;
@@ -43,7 +45,7 @@ function writeView(change) {
 }
 const attentionReasonFilters = new Map();
 const attentionMe = new Map(Object.entries(readView().attentionMe || {}).filter(([, value]) => typeof value === 'string'));
-let viewTab = ['iterations', 'attention', 'release'].includes(readView().tab) ? readView().tab : 'my-work';
+let viewTab, entryProject, chosenTab;
 // 担当者の絞り込みは { all: true } か { owner: 担当者名 | null（未担当） }。担当者名と「全員」が衝突しないように種類で分ける。
 const validOwnerFilter = value => value && typeof value === 'object' && (value.all === true || typeof value.owner === 'string' || value.owner === null);
 const githubDisclosures = new Map();
@@ -93,7 +95,7 @@ function taskDeadline(task, compact = false) {
   return `<span class="task-deadline ${overdue ? 'overdue' : timing.phase === 'unknown' || timing.phase === 'unassigned' ? 'unknown' : ''}" title="${escape(deadlineText(task))}">${escape(deadlineText(task, compact))}</span>`;
 }
 function iterationAssignment(task) {
-  return `<section class="detail-section"><h3>イテレーションの割当</h3><div class="iteration-assignment"><label class="field">作業のイテレーション<select id="task-iteration" aria-label="作業のイテレーション"><option value="">未割当</option>${state.iterations.map(i => `<option value="${escape(i.id)}" ${task.iterationId === i.id ? 'selected' : ''}>${escape(iterationLabel(i))}</option>`).join('')}</select></label>${button('割当を更新', 'assign-iteration', task.id)}</div><p class="estimate-caption">割り当てた期間の終了日を、この作業の期限として表示します。変更は${cloudMode ? 'クラウド' : 'このブラウザ'}に保存します。</p></section>`;
+  return `<section class="detail-section"><h3>イテレーションの割当</h3><div class="iteration-assignment"><label class="field">作業のイテレーション<select id="task-iteration" aria-label="作業のイテレーション"><option value="">未割当</option>${state.iterations.map(i => `<option value="${escape(i.id)}" ${task.iterationId === i.id ? 'selected' : ''}>${escape(iterationLabel(i))}</option>`).join('')}</select></label>${button('割当を更新', 'assign-iteration', task.id)}</div>${cloudMode ? '' : button('期間を作成して割り当てる', 'period-task', task.id)}<p class="estimate-caption">割り当てた期間の終了日を、この作業の期限として表示します。変更は${cloudMode ? 'クラウド' : 'このブラウザ'}に保存します。</p></section>`;
 }
 function ownerAssignment(task) {
   const owners = [...new Set(state.tasks.map(taskOwner).filter(Boolean))];
@@ -197,7 +199,7 @@ function renderIterations(scope, goalId = '') {
   return `<div class="period-list" data-period-scope="${escape(scope)}"><div class="period-list-head" aria-hidden="true"><span>期間</span><span>完了率</span>${detail ? '<span>完了 / 合計</span>' : ''}<span>残り</span><span>期間の状態</span><span>作業</span></div>${periods.map(iteration => {
     const work = iterationWork(state, iteration.id, goalId || undefined);
     const timing = iterationTiming(iteration);
-    return `<details class="period-group ${timing.phase === 'active' ? 'current-period' : ''}" data-period-id="${escape(iteration.id)}" data-period-scope="${escape(scope)}" ${expanded.has(iteration.id) ? 'open' : ''}><summary class="period-summary" aria-label="${escape(iteration.title)}の作業 ${work.tasks.length}件"><span class="period-name"><strong>${escape(iteration.title)}</strong><small>${timing.endDate ? `${shortDate(timing.startDate)}–${shortDate(timing.endDate)}` : '日付未確認'}</small></span><span class="period-progress" data-label="完了率">${listProgress(iteration, work.progress, hasProvisional(work.tasks))}</span>${detail ? `<span class="period-completed-points" data-label="完了 / 合計">${formatEstimate(work.progress.completePoints)} <span class="period-separator">/</span> ${formatEstimate(work.progress.totalPoints)}${work.progress.missingEstimates ? `<small>未入力 ${work.progress.missingEstimates}件</small>` : ''}</span>` : ''}<span class="period-remaining-points" data-label="残り">${formatEstimate(work.remainingPoints)}</span><span class="period-status">${iterationPhase(timing, work)}</span><span class="period-disclosure"><span>${work.tasks.length}件</span><span class="period-chevron" aria-hidden="true">›</span></span></summary><div class="period-body">${renderWorkload(work.tasks, iteration.id, goalId)}${iterationGoalGroups(work.tasks, scope, iteration.id)}</div></details>`;
+    return `<details class="period-group ${timing.phase === 'active' ? 'current-period' : ''}" data-period-id="${escape(iteration.id)}" data-period-scope="${escape(scope)}" ${expanded.has(iteration.id) ? 'open' : ''}><summary class="period-summary" aria-label="${escape(iteration.title)}の作業 ${work.tasks.length}件"><span class="period-name"><strong>${escape(iteration.title)}</strong><small>${timing.endDate ? `${shortDate(timing.startDate)}–${shortDate(timing.endDate)}` : '日付未確認'}</small></span><span class="period-progress" data-label="完了率">${listProgress(iteration, work.progress, hasProvisional(work.tasks))}</span>${detail ? `<span class="period-completed-points" data-label="完了 / 合計">${formatEstimate(work.progress.completePoints)} <span class="period-separator">/</span> ${formatEstimate(work.progress.totalPoints)}${work.progress.missingEstimates ? `<small>未入力 ${work.progress.missingEstimates}件</small>` : ''}</span>` : ''}<span class="period-remaining-points" data-label="残り">${formatEstimate(work.remainingPoints)}</span><span class="period-status">${iterationPhase(timing, work)}</span><span class="period-disclosure"><span>${work.tasks.length}件</span><span class="period-chevron" aria-hidden="true">›</span></span></summary><div class="period-body">${!cloudMode && !detail ? button('期間を編集', 'period', iteration.id) : ''}${renderWorkload(work.tasks, iteration.id, goalId)}${iterationGoalGroups(work.tasks, scope, iteration.id)}</div></details>`;
   }).join('')}${!periods.length ? '<p class="period-empty">イテレーション未登録</p>' : ''}${orphaned.length ? `<section class="period-unassigned"><h3>未割当・割当未確認 <span>${orphaned.length}件</span></h3>${renderWorkload(orphaned, "", goalId)}${iterationGoalGroups(orphaned, scope, "")}</section>` : ''}</div>`;
 }
 const utcTime = value => value.replace('T', ' ').replace('Z', ' UTC');
@@ -214,7 +216,7 @@ function localGithubMarkup(project, scopeRepository = false) {
   const text = status.phase === 'loading' ? 'GitHubを取得中…' : status.message || (status.phase === 'updated' ? '自動更新済み。' : '登録済みrepositoryを自動更新します。');
   // 1画面目に作業が入るよう、取得の状態と再取得を1行にまとめる。
   const scope = scopeRepository && key ? '選択中の取得先 '+key.slice(19)+' · ' : '';
-  return `<p class="footnote local-github-line" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
+  return `<p class="footnote local-github-line${status.phase==='error'?' fetch-failed':''}" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
 }
 function statusGanttGithubMarkup(project) {
   const config = getStatusGanttConfig();
@@ -362,8 +364,23 @@ const releaseGantt = createReleaseGantt($('#release-panel'));
 function renderViewTabs(project) {
   const config = getStatusGanttConfig();
   const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
+  const open = githubPlan(project.githubSnapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
+  const available = !cloudMode && (open.length>0 || project.data.tasks.length>0);
   $('#tab-release').hidden = !hasRelease;
-  if (!hasRelease && viewTab === 'release') viewTab = 'my-work';
+  $('#tab-gantt').hidden = !available;
+  if (entryProject !== project.id) {
+    const saved=readView();
+    // 古い設定は最初のプロジェクトだけで使う。取得中の代替表示を選択として保存しない。
+    const matches=saved.tabProject===project.id || (saved.tabProject===undefined && entryProject===undefined);
+    chosenTab=matches && ['gantt','my-work','iterations','attention','release'].includes(saved.tab) ? saved.tab : null;
+    if (saved.tab && saved.tabProject===undefined) writeView({tab:chosenTab,tabProject:project.id});
+    entryProject=project.id;
+  }
+  // GitHub取得待ちの間に、リリースの代わりに手動計画を選択・記憶しない。
+  const initialGantt = available && (open.length > 0 || !project.repositoryUrl);
+  viewTab=chosenTab ?? (config?'release':initialGantt?'gantt':'my-work');
+  if (viewTab==='gantt' && !available) viewTab=hasRelease?'release':'my-work';
+  if (!hasRelease && viewTab==='release') viewTab='my-work';
   for (const tab of document.querySelectorAll('.view-tab')) {
     const selected = tab.dataset.view === viewTab;
     tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
@@ -371,9 +388,11 @@ function renderViewTabs(project) {
   $('#my-work-panel').hidden = viewTab !== 'my-work';
   $('#iterations-panel').hidden = viewTab !== 'iterations';
   $('#attention-panel').hidden = viewTab !== 'attention';
-  $('#release-panel').hidden = viewTab !== 'release';
-  releaseGantt.update(project.githubSnapshot, project.id, viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
-    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)});
+  const direct = viewTab === 'gantt';
+  $('#release-panel').hidden = !direct && viewTab !== 'release';
+  $('#release-panel').setAttribute('aria-labelledby',direct ? 'tab-gantt' : 'tab-release');
+  releaseGantt.update(project.githubSnapshot, project.id, direct || viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct, direct ? {data:project.data, waiting:Boolean(project.repositoryUrl && !project.githubSnapshot?.planning)} : null);
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);
@@ -386,7 +405,7 @@ function renderViewTabs(project) {
   $('#attention-panel').innerHTML = renderAttention(project);
 }
 function selectView(view, focus = false) {
-  viewTab = view; writeView({ tab: view }); render();
+  chosenTab = view; writeView({tab:view,tabProject:entryProject}); render();
   if (focus) document.querySelector(`.view-tab[data-view="${view}"]`).focus();
 }
 function render() {
@@ -397,6 +416,7 @@ function render() {
   const project = workspace.selectedProjectId ? findProject(workspace, workspace.selectedProjectId) : null;
   state = project?.data || null;
   const status = store.status();
+  if (manualSession && (status.readOnly || manualSession.projectId !== project?.id)) manualSession.stop();
   $('#storage-label').textContent = cloudMode ? (status.readOnly ? '保存を停止' : 'クラウド保存') : 'ブラウザ保存';
   $('#bug-reporting-link').hidden = cloudMode;
   $('#test-management-link').hidden = cloudMode;
@@ -412,11 +432,15 @@ function render() {
   $('#recovery-file-label').hidden = cloudMode || !status.readOnly;
   $('#project-switch').innerHTML = '<option value="">全体一覧</option>' + workspace.projects.map(project => `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('');
   $('#project-switch').value = workspace.selectedProjectId || '';
+  if (entryProject !== project?.id || (chosenTab && chosenTab !== 'gantt')) releaseGantt.savePosition();
+  $('#entry-fetched').innerHTML=project?.githubSnapshot?snapshotAgeMarkup(project.githubSnapshot):'';
   $('#project-detail').hidden = !project;
   $('#projects-overview').hidden = !!project;
   $('#open-overview').hidden = !project;
   document.title = `今日の進捗 — ${project?.name || 'プロジェクト一覧'}`;
   if (!project) {
+    entryProject=null;
+    releaseGantt.update(null,null,false);
     $('#project-name').textContent = 'プロジェクト一覧';
     $('#projects-overview').innerHTML = workspace.projects.length ? `${workspace.projects.some(project => project.githubSnapshot) ? '<p class="snapshot-note">次の作業・要対応・確認待ちは手動の目標・作業から、承認待ちのPRはGitHub snapshotから表示します。</p>' : ''}<div class="project-grid">${workspace.projects.map(project => {
       const summary = projectSummary(project);
@@ -429,7 +453,8 @@ function render() {
   $('#project-meta').innerHTML = `${project.repositoryUrl ? `<a href="${escape(project.repositoryUrl)}" target="_blank" rel="noopener noreferrer">${escape(project.repositoryUrl.replace('https://github.com/', ''))}</a>` : 'repository未登録'} · プロジェクトID：${escape(project.id)}`;
   $('#goal-list').innerHTML = state.goals.length ? `<div class="goal-list">${state.goals.map(goal => button(goal.title, 'overview', goal.id)).join('')}</div>` : '<p class="empty-message">目標未登録。「登録・取込」から目標を登録し、その目標の作業を追加します。</p>';
   $('#github-planning').innerHTML = renderGithubPlanning(project);
-  $('#manual-periods').hidden = !state.goals.length && !!githubPlan(project.githubSnapshot);
+  const hasManualPeriods = !cloudMode && state.iterations.length > 0;
+  $('#manual-periods').hidden = !state.goals.length && !hasManualPeriods && !!githubPlan(project.githubSnapshot);
   $('#project-name').textContent = state.project;
   const overdue = overdueTasks(state);
   $('#open-overdue').hidden = !overdue.length;
@@ -437,6 +462,7 @@ function render() {
   const active = state.tasks.filter(t => t.status === 'active').length;
   const ready = state.goals.reduce((count, goal) => count + nextWork(state, goal.id).ready.length, 0);
   $('#board-status').textContent = `作業中 ${active}${ready ? ` · 着手可能 ${ready}` : ''}`;
+  $('#create-period').hidden = cloudMode;
   $('#iteration-count').textContent = state.iterations.length;
   $('#iterations-board').innerHTML = renderIterations('main');
   const approvals = approvalStatus(project);
@@ -726,6 +752,23 @@ function renderMigration() {
 }
 function renderPanelContent() {
   const { type, id, goalId, owner } = panel;
+  if (type === 'period' && !cloudMode) {
+    const period = state.iterations.find(i => i.id === id);
+    const count = period ? state.tasks.filter(t => t.iterationId === id).length : 0;
+    const task = panel.owner ? findTask(state, panel.owner) : null;
+    $('#drawer-kicker').textContent = 'イテレーション';
+    $('#drawer-title').textContent = period ? '期間を編集' : '期間を作成';
+    $('#drawer-project').textContent = state.project;
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="period">
+      <label class="field">期間名<input id="period-name" name="title" maxlength="100" required value="${escape(period?.title || '')}"></label>
+      <label class="field">開始日<input id="period-start" name="startDate" type="date" required value="${escape(period?.startDate || '')}"></label>
+      <label class="field">終了日（作業期限）<input id="period-end" name="endDate" type="date" required value="${iterationTiming(period).endDate || ''}"></label>
+      ${task ? `<p>「${escape(task.title)}」をこの期間に割り当てます。</p>` : count ? `<p>終了日を変えると、割当済みの${count}件の期限が変わります。</p>` : ''}
+      <button class="button primary" type="submit">${task ? '作成して割り当てる' : '期間を保存'}</button>
+    </form>`;
+    $('#drawer-body form').addEventListener('input', () => $('#panel-error')?.remove());
+    return;
+  }
   if (type === 'prepared-estimates') { renderPreparedEstimates(); return; }
   if (type === 'prepared-workspace') { renderPreparedWorkspace(); return; }
   if (type === 'migrate-workspace') { renderMigration(); return; }
@@ -735,7 +778,7 @@ function renderPanelContent() {
     $('#drawer-kicker').textContent = 'データの登録と取込';
     $('#drawer-title').textContent = '登録・取込';
     $('#drawer-project').textContent = project ? `${project.name} · ${project.repositoryUrl || 'repository未登録'}` : '';
-    $('#drawer-body').innerHTML = `<section class="detail-section"><h3>プロジェクトとGitHub snapshot</h3><div class="actions">${button('プロジェクトを登録', 'add-project')}${button('GitHub snapshotを読み込む', 'import-snapshot')}</div></section>${project ? `<section class="detail-section"><h3>このプロジェクトの目標・作業</h3><div class="actions">${button('目標を登録', 'add-goal')}<button class="button secondary" id="add-task" data-action="add-task">作業を登録</button></div></section><section id="github-snapshot" class="github-snapshot" aria-label="GitHub snapshot">${renderGithubSnapshot(project)}</section>` : ''}`;
+    $('#drawer-body').innerHTML = `<section class="detail-section"><h3>プロジェクトとGitHub snapshot</h3><div class="actions">${button('プロジェクトを登録', 'add-project')}${button('GitHub snapshotを読み込む', 'import-snapshot')}</div></section>${project ? `<section class="detail-section"><h3>このプロジェクトの目標・作業</h3><div class="actions">${button('目標を登録', 'add-goal')}${cloudMode ? '' : button('期間を作成', 'period')}<button class="button secondary" id="add-task" data-action="add-task">作業を登録</button></div>${!cloudMode && navigator.locks && !store.status().readOnly && (!manualSession || manualSession.signal.aborted) ? '<div class="actions">' + button('CLI接続を許可', 'connect-plan') + '<small>このプロジェクトの手動計画を30分間、読み書きできます。</small></div>' : ''}</section><section id="github-snapshot" class="github-snapshot" aria-label="GitHub snapshot">${renderGithubSnapshot(project)}</section>` : ''}`;
     return;
   }
   $('#drawer-project').textContent = type === 'add-project' ? '' : `${findProject(workspace, panel.projectId).name} · ${findProject(workspace, panel.projectId).repositoryUrl || 'repository未登録'}`;
@@ -882,6 +925,24 @@ document.addEventListener('click', async event => {
   }
   const element = event.target.closest('[data-action]'); if (!element || element.disabled) return;
   const { action, id } = element.dataset;
+  if (action === 'connect-plan') {
+    if (cloudMode || !navigator.locks || !state || busy || store.status().readOnly || panel?.type !== 'manage') return;
+    closePanel();
+    manualSession?.stop();
+    manualSession = startManualSession({
+      projectId: workspace.selectedProjectId, store, notify,
+      async save(change) {
+        if (busy || $('#detail-dialog').open) throw new Error('画面で編集中です。保存して詳細を閉じてください。');
+        let invalid;
+        const ok = await commitWorkspace(draft => {
+          try { change(draft); }
+          catch (error) { invalid = error; throw error; }
+        }, 'CLIから手動計画を更新しました');
+        if (!ok) throw invalid || new Error('保存できません。画面と計画の版を確認してください。');
+      }
+    });
+    return;
+  }
   if (action === 'export-pending-inputs') { await exportSavedData(); return; }
   if (action === 'prepared-estimates') { await loadPreparedEstimates(); return; }
   if (action === 'prepared-workspace') { await loadPreparedWorkspace(); return; }
@@ -915,6 +976,11 @@ document.addEventListener('click', async event => {
       if (!response.ok) throw new Error('取得済みsnapshotファイルを読み込めません。');
       return response.text();
     });
+    return;
+  }
+  if (!cloudMode && state && !store.status().readOnly && ['period','period-task'].includes(action)) {
+    openPanel('period', action === 'period' ? id : '', '', action === 'period-task' ? id : null);
+    $('#period-name')?.focus();
     return;
   }
   if (action === 'select-project') { await switchProject(id); return; }
@@ -994,6 +1060,25 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || store.status().readOnly) return;
   const fields = new FormData(form), type = form.dataset.form;
+  if (type === 'period' && !cloudMode && panel?.type === 'period') {
+    const { projectId, id, owner: taskId } = panel;
+    if (projectId !== workspace.selectedProjectId) return;
+    let saved;
+    const input = { ...Object.fromEntries(fields), id };
+    const ok = await commitWorkspace(draft => updateProject(draft, projectId, data => {
+      saved = savePeriod(data, projectId, input, taskId);
+    }), '期間を保存しました', () => {
+      expandedIterations.get('main')?.add(saved);
+      if (!taskId) closePanel();
+    }, false);
+    if (ok && taskId) {
+      const previousPanel = panelKey();
+      panelDrafts.get(JSON.stringify([projectId,'task',taskId,'',null]))?.delete('task-iteration');
+      openPanel('task', taskId);
+      panelDrafts.delete(previousPanel);
+    }
+    return;
+  }
   if (type === 'apply-prepared-estimates') {
     if (!cloudMode || panel?.type !== 'prepared-estimates' || !estimateData?.confirmedChanges?.length) return;
     const { baseline, proposal, confirmedChanges } = structuredClone(estimateData);
@@ -1273,7 +1358,7 @@ function refreshViewDate() {
   const next = todayInTokyo();
   if (next === viewDate) return;
   viewDate = next;
-  if (state && (viewTab === 'release' || viewTab === 'my-work')) render();
+  if (state && (viewTab === 'release' || viewTab === 'gantt' || viewTab === 'my-work')) render();
 }
 setInterval(refreshViewDate, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshViewDate(); });

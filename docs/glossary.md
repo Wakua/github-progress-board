@@ -35,7 +35,7 @@ Milestoneの説明の `受入: 確認中` は、リリース全体の「受入�
 | 用語 | 使い分け | 画面の表示 | コードの識別子 | 定義先 |
 | --- | --- | --- | --- | --- |
 | 作業進捗率 | 見積に対する残りの作業量を求める | Projectとガントの「作業進捗率」 | [`SCHEDULE_FIELDS.workProgressPercent`](../dist/github-schedule-data.mjs) | [作業進捗率](milestone-gantt.md#作業進捗率) |
-| 開発完了率 | Milestoneまたは優先度ごとに完了作業のEstimateの割合を見る | 「開発完了率」 | [`buildStatusGantt`](../dist/status-gantt-model.mjs) の `percent` | [開発とテストのガント](milestone-gantt.md#開発とテストのガント) |
+| 開発完了率 | 「全作業」は完了した作業の件数の割合、「開発とテスト」は完了作業のEstimateの割合を見る | 「開発完了率」 | [`buildCountSummary`](../dist/gantt-count-model.mjs) と [`buildStatusGantt`](../dist/status-gantt-model.mjs) の `percent` | [全作業の件数と予測](milestone-gantt.md#全作業の件数と予測)・[開発とテストのガント](milestone-gantt.md#開発とテストのガント) |
 | 完了条件達成率 | 手動の作業で達成した条件の割合を見る | 「完了条件 50%」「達成 1/2件」 | [`criteriaProgress(task).percent`](../dist/engine.mjs) | [作業一覧の完了条件達成率](progress-visibility.md#表示) |
 
 ## テストレベル
