@@ -230,7 +230,12 @@ function iterationGoalGroups(tasks, scope, iterationId) {
 }
 function iterationPhase(timing, work) {
   if (timing.phase === 'active') return `<span class="period-phase active">進行中</span><small>${timing.daysLeft === 0 ? '今日まで' : `あと${timing.daysLeft}日`}</small>`;
-  if (timing.phase === 'past') return `<span class="period-phase past">終了</span><small class="${work.remainingTasks.length ? 'period-overdue' : ''}">${work.remainingTasks.length ? `未完了 ${work.remainingTasks.length}件` : work.tasks.length ? '完了' : '作業未登録'}</small>`;
+  if (timing.phase === 'past') {
+    const pending = work.remainingTasks.length;
+    const status = pending ? `<small class="period-overdue">未完了 ${pending}件</small>` : '';
+    const unallocated = work.unallocatedCount ? `<small>未分解 ${work.unallocatedCount}件</small>` : '';
+    return `<span class="period-phase past">終了</span>${status || unallocated ? status + unallocated : `<small>${work.tasks.length ? '完了' : '作業未登録'}</small>`}`;
+  }
   if (timing.phase === 'upcoming') return `<span class="period-phase upcoming">予定</span><small>${shortDate(timing.startDate)}開始</small>`;
   return '<span class="period-phase unknown">日付未確認</span>';
 }

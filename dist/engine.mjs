@@ -192,9 +192,11 @@ export function overdueTasks(state, goalId, today = todayInTokyo()) {
   return orderedTasks(state, goalId).filter(task => task.status !== 'done' && taskTiming(state, task, today).phase === 'past');
 }
 function workSummary(state, tasks) {
-  const remainingTasks = tasks.filter(t => hasRemainingWork(state,t));
-  const remainingPoints = remainingTasks.every(hasEstimate) ? sumEstimates(remainingTasks.map(t => countedPoints(state,t))).points : null;
-  return { tasks, remainingTasks, remainingPoints, progress: progressOf(state, tasks) };
+  const remainingTasks = tasks.filter(t => t.status !== 'done');
+  const unallocated = tasks.filter(t => t.status === 'done' && hasRemainingWork(state,t));
+  const load = [...remainingTasks, ...unallocated];
+  const remainingPoints = load.every(hasEstimate) ? sumEstimates(load.map(t => countedPoints(state,t))).points : null;
+  return { tasks, remainingTasks, unallocatedCount:unallocated.length, remainingPoints, progress: progressOf(state, tasks) };
 }
 export function iterationWork(state, iterationId, goalId) {
   const iteration = state.iterations?.find(i => i.id === iterationId);

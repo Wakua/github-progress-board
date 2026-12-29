@@ -151,6 +151,23 @@ test('完了した見積枠の未分解分は待ちに含めず、使い切れ�
   assert.equal(load().points,10);
 });
 
+test('期間の未完了件数から完了した枠を除き、未分解分は残量にだけ加える', () => {
+  const {store}=setup();
+  const {data}=store.snapshot().projects[1];
+  const period=()=>iterationWork(data,'period','g');
+  const [,detail]=data.tasks;
+  assert.ok(period().remainingTasks.includes(detail));
+  assert.ok(!period().remainingTasks.some(t=>t.status==='done'));
+  assert.equal(period().unallocatedCount,1);
+  for (const task of data.tasks) task.status='done';
+  assert.equal(period().remainingTasks.length,0);
+  assert.equal(period().unallocatedCount,1);
+  assert.equal(period().remainingPoints,7);
+  detail.estimatePoints=10;
+  assert.equal(period().unallocatedCount,0);
+  assert.equal(period().remainingPoints,0);
+});
+
 test('0ptの明細が完了しても未分解分を減らさない',()=>{
   const {store}=setup();
   const {data}=store.snapshot().projects[1];

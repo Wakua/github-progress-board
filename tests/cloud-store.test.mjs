@@ -210,11 +210,19 @@ test('成果を含む移行は保存前に止め、他のプロジェクトも�
   const current = fixtureWorkspace('current'), incoming = fixtureWorkspace('incoming');
   const project = incoming.projects[0];
   const outcome = addOutcome(project.data,project.id,{goalId:project.data.goals[0].id,title:'設営'});
+  project.data.project = project.name = '会場<設営>＆案内';
+  const second = fixtureWorkspace('second').projects[0];
+  addOutcome(second.data,second.id,{goalId:second.data.goals[0].id,title:'受付'});
   incoming.projects.unshift(fixtureWorkspace('other').projects[0]);
+  incoming.projects.push(second);
   for (const withTask of [false,true]) {
     if (withTask) Object.assign(project.data.tasks[0],{parentId:outcome.id,owner:'担当A',estimateRole:'budget'});
     const before = structuredClone({current,incoming});
-    assert.throws(() => planWorkspaceMigration(current,incoming), /成果.*移行できません.*見積枠/);
+    assert.throws(() => planWorkspaceMigration(current,incoming), error => {
+      assert.match(error.message,/「会場<設営>＆案内」、「隔離QA second」に成果.*見積枠.*ほかの計画も含めて1件も移行しません/);
+      assert.ok(!error.message.includes('隔離QA other'));
+      return true;
+    });
     assert.deepEqual({current,incoming},before);
   }
 });
