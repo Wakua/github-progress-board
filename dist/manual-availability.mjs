@@ -30,18 +30,27 @@ function assigned(data, owner) {
   return data.tasks.filter(task => participants(task).includes(owner));
 }
 
-function checkEntry(data, {owner, state, taskId}) {
+function checkEntry(data, {owner, state, taskId}, reading = false) {
   if (typeof owner !== 'string' || !Object.hasOwn(activityNames,state) || typeof state !== 'string') {
     throw new Error('担当者と稼働の状態を確認してください。');
   }
   const tasks = assigned(data,owner);
-  if (!tasks.length) throw new Error('この計画の担当者を選んでください。');
-  if (state === 'working' || state === 'waiting') {
-    if (!tasks.some(t=>t.id===taskId && t.status!=='done')) throw new Error('担当している未完了の作業を選んでください。');
-  } else if (taskId != null) throw new Error('空き・不明には作業を指定できません。');
+  const needsTask = state === 'working' || state === 'waiting';
+  if (!needsTask && taskId != null) throw new Error('空き・不明には作業を指定できません。');
+  if (needsTask && (typeof taskId !== 'string' || !taskId)) throw new Error('担当している未完了の作業を選んでください。');
+  if (!tasks.length) {
+    if (reading) return false;
+    throw new Error('この計画の担当者を選んでください。');
+  }
+  if (needsTask && !tasks.some(t=>t.id===taskId && t.status!=='done')) {
+    if (reading) return false;
+    throw new Error('担当している未完了の作業を選んでください。');
+  }
   if (state === 'free' && tasks.some(t=>t.status==='active' || t.status==='review')) {
+    if (reading) return false;
     throw new Error('作業中・確認待ちの作業が残っています。先に作業の状態を確認してください。');
   }
+  return true;
 }
 
 export function recordActivity(data, {owner,state,taskId=null}) {
@@ -52,16 +61,21 @@ export function recordActivity(data, {owner,state,taskId=null}) {
   return owner;
 }
 
-export function validateAvailability(data) {
+export function validateAvailability(data, reading = false) {
   for (const task of data.tasks) validateTeam(task);
   if (data.activities === undefined) return;
   if (!Array.isArray(data.activities)) throw new Error('稼働の記録を確認してください。');
   const seen = new Set();
-  for (const entry of data.activities) {
+  const current = data.activities.filter(entry=>{
     if (!entry || seen.has(entry.owner) || typeof entry.recordedAt !== 'string' ||
         !Number.isFinite(Date.parse(entry.recordedAt))) throw new Error('稼働の記録を確認してください。');
     seen.add(entry.owner);
-    checkEntry(data,entry);
+    return checkEntry(data,entry,reading);
+  });
+  // 旧版のタブが作業だけを変更した場合も、保存原文に触れず現在の計画を開く。
+  if (reading && current.length !== data.activities.length) {
+    if (current.length) data.activities = current;
+    else delete data.activities;
   }
 }
 

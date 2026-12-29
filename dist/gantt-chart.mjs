@@ -211,10 +211,10 @@ function load() {
       ? (active ? '現在' : assigned===null ? '未定' : assigned===main ? '主担当' : '共同')
       : taskOwnerLabel(main) + (team.length ? ' ＋'+team.length : '');
     const conflict = options.byOwner ? conflicts.get(item.key)?.some(w=>w.owner===person) : conflicts.has(item.key);
-    const label = options.byOwner && active ? {...item,manualStatus:assigned===main?'主担当':'共同'} : item;
-    const name = options.wide ? wideTask(label,personText,phase,
+    const role = active && (assigned===main ? '主担当' : '共同');
+    const name = options.wide ? wideTask(item,personText,phase,
       rowProgress(item.key).label,title(item.key),
-      [critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
+      [role,critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
       { priority:row?.priority, selected:options.selection?.priority, waiting:waiting.has(item.key), conflict, stage:testStage(source(item.key)) })
       : `<div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div>`;
     const meter = row?.progress != null ? '<span class="count-progress" style="--fill:'+row.progress+'%">'+

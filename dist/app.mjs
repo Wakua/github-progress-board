@@ -751,6 +751,7 @@ function renderPanel() {
     if (input.multiple) for (const option of input.options) option.selected = drafts.get(input.id).includes(option.value);
     else input.value = drafts.get(input.id);
   }
+  if ($('#activity-state')) $('#activity-state').onchange();
   if ($('#task-co-owners')) {
     const refresh = () => previewTeam(findTask(state,panel.id));
     for (const el of [$('#task-owner'),$('#task-co-owners'),$('#task-iteration')]) el?.addEventListener('input',refresh);
@@ -880,7 +881,6 @@ function renderPanelContent() {
       task.closest('label').hidden = task.disabled;
     };
     $('#activity-state').onchange = sync;
-    sync();
     return;
   }
   if (type === 'milestone' && !cloudMode) {
@@ -1261,7 +1261,12 @@ document.addEventListener('submit', async event => {
   const fields = new FormData(form), type = form.dataset.form;
   if (type === 'activity' && !cloudMode && panel?.type === type) {
     const entry = {owner:panel.owner,...Object.fromEntries(fields)};
-    if (await mutate(data=>recordActivity(data,entry),'稼働を記録しました',false)) closePanel();
+    if (await mutate(data=>recordActivity(data,entry),'稼働を記録しました',false)) {
+      closePanel();
+      const source = [...document.querySelectorAll('button.staff-state')].find(button=>
+        button.dataset.owner === entry.owner && button.getClientRects().length);
+      (source ?? $('.staff-toggle'))?.focus();
+    }
     return;
   }
   if (type === 'milestone' && !cloudMode && panel?.type === type) {

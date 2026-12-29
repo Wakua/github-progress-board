@@ -63,7 +63,7 @@ export function issueIdentity(project, issue) {
   return { projectId: project.id, repositoryUrl: project.repositoryUrl, entityId: issue.id, issueNumber: issue.issueNumber };
 }
 
-function validateProject(project) {
+function validateProject(project, reading) {
   if (!object(project)) fail('プロジェクトを確認してください。');
   id(project.id); text(project.name, 'プロジェクト名', true, 100);
   if (normalizeRepositoryUrl(project.repositoryUrl) !== project.repositoryUrl) fail('repository URLを確認してください。');
@@ -127,7 +127,7 @@ function validateProject(project) {
     if (task.status === 'done' && (!task.criteria.length || task.criteria.some(criterion => !criterion.checked))) fail('完了の根拠となる条件を確認してください。');
     if (task.decisionId !== undefined && !data.decisions.some(decision => decision.id === task.decisionId && decision.taskId === task.id)) fail('判断待ちを確認してください。');
   }
-  validateAvailability(data);
+  validateAvailability(data, reading);
   validateOutcomes(data);
   const visiting = new Set(), visited = new Set();
   const visit = taskId => {
@@ -154,11 +154,15 @@ function validateProject(project) {
 }
 
 export function validateWorkspace(workspace) {
+  return checkWorkspace(workspace, false);
+}
+
+function checkWorkspace(workspace, reading) {
   // Imported JSON must remain data when later copied into a mutable draft.
   validateObjectKeys(workspace);
   if (!object(workspace) || workspace.schemaVersion !== SCHEMA_VERSION) fail('保存データのバージョンが未対応です。元データを保持しました。');
   array(workspace.projects, 'プロジェクト一覧'); nullableId(workspace.selectedProjectId);
-  workspace.projects.forEach(validateProject); unique(workspace.projects.map(project => project.id), 'プロジェクトID');
+  workspace.projects.forEach(project=>validateProject(project, reading)); unique(workspace.projects.map(project => project.id), 'プロジェクトID');
   if (workspace.selectedProjectId !== null) findProject(workspace, workspace.selectedProjectId);
   return workspace;
 }
@@ -326,8 +330,8 @@ export function createWorkspaceStore(storage) {
   try {
     lastRaw = storage.getItem(STORAGE_KEY);
     const backupRaw = storage.getItem(BACKUP_KEY);
-    if (backupRaw !== null) { try { backup = validateWorkspace(JSON.parse(backupRaw)); } catch { /* never trust an invalid backup */ } }
-    if (lastRaw !== null) workspace = validateWorkspace(JSON.parse(lastRaw));
+    if (backupRaw !== null) { try { backup = checkWorkspace(JSON.parse(backupRaw), true); } catch { /* never trust an invalid backup */ } }
+    if (lastRaw !== null) workspace = checkWorkspace(JSON.parse(lastRaw), true);
     else if (backupRaw !== null) fail('保存データが見つかりません。バックアップを確認してください。');
   } catch (error) {
     readOnly = true;

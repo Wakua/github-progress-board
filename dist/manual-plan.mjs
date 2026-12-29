@@ -88,9 +88,10 @@ function edit(data, projectId, op) {
 export function applyManualPlan(workspace, projectId, operations) {
   check(Array.isArray(operations) && operations.length>0 && operations.length<=100);
   const ids=[];
-  updateProject(workspace,projectId,data=>{
-    for(const op of operations) ids.push(edit(data,projectId,op));
-  });
+  // 同じ一括更新でも、記録後に割当を変えた時点で稼働を失効させる。
+  for (const op of operations) {
+    updateProject(workspace,projectId,data=>ids.push(edit(data,projectId,op)));
+  }
   return ids;
 }
 

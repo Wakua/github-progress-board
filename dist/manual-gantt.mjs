@@ -52,7 +52,10 @@ export function manualGanttModel(data, baseDate) {
   const staff = availability(data,baseDate).map(({owner,state,taskIds,recordedAt})=>({
     owner, state, label:activityNames[state], keys:taskIds.map(keyOf), recordedAt,
   }));
-  const overlaps = assignmentWarnings(data).filter(w=>w.reason==='overlap').map(w=>({
+  const warnings = assignmentWarnings(data);
+  const undated = new Set(warnings.filter(w=>w.reason==='undated').map(w=>w.taskIds[0]));
+  const overlapUnchecked = [...undated].map(id=>({key:keyOf(id),reasons:['schedule-unknown']}));
+  const overlaps = warnings.filter(w=>w.reason==='overlap').map(w=>({
     owner:w.owner, taskKeys:w.taskIds.map(keyOf), start:{date:w.start,boundary:'start',fraction:0},
     finish:{date:w.end,boundary:'end',fraction:1},
   }));
@@ -63,6 +66,6 @@ export function manualGanttModel(data, baseDate) {
     milestone,
     input:{baseDate, issues, milestones:[{key:manualKey, title:milestone.title, tasks:links(taskKeys)}]},
     result:{tasks, calculationStartDate:baseDate, edges:[], relations:[], diagnostics:[],
-      cycles:[], overlaps, overlapUnchecked:[]},
+      cycles:[], overlaps, overlapUnchecked},
   };
 }

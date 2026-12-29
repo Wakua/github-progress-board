@@ -63,14 +63,25 @@ try {
   await page.locator('#task-co-owners').fill('井上');
   assert.match(await page.locator('#team-warning').innerText(),/舞台を整える.*2027-01-04 ～ 2027-01-06/);
   await button('担当を更新').click();
+  await page.locator('#period-warning').waitFor({state:'visible'});
+  assert.match(await page.locator('#period-warning').innerText(),/舞台を整える/);
+  await page.locator('#task-iteration').selectOption('');
+  assert.match(await page.locator('#period-warning').innerText(),/重複未確認/);
   await page.locator('[data-task="local:a"]').nth(1).waitFor({state:'attached'});
   await button('詳細を閉じる').click();
+  await state('青木').press('Enter');
+  await page.locator('#activity-state').waitFor();
+  assert.equal(await page.locator('#activity-task').isDisabled(),true);
+  await page.keyboard.press('Escape');
+  await page.locator('#detail-dialog').waitFor({state:'hidden'});
+  assert.equal(await state('青木').evaluate(el=>document.activeElement===el),true);
   for (const [owner,value] of [['井上','working'],['青木','working'],['森','free']]) {
     await state(owner).click();
     await page.locator('#activity-state').selectOption(value);
     if(value==='working') await page.locator('#activity-task').selectOption('a');
     await button('稼働を記録').click();
     await page.locator('#detail-dialog').waitFor({state:'hidden'});
+    assert.equal(await state(owner).evaluate(el=>document.activeElement===el),true);
   }
   assert.equal(await state('井上').textContent(),'作業中');
   assert.equal(await state('青木').textContent(),'作業中');
@@ -111,6 +122,13 @@ try {
   const ops=[{op:'task.update',id:'c',coOwners:['青木']},
     {op:'activity.set',owner:'井上',taskId:'b',state:'waiting'}];
   await cli('other',current.revision,ops,/一致しません/);
+  await mode.click();
+  await state('青木').click();
+  await page.locator('#activity-state').selectOption('unknown');
+  assert.equal(await page.locator('#activity-task').isDisabled(),true);
+  await cli(id,current.revision,ops,/編集中/);
+  await page.keyboard.press('Escape');
+  await page.locator('#detail-dialog').waitFor({state:'hidden'});
   const changed=await cli(id,current.revision,ops);
   assert.equal(changed.assignmentWarnings.length,2);
   await cli(id,current.revision,ops,/版が変わりました/);
@@ -150,6 +168,34 @@ try {
   await page.locator('#detail-dialog').waitFor({state:'hidden'});
   assert.equal(await state('青木').textContent(),'作業中');
   assert.equal(await state('井上').textContent(),'作業中（推定）');
+  // 古いタブで共同担当や稼働を編集中に別のタブが保存しても上書きしない。
+  for (const team of [true,false]) {
+    const stale=await context.newPage();
+    stale.setDefaultTimeout(6000);
+    stale.on('pageerror',e=>errors.push(e.message));
+    await stale.goto(base);
+    const switcher=stale.getByRole('button',{name:'担当者別',exact:true});
+    if(await switcher.getAttribute('aria-pressed')!=='true') await switcher.click();
+    if(team) {
+      await stale.locator('button[data-task="local:a"]').first().click();
+      await stale.getByRole('button',{name:'担当を編集',exact:true}).click();
+      await stale.locator('#task-co-owners').fill('森');
+    } else {
+      await stale.locator('button.staff-state[data-owner="青木"]').click();
+      await stale.locator('#activity-state').selectOption('unknown');
+    }
+    await state('青木').click();
+    await page.locator('#activity-state').selectOption(team?'unknown':'working');
+    if(!team) await page.locator('#activity-task').selectOption('a');
+    await button('稼働を記録').click();
+    await page.locator('#detail-dialog').waitFor({state:'hidden'});
+    await stale.locator('#panel-error',{hasText:'別のタブ'}).waitFor();
+    const after=await read();
+    assert.equal(await stale.locator(team?'#task-co-owners':'#activity-state').isDisabled(),true);
+    if (!team) await stale.locator('form[data-form=activity]').evaluate(f=>f.requestSubmit());
+    assert.deepEqual(await read(),after);
+    await stale.close();
+  }
   assert.deepEqual(errors,[]);
   console.log('担当別の表示、共同担当、重複、画面とCLIの稼働更新、集計、競合、再読込とオフラインに合格');
 } finally {
