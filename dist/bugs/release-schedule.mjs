@@ -161,7 +161,7 @@ export async function mountReleaseSchedule(root,scope,byId,units,{publish,foreca
       hold();
       return false;
     }
-    refreshLoad(data.items);
+    const loadReady = refreshLoad(data.items);
     for (const item of data.items) {
       const title = nameOf(item,id=>byId.get(id)?.title);
       const text = [stageName(item),item.stage!=='publish' && (item.assignee || '担当未定'),
@@ -201,6 +201,7 @@ export async function mountReleaseSchedule(root,scope,byId,units,{publish,foreca
         controls.set(item.key,buttons);
       }
       for (const button of controls.get(item.key)) {
+        button.disabled = false;
         if(item.stage==='publish'){
           button.replaceChildren(element('span','公開予定'),element('b',item.at?.replace('T',' ')||'未入力'),element('small','日本時間 · 編集'));
         } else if(item.stage==='retest'){
@@ -236,12 +237,14 @@ export async function mountReleaseSchedule(root,scope,byId,units,{publish,foreca
       }
     }
     showDeadline(header,data.items,byId,controls,forecast);
-    return true;
+    return loadReady;
   }
   try {
     const data = await requestSchedule(target,undefined,signal);
     if (!active() || stale) return;
-    message.textContent = update(data) ? '日本時間' : '残作業が変わりました。一覧を再取得してください。';
+    const ready = update(data);
+    message.textContent = ready ? '日本時間' : '残作業が変わりました。一覧を再取得してください。';
+    await ready;
   } catch (error) {
     if (active() && !stale) { hold(); message.textContent = '日程保留 · '+error.message; }
   }

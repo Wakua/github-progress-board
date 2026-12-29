@@ -200,6 +200,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
       for(const {report,units} of items) {
         const line=node('div',null,'extra-line');
         const refs=node('details');
+        refs.dataset.key='related-'+report.id;
         refs.append(node('summary','関連する組 '+units.length+'件'));
         for(const unit of units) {
           const source=node('div',[unit.caseId,unit.caseTitle,unit.condition,unit.required?'合格済み':'必須外'].join(' · ')+' ');
@@ -228,6 +229,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   function display() {
     if(!loaded || editing())return;
     const {scope,work}=loaded;
+    const onlyRequired=content.querySelector('.carry-group')?.hidden;
     const expanded=new Set([...content.querySelectorAll('details[open][data-key]')].map(d=>d.dataset.key));
     reportButtons.clear();
     content.replaceChildren();
@@ -286,14 +288,14 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
         };
         all.onclick=()=>choose(false);
         required.onclick=()=>choose(true);
-        choose(false);
+        choose(!!onlyRequired);
         filter.append(all,required);
         bar.append(filter);
       }
     }
     if(grid.childElementCount)content.append(grid);
-    for(const more of grid.querySelectorAll('.more-reports'))more.open=expanded.has(more.dataset.key);
-    mountReleaseSchedule(content,scope,byId,rows,{publish,forecast,missing,expanded});
+    for(const more of grid.querySelectorAll('details[data-key]'))more.open=expanded.has(more.dataset.key);
+    return mountReleaseSchedule(content,scope,byId,rows,{publish,forecast,missing,expanded});
   }
   function pending() {
     loaded=null;toggle.hidden=jump.hidden=true;reportButtons.clear();content.replaceChildren();
@@ -317,7 +319,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
       const data=await request('?'+query);
       if(token!==serial)return;
       loaded={scope,work:remainingWork(scope,data)};
-      display();
+      await display();
     }catch{if(token===serial)failure();}
   }
   async function refresh(withReports=false) {

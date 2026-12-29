@@ -107,7 +107,7 @@ async function reload(result,{deferRolesNotice=false}={}) {
   }
   await search();
 }
-async function refresh({afterStatusSave=false,allowDetail}={}) {
+async function refresh({afterStatusSave=false,allowDetail,restorePosition=false}={}) {
   const current=actor;
   let result;
   try { result=await api('reports'); }
@@ -117,7 +117,7 @@ async function refresh({afterStatusSave=false,allowDetail}={}) {
   }
   if(actor!==current)return;
   await reload(result,{deferRolesNotice:afterStatusSave});
-  readiness?.refresh();
+  const ready=readiness?.refresh();
   if(selected && $('#detail').classList.contains('mobile-open') && reports.some(report=>report.id===selected)) {
     try { if(!allowDetail||allowDetail())await openReport(selected,false,allowDetail); }
     catch(error) {
@@ -127,6 +127,7 @@ async function refresh({afterStatusSave=false,allowDetail}={}) {
     }
   } else if(deepLink) {const id=deepLink;deepLink=null;try{await openReport(id);}catch(error){notice(error.message,true);}}
   scheduleStatusRefresh();
+  if(restorePosition)await ready;
 }
 function renderList() {
   const box=$('#reports'); box.replaceChildren();
@@ -1034,8 +1035,13 @@ try { showActor(await api('me'));
     openReport:(id,ref)=>openReport(id,true,undefined,ref).catch(error=>notice(error.message,true))
   });
   const position=returnList;
-  await refresh();
-  if (position) {
+  const restore=new AbortController();
+  const cancel=()=>restore.abort();
+  if(position)for(const type of ['pointerdown','keydown','wheel'])window.addEventListener(type,cancel,{signal:restore.signal});
+  try { await refresh({restorePosition:!!position}); }
+  catch(error){cancel();throw error;}
+  if (position && !restore.signal.aborted) {
+    cancel();
     globalThis.scrollTo?.(0,Number(position.y)||0);
     if ($('.board')) $('.board').scrollLeft=Number(position.x)||0;
   }

@@ -59,7 +59,15 @@ try {
   await page.keyboard.press('Escape');
   await dialog.waitFor({state:'hidden'});
   assert.match(await retest.innerText(),/再テスト/);
-  await save(publish,null,'2027-02-10T16:00');
+  await page.route('**/api/testing/release-schedule?*',route=>route.fulfill({status:503}),{times:1});
+  await publish.click();
+  await dialog.locator('[type=datetime-local]').fill('2027-02-10T16:00');
+  await dialog.getByText('保存',{exact:true}).click();
+  await dialog.getByText(/保存を確認できません/).waitFor();
+  await dialog.getByText('保存',{exact:true}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await publish.isEnabled(),true);
+  assert.equal(await retest.isEnabled(),true);
   await save(fix.first(),'開発担当','2027-02-09T12:00');
   assert.equal(await fix.count(),2);
   assert.ok((await fix.allTextContents()).every(s=>s.includes('開発担当')));

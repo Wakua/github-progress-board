@@ -68,7 +68,10 @@ export function compareDeadline(items, byId) {
 
 export function clearDeadline(header) {
   for(const group of header.parentElement.querySelectorAll('.needs-input'))group.classList.remove('needs-input');
-  for (const note of header.parentElement.querySelectorAll('.deadline-note')) note.remove();
+  for (const note of header.parentElement.querySelectorAll('.deadline-note')) {
+    note.closest('button')?.removeAttribute('aria-description');
+    note.remove();
+  }
 }
 
 export function showDeadline(header,items,byId,controls,forecast) {
@@ -103,7 +106,10 @@ export function showDeadline(header,items,byId,controls,forecast) {
       }
       note.textContent = parts.join(' · ');
       const time=button.querySelector('.work-time');
-      if(time)time.append(note);
+      if(time){
+        time.append(note);
+        button.setAttribute('aria-description',note.textContent);
+      }
       else button.after(note);
       const details=button.closest('.schedule-report');
       if(details && note.classList.contains('deadline-alert'))details.classList.add('needs-input');
