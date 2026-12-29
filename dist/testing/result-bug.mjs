@@ -45,7 +45,7 @@ export function reportLink(entry) {
  return entry?.reportId ? `<a class="bug-link" id="report-${encodeURIComponent(entry.reportId)}" href="/bugs/?report=${encodeURIComponent(entry.reportId)}">バグ報告を見る</a>` : '';
 }
 
-export function earlierRecords(entries,esc,localTime) {
+export function earlierRecords(entries,esc,localTime,versionOf) {
  return entries.slice(1).map((entry,i)=>{
   const r=entry.after;
   const next=entries[i].after;
@@ -53,6 +53,7 @@ export function earlierRecords(entries,esc,localTime) {
   const state = next.retestOf ? '再テスト済み' : '訂正前';
   return `<article class="previous-run"><strong>${state} · ${statusNames[r.status]}</strong>
     <small>${esc(r.performer)} · ${esc(localTime(r.date))}</small>
+    <p>対象バージョン　${versionOf(entry)}</p>
     ${[r.build && '対象ビルド　'+r.build,r.actual,r.comment].filter(Boolean).map(value=>'<p>'+esc(value)+'</p>').join('')}
     ${reportLink(entry)}</article>`;
  }).join('');

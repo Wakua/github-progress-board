@@ -1,5 +1,7 @@
 import { recall, remember } from '../entry-state.mjs';
 import {registrationName,registrationMark,registrationTarget,matchesFilters,roleMap,areaText,mainChoices,subChoices,statusNames,nextStatusNames,nextAction,threadEvents,beforeFixVersion,tagAcquisitionFailed} from './view.mjs';
+import {mountReportRanks} from './report-rank.mjs';
+import {mountReadiness} from './release-readiness.mjs';
 import {mountTagRoles} from './tag-roles.mjs';
 import {mountFilterPanel} from './filter-panel.mjs';
 import {categoriesEditable,selectableCategories,kindNames,kindOf,boardColumns,decisionNames,decisionOf} from './view.mjs';
@@ -12,6 +14,7 @@ let deepLink=new URL(location.href).searchParams.get('report');
 // 一覧とかんばんの表示は、このブラウザに覚える。覚えられないときと、内容が読めないときは、一覧にする。
 const viewKey='bug-report-view';
 let viewMode=(()=>{try{return localStorage.getItem(viewKey)==='board'?'board':'list';}catch{return 'list';}})(),completeOpen=false;
+let readiness,rankControls;
 let listPosition={x:0,y:0,boardX:0},reportRequest=0;
 async function api(route,options={}) {
   const response=await fetch('/api/bugs/'+route,{...options,credentials:'same-origin'});
@@ -89,6 +92,7 @@ async function reload(result,{deferRolesNotice=false}={}) {
   // 保存前に取得を始めた一覧が遅れても、確認結果を古い対応状況に戻さない。
   const known=new Map(reports.map(item=>[item.id,item]));
   reports=result.reports.map(item=>known.get(item.id)?.revision>item.revision?known.get(item.id):item);
+  readiness?.display();
   const failure=await tagRoles.load(); rolesError=failure?failure.message:'';
   if(!deferRolesNotice&&(failure||currentNotice.roles))notice('',false,failure?rolesNotice(failure.message):'');
   renderFilters();
@@ -103,7 +107,7 @@ async function reload(result,{deferRolesNotice=false}={}) {
   }
   await search();
 }
-async function refresh({afterStatusSave=false,allowDetail}={}) {
+async function refresh({afterStatusSave=false,allowDetail,restorePosition=false}={}) {
   const current=actor;
   let result;
   try { result=await api('reports'); }
@@ -113,6 +117,7 @@ async function refresh({afterStatusSave=false,allowDetail}={}) {
   }
   if(actor!==current)return;
   await reload(result,{deferRolesNotice:afterStatusSave});
+  const ready=readiness?.refresh();
   if(selected && $('#detail').classList.contains('mobile-open') && reports.some(report=>report.id===selected)) {
     try { if(!allowDetail||allowDetail())await openReport(selected,false,allowDetail); }
     catch(error) {
@@ -120,24 +125,37 @@ async function refresh({afterStatusSave=false,allowDetail}={}) {
       scheduleStatusRefresh();
       return readFailure('報告の詳細',error.message);
     }
-  } else if(deepLink) {const id=deepLink;deepLink=null;try{await openReport(id);}catch(error){notice(error.message,true);}}
+  } else if(deepLink) {
+    const id=deepLink;
+    deepLink=null;
+    try {
+      await openReport(id);
+      if(restorePosition && selected===id && $('#detail').classList.contains('mobile-open')) {
+        listPosition.y=showingRelease?positions.release:positions.inbox;
+        listPosition.boardX=positions.boardX;
+      }
+    } catch(error) { notice(error.message,true); }
+  }
   scheduleStatusRefresh();
+  if(restorePosition && showingRelease)await ready;
 }
 function renderList() {
   const box=$('#reports'); box.replaceChildren();
   const roles=roleMap(tagRoles.tags());
   const filters={main:filterPanel.values('main'),sub:filterPanel.values('sub'),state:filterPanel.values('registration'),status:filterPanel.values('status'),kind:filterPanel.values('kind'),decision:filterPanel.values('decision'),tags:filterPanel.values('tags'),found:searchIds,roles};
   for (const button of quickFilters) {
-    const active=filters.status.length===1 ? filters.status[0] : '';
-    if (button.dataset.status===(['received','checking'].includes(active)?active:'')) button.setAttribute('aria-current','page');
-    else button.removeAttribute('aria-current');
+    const status=button.dataset.status;
+    const active=status ? filters.status.length===1 && filters.status[0]===status : !filters.status.length;
+    button.setAttribute('aria-pressed',String(active));
   }
   if (quickFilters.length) $('#list-heading').textContent=filters.status.length===1 ? (statusNames[filters.status[0]]??'報告一覧') : '報告一覧';
+  if (quickFilters.length) updateFilterButton();
   const visible=reports.filter(report=>matchesFilters(report,filters));
   $('#report-count').textContent=visible.length+' / '+reports.length+'件';
   if(reports.length&&!visible.length){box.append(element('p','条件に一致する報告はありません。','empty'));return;}
   if(!reports.length) { box.append(element('p',actor.role==='admin'?'受付した報告はありません。':'報告はまだありません。','empty')); return; }
   if(viewMode==='board'){box.append(renderBoard(visible,roles));return;}
+  if(rankControls)box.append(element('div','ランク','rank-heading'));
   for(const report of visible) {
     const row=element('button',undefined,'report-row'+(report.id===selected?' active':'')),states=element('span',undefined,'row-states'),mark=registrationMark(report,actor.github.enabled);
     row.title=report.title;
@@ -153,7 +171,7 @@ function renderList() {
     text.append(head);
     if(area)text.append(element('span',area,'report-area'));
     row.append(text,states);
-    row.addEventListener('click',()=>openReport(report.id).catch(error=>notice(error.message,true))); box.append(row);
+    row.addEventListener('click',()=>openReport(report.id).catch(error=>notice(error.message,true))); box.append(rankControls?rankControls.row(report,row):row);
   }
 }
 // かんばん。列は対応状況の流れの順。確認完了の列は、畳んで件数だけを出し、押すと開く。札は一覧の行と同じ内容（番号、題名、領域）だけにし、動かさない。
@@ -189,13 +207,31 @@ function setView(mode,render=true) {
   if(mode==='board')$('#detail').classList.remove('mobile-open');
   if(render)renderList();
 }
+function clearReportLink() {
+  const url=new URL(location.href);
+  url.searchParams.delete('report');
+  history.replaceState({...history.state,fromPanel:null},'',url);
+}
 function closeReport() {
   clearConfirmationNotice();
   reportRequest++;
   $('#detail').classList.remove('mobile-open');
-  const url=new URL(location.href);url.searchParams.delete('report');history.replaceState(null,'',url);
+  if (quickFilters.length) $('.list-head').append($('#refresh'));
+  clearReportLink();
   const board=$('.board');if(board)board.scrollLeft=listPosition.boardX;
   // 詳細の更新で条件に合わなくなった報告には戻れないため、一覧の見出しを次の操作の起点にする。
+  const origin=listPosition.workRef;
+  if(origin){
+    const target=readiness.returnTo(origin);
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'nearest'});
+    return;
+  }
+  if (showingRelease) {
+    $('.entry-sub [aria-controls="release-readiness"]').focus({preventScroll:true});
+    globalThis.scrollTo?.(listPosition.x,listPosition.y);
+    return;
+  }
   const active=$('#reports').querySelector('.active'),target=active??$('#list-heading');
   // 列が変わった札だけ、元の横位置からはみ出す分を補う。ページの縦位置はこの後で戻す。
   if(board&&active&&listPosition.boardStatus&&listPosition.boardStatus!==reports.find(item=>item.id===selected)?.status) {
@@ -207,11 +243,11 @@ function closeReport() {
 }
 // 行を選んでから詳細が届くまでに保存された確認結果を、古い取得結果より優先する。
 let openingReport=null;
-async function openReport(id,move=true,allowDetail) {
+async function openReport(id,move=true,allowDetail,workRef) {
   const request=allowDetail?reportRequest:++reportRequest,current=actor;
   const position=move&&!$('#detail').classList.contains('mobile-open')?{
     x:globalThis.scrollX??0,y:globalThis.scrollY??0,boardX:$('.board')?.scrollLeft??0,
-    boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
+    workRef,boardStatus:viewMode==='board'?reports.find(item=>item.id===id)?.status:undefined
   }:null;
   const opening=move?{id}:null;
   if(move)openingReport=opening;
@@ -224,7 +260,7 @@ async function openReport(id,move=true,allowDetail) {
   if(!move&&detailReport?.id===id&&detailReport.revision>report.revision)return;
   if(position)listPosition=position;
   selected=id;renderList();
-  if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState(null,'',url);}
+  if(move){const url=new URL(location.href);url.searchParams.set('report',id);history.replaceState({...history.state,fromPanel:id},'',url);}
   renderKnownDetail(report,move);
 }
 const confirmationSaved='確認結果を保存しました。';
@@ -267,7 +303,11 @@ function renderDetail(report,move,summaryOnly=false) {
   detailReport=summaryOnly?null:report;
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
-  const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
+  if (move && quickFilters.length) {
+    const actions=$('#workspace>.heading .actions');
+    if ($('#refresh').parentElement!==actions) actions.append($('#refresh'));
+  }
+  const back=element('button',showingRelease?'← 公開判断へ':'← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
   const totals=element('h3');
   const state=element('span',statusNames[report.status],'status workflow-'+report.status);
   state.tabIndex=-1;
@@ -510,8 +550,9 @@ function renderWorkflow(report) {
         }
         const row=reports.find(item=>item.id===report.id);
         if(row&&row.revision<result.report.revision) {
-          reports=reports.map(item=>item===row?{...item,status:result.report.status,revision:result.report.revision}:item);
+          reports=reports.map(item=>item===row?{...item,status:result.report.status,rank:result.report.rank,revision:result.report.revision}:item);
           renderList();
+          readiness?.updateStatus(result.report);
         }
         if(!allowDetail())return;
       }
@@ -886,7 +927,9 @@ $('#search').oninput=event=>{if(!event.isComposing)queueSearch();};
 $('#search').addEventListener('compositionend',queueSearch);
 // 「更新」は、GitHubに登録済みの全報告のタグをまとめて取り直してから、一覧を読み直す。タグを取れなくても、一覧は読み直す。
 $('#refresh').onclick=async()=>{
-  const button=$('#refresh');button.disabled=true;
+  const button=$('#refresh');
+  const focused=document.activeElement===button;
+  button.disabled=true;
   try {
     let tagError='';
     if(actor.github.enabled)try {await api('github/tags',json({}));} catch(error) {tagError=error.message;}
@@ -904,7 +947,10 @@ $('#refresh').onclick=async()=>{
     }
     notice(message,Boolean(tagError||failed.length),rolesError?rolesNotice(rolesError):'');
   } catch(error) {notice(error.message,true);}
-  finally {button.disabled=false;}
+  finally {
+    button.disabled=false;
+    if(focused && document.activeElement===document.body)button.focus({preventScroll:true});
+  }
 };
 $('#new-report').onclick=async()=>{
   try {
@@ -957,8 +1003,72 @@ document.ondragover=document.ondrop=event=>{
 };
 // 領域を離れる時は編集中の報告や未送信の添付を確認する。入力値は保存しない。
 let returnList=null, quickFilters=[];
+let showingRelease=false, restoringViews=false;
+// 非表示の一覧から横位置を読むと0になるため、切り替える前に控える。
+const positions={inbox:0, release:0, boardX:0};
+function recordPosition() {
+  const detail=$('#detail').classList.contains('mobile-open');
+  positions[showingRelease?'release':'inbox']=detail?listPosition.y:scrollY;
+  if (!showingRelease) positions.boardX=detail?listPosition.boardX:$('.board')?.scrollLeft??0;
+}
+function restorePosition() {
+  if (!showingRelease && $('.board')) $('.board').scrollLeft=positions.boardX;
+  scrollTo(0,positions[showingRelease?'release':'inbox']);
+}
+function updateFilterButton() {
+  const count=Object.entries(filterPanel.snapshot()).filter(([key,values])=>
+    values.length && !(key==='status' && values.length===1 && ['checking','received'].includes(values[0]))).length;
+  const hidden=$('#filter-groups').hidden;
+  const more=$('#more');
+  more.setAttribute('aria-expanded',String(!hidden));
+  more.textContent='検索条件'+(count?' ('+count+')':'')+(hidden?' ▾':' ▴');
+}
+
+function connectViews() {
+  const inbox=$('#inbox'), release=$('#release-readiness');
+  const listTab=$('.entry-sub [aria-controls="inbox"]');
+  const releaseTab=$('.entry-sub [aria-controls="release-readiness"]');
+  function switchPanel(next,initial=false) {
+    if ($('#detail').classList.contains('mobile-open')) closeReport();
+    if (showingRelease===next) return;
+    // 切替前に開いた報告の遅い応答で、移動先を覆わない。
+    reportRequest++;
+    // 初期取得が終わるまでは、まだ空の画面の位置で前回値を上書きしない。
+    if (!initial) {
+      if (!restoringViews) recordPosition();
+      if (location.search && new URLSearchParams(location.search).has('report')) clearReportLink();
+      deepLink=null;
+    }
+    showingRelease=next;
+    inbox.hidden=next;
+    release.hidden=!next;
+    (next?listTab:releaseTab).removeAttribute('aria-current');
+    (next?releaseTab:listTab).setAttribute('aria-current','page');
+    history.replaceState({...history.state,releaseView:next},'');
+    if (!initial) {
+      (next?releaseTab:listTab).focus({preventScroll:true});
+      restorePosition();
+    }
+  }
+  listTab.onclick=()=>switchPanel(false);
+  releaseTab.onclick=()=>switchPanel(true);
+  listTab.disabled=releaseTab.disabled=false;
+  $('#filter-groups').hidden=!returnList?.expanded;
+  positions.inbox=Number(returnList?.y)||0;
+  positions.boardX=Number(returnList?.x)||0;
+  positions.release=Number(returnList?.releaseY)||0;
+  if (history.state?.releaseView) switchPanel(true,true);
+  $('.list-head').append($('#refresh'));
+  $('#more').onclick=()=>{
+    const groups=$('#filter-groups');
+    groups.hidden=!groups.hidden;
+    updateFilterButton();
+  };
+}
+
 function connectEntry() {
-  returnList=deepLink ? null : recall('reports');
+  // 他の入口から指定された報告には以前の検索を適用しない。
+  returnList=deepLink && history.state?.fromPanel!==deepLink ? null : recall('reports');
 const initialValues=new WeakMap();
 const inputValue=control=>['checkbox','radio'].includes(control.type)?control.checked:control.value;
 $('#detail').addEventListener('focusin',e=>{
@@ -976,30 +1086,60 @@ function unfinished() {
 }
 window.addEventListener('beforeunload',e=>{ if(unfinished()){e.preventDefault();e.returnValue='';} });
 window.addEventListener('pagehide',()=>{
-  if (actor && !returnList) remember('reports',{
+  if (!actor || restoringViews) return;
+  recordPosition();
+  remember('reports',{
     selected, filters:filterPanel.snapshot(), query:$('#search').value,
-    y:$('#detail').classList.contains('mobile-open')?listPosition.y:scrollY,
-    x:$('.board')?.scrollLeft,
+    expanded:!$('#filter-groups').hidden,
+    y:positions.inbox, x:positions.boardX, releaseY:positions.release,
   });
 });
-quickFilters=document.querySelectorAll('.entry-sub [data-status]');
+connectViews();
+quickFilters=document.querySelectorAll('#shortcuts [data-status]');
 for (const button of quickFilters) {
   button.onclick=()=>{
     if (!actor) return;
     if ($('#detail').classList.contains('mobile-open')) closeReport();
-    filterPanel.restore({status:[button.dataset.status]});
-    $('#search').value='';
+    filterPanel.restore({...filterPanel.snapshot(),status:button.dataset.status?[button.dataset.status]:[]});
     renderFilters();
     void search();
   };
 }
 }
 try { showActor(await api('me'));
+  rankControls=mountReportRanks({api,json,actor,onSave:(saved,revision)=>{
+    const current=reports.find(item=>item.id===saved.id);
+    if(!current||current.revision>saved.revision)return;
+    // 自分がランクだけを更新した場合は、開いたままの詳細の入力も残す。
+    if(detailReport?.id===saved.id&&detailReport.revision===revision&&saved.revision===revision+1) {
+      detailReport.revision=saved.revision;
+      detailReport.rank=saved.rank;
+    }
+    if(openingReport?.id===saved.id&&(!openingReport.saved||openingReport.saved.revision<saved.revision))openingReport.saved=saved;
+    if(saved.revision===revision+1)Object.assign(current,{rank:saved.rank,revision:saved.revision,updatedAt:saved.updatedAt});
+    else Object.assign(current,saved);
+    renderList();
+    readiness?.display();
+  }});
   connectEntry();
-  const position=returnList;
-  await refresh();
-  if (position) {
-    globalThis.scrollTo?.(0,Number(position.y)||0);
-    if ($('.board')) $('.board').scrollLeft=Number(position.x)||0;
+  readiness=mountReadiness($('#release-readiness'),{
+    getReports:()=>reports,rankControls,
+    refreshReports:async active=>{
+      const current=actor;
+      const result=await api('reports');
+      if(current===actor && active())await reload(result);
+    },
+    openReport:(id,ref)=>openReport(id,true,undefined,ref).catch(error=>notice(error.message,true))
+  });
+  restoringViews=!!returnList;
+  const restore=new AbortController();
+  const cancel=()=>restore.abort();
+  if(restoringViews)for(const type of ['pointerdown','keydown','wheel'])window.addEventListener(type,cancel,{signal:restore.signal});
+  try {
+    await refresh({restorePosition:restoringViews});
+    if (restoringViews && !restore.signal.aborted && !$('#detail').classList.contains('mobile-open')) restorePosition();
+  } finally {
+    restoringViews=false;
+    cancel();
   }
 } catch(error) { notice(error.message,true); }

@@ -91,26 +91,21 @@
 nav.entry-sub{max-width:none;margin:0}
 .entry-version{font-size:14px;background:#e2f4f0;color:#145b58;padding:9px 14px;border-radius:6px;margin:12px 0;overflow-wrap:anywhere}
 .entry-top + .entry-sub:has(+ #app) {max-width:none}
-body:has(.plan-list),body:has(#workspace .list):not(:has(.mobile-open,.board)){
+body:has(.plan-list){
  background:#f4f7fa;color:#172f43;min-height:100vh
 }
-#app:has(.plan-list),main:has(#workspace .list):not(:has(.mobile-open,.board)){max-width:1100px;margin:auto;padding:28px}
-#app:has(.plan-list) .toolbar,.plan-list,#workspace:not(:has(.mobile-open,.board)) .list{background:transparent;border:0;box-shadow:none}
-#app:has(.plan-list) .toolbar button,#workspace:not(:has(.mobile-open,.board)) :is(#refresh,.list button,.list summary,.list input){
+#app:has(.plan-list){max-width:1100px;margin:auto;padding:28px}
+#app:has(.plan-list) .toolbar,.plan-list{background:transparent;border:0;box-shadow:none}
+#app:has(.plan-list) .toolbar button{
  background:white;color:#172f43;border-color:#c5d2dd
 }
-.plan-list button.plan-row,#workspace:not(:has(.mobile-open,.board)) .list button.report-row{
+.plan-list button.plan-row{
  background:white;color:#172f43;border:1px solid #dbe4ea;border-radius:7px;padding:14px;margin:0 0 5px;min-height:60px
 }
-.plan-list .plan-info small,.plan-list .muted,.plan-list .open-plan,#workspace:not(:has(.mobile-open,.board)) .list :is(.muted,.meta,.area,.report-text,.report-head,.search){color:#435e73}
-.plan-list button.plan-row:hover,#workspace:not(:has(.mobile-open,.board)) .list button.report-row:is(:hover,.active){border-color:#00766b;background:#edf9f6}
-#workspace:not(:has(.mobile-open,.board)) .list{padding:0;color:#172f43}
-#workspace:not(:has(.mobile-open,.board)) .list .view-toggle button[aria-pressed=true]{background:#006e67;color:#fff}
-#workspace:not(:has(.mobile-open,.board)) .list .filters{margin-top:8px}
-#workspace:not(:has(.mobile-open,.board)) .list .filter-menu{color:#eef5fa}
-#workspace:not(:has(.mobile-open,.board)) .list .filter-menu input{accent-color:#0f8179}
+.plan-list .plan-info small,.plan-list .muted,.plan-list .open-plan{color:#435e73}
+.plan-list button.plan-row:hover{border-color:#00766b;background:#edf9f6}
 @media(max-width:620px){
- #app:has(.plan-list),main:has(#workspace .list):not(:has(.mobile-open,.board)){padding:15px 12px}
+ #app:has(.plan-list){padding:15px 12px}
  .entry-sub .tab-count{display:none}
 }
 
@@ -132,10 +127,6 @@ body:has(#plan-title) {background:#f4f7fa;color:#172f43;min-height:100vh}
 #app:has(#plan-title) .panel :is(a,summary){color:#006e67}
 #app:has(#plan-title) .panel .history li{color:#243d50;background:white}
 #app:has(#plan-title) .panel button.quiet{color:#006e67}
-#workspace:not(:has(.mobile-open,.board)) .list .view-toggle button[aria-pressed="true"]{background:#006e67;color:white}
-#workspace:not(:has(.mobile-open,.board)) .list .status.workflow-received{background:#ecf2fa;color:#2b4875}
-#workspace:not(:has(.mobile-open,.board)) .list .status.workflow-checking{background:#fff1d6;color:#805000}
-#workspace:not(:has(.mobile-open,.board)) .list .empty{color:#466075}
 
 #app:has(#plan-title) :is(.result-line span:first-child,.result-rates strong,.hint,.optional summary){color:#36566b}
 

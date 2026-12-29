@@ -7,6 +7,8 @@ import {mountCaseEditor} from './case-view.mjs';
 import {createCaseRepository} from './repository.mjs';
 import {relatedRequirements,resultBodyState} from './result-context.mjs';
 import {resultEntries,bugForm,reportLink,earlierRecords} from './result-bug.mjs';
+import {recordedVersions} from './release-scope-model.mjs';
+import {openScope,showEvidence} from './release-scope.mjs';
 const planRepository=createPlanRepository();
 const session=createPlanSession(planRepository);
 let cases=[],busy=false,loadError=null,saveError=null,retryAction=null;
@@ -51,12 +53,13 @@ function confirmAction(title,body,label,action,danger=false){
 }
 function navigation(action){if(busy)return;const go=()=>{clearError();retryAction=null;action();};if(view==='create')confirmAction('入力を破棄しますか？','<p>作成中の計画は保存されていません。</p>','破棄する',go,true);else go();}
 function syncInspectionPlan(id) {
- if(!requirementId || !params.get('plan') || params.has('report')) return;
+ if((!requirementId && !params.has('entry')) || !params.get('plan') || params.has('report')) return;
  const url=new URL(location.href);
  if(url.searchParams.get('plan')===id) return;
  url.searchParams.set('plan',id);
  url.searchParams.delete('case');
  url.searchParams.delete('env');
+ url.searchParams.delete('entry');
  history.replaceState(history.state,'',url);
 }
 function openPlan(id){navigation(()=>{
@@ -253,7 +256,7 @@ function detailView(p){
  const summary = planResultSummary(p);
  const c=counts(p),done=['Completed','Archived'].includes(p.state);
  const startError=p.state==='Draft'?(validate({...p,state:'In Progress'}) || (planHasIncompleteCases(p,cases)?planCaseIncomplete:'')):'';
- return `<div class="panel-head"><div><small>${p.id}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="edit-plan">編集</button></div></div>
+ return `<div class="panel-head"><div><small>${p.id}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="release-conditions" ${p.version ? '' : 'disabled title="先に対象バージョンを設定してください"'}>公開条件</button><button id="edit-plan">編集</button></div></div>
  ${summary?`<div class="summary"><span>${summary.breakdown} <strong>全${summary.total}件</strong></span><span>${done?'計画を完了':'未実施'} <strong>${done?`合格 ${c.Passed}件`:`${summary.remaining}件`}</strong></span></div>${summaryTotals(p)}`:''}
  <div class="entry-version">確認する版　${planVersion(p)}${p.build ? " · "+esc(p.build) : ""}</div>
  <div class="section-head"><h3>ケース</h3><button id="add-cases" ${done?'disabled':''}>＋ ケースを追加</button></div>
@@ -758,6 +761,8 @@ function showRecord(plan,id,envId) {
  const title = esc(executionCase(plan,id).title);
  const entries=resultEntries(plan,r);
  const latest=entries[0];
+ const versions=recordedVersions(plan);
+ const versionOf=entry=>planVersion({version:versions.get(entry?.id)});
  const currentRun=entries.slice(0,entries.findIndex(h=>!h.corrector)+1);
  const changes = plan.history.filter(h=>h.corrector && h.after.caseId === id && h.after.envId === envId);
  const editable = plan.state === 'In Progress' && plan.caseSnapshots?.[id];
@@ -767,7 +772,7 @@ function showRecord(plan,id,envId) {
    ${r.comment ? `<dt>コメント</dt><dd>${esc(r.comment)}</dd>` : ''}
    <dt>実施者</dt><dd>${esc(r.performer)} · ${esc(localTime(r.date))}</dd>
   </dl>
-  <p class="entry-version">確認する版　${planVersion(plan)}</p><p>実施ビルド　${esc(latest?.after.build || "未記録")}</p>
+  <p class="entry-version">対象バージョン　${versionOf(latest)}</p><p>実施ビルド　${esc(latest?.after.build || "未記録")}</p>
   ${recordContext(plan.caseSnapshots?.[id])}
   <section class="result-followup">
    ${reportLink(latest)}
@@ -776,7 +781,7 @@ function showRecord(plan,id,envId) {
    ${editable && latest ? (r.retest?'<button class="primary" id="record-retest">再テストを記録</button>':'')+
     '<button id="require-retest">'+(r.retest?'再テスト対象から外す':'再テスト対象にする')+'</button>':''}
   </section>
-  ${earlierRecords(entries,esc,localTime)}
+  ${earlierRecords(entries,esc,localTime,versionOf)}
   ${changes.length ? `<section id="result-history"><h3>訂正履歴</h3>
    ${changes.map(h=>`<article><small>${esc(localTime(h.at))} · 訂正者 ${esc(h.corrector)}</small>
    <p>訂正前　${esc(verdict(h.before))}</p><p>訂正後　${esc(verdict(h.after))}</p></article>`).join('')}</section>` : ''}
@@ -860,6 +865,8 @@ function editResult(plan,r,condition) {
 }
 
 function bindDetail(p){
+ on('release-conditions','click',()=>openScope({plan:p,repository:planRepository,showDialog,modal,esc,
+  title:id=>executionCase(p,id).title,envName,notify}));
  app.querySelectorAll('[data-resume-case]').forEach(button => {
   const id = button.dataset.resumeCase;
   button.onclick = () => openCaseEditor('activate', button.id, record => {
@@ -1014,6 +1021,13 @@ function openLinkedResult() {
  if (!result || !plan.caseIds.includes(caseId) || !plan.conditions.some(e=>e.id===envId)) {
   notify('選んだ計画・ケース・実施条件が見つかりません。');
   focus(plan ? 'plan-title' : entryFocus());
+  return;
+ }
+ if (params.has('entry')) {
+  if (!showEvidence({plan,row:result,entryId:params.get('entry'),esc,localTime,showDialog})) {
+   notify('指定された実施履歴が見つかりません。');
+   focus('plan-title');
+  } else dialogTriggerId='plan-title';
   return;
  }
  const action = el(result.recordedAt ? recordId(result) : 'run-'+caseId+'-'+envId);

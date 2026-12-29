@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import path from 'node:path';
+import {mkdir} from 'node:fs/promises';
+import {scenarioFixture} from './support/release-scenario-fixture.mjs';
+
+const {chromium}=await import(process.env.PLAYWRIGHT_MODULE ?
+  pathToFileURL(path.resolve(process.env.PLAYWRIGHT_MODULE)).href : 'playwright');
+const callbacks=[];
+const {origin,snapshot}=await scenarioFixture({after:fn=>callbacks.push(fn)});
+const errors=[],external=[];
+let browser;
+try {
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH || undefined});
+  const page=await browser.newPage({viewport:{width:1180,height:820}});
+  page.setDefaultTimeout(5000);
+  page.on('pageerror',error=>errors.push(error.message));
+  await page.route('**/*',route=>{
+    const url=route.request().url();
+    if (new URL(url).origin===origin) return route.continue();
+    external.push(url);
+    return route.abort();
+  });
+  const button=page.getByRole('button',{name:'担当を試算',exact:true});
+  const dialog=page.getByRole('dialog');
+  const shot=async name=>{
+    const extra=await page.evaluate(()=>[document.documentElement,...document.querySelectorAll('#remaining-units,dialog[open]')].map(el=>el.scrollWidth-el.clientWidth));
+    assert.ok(extra.every(x=>x<=1),JSON.stringify(extra));
+    if(!process.env.QA_ARTIFACT_DIR)return;
+    await mkdir(process.env.QA_ARTIFACT_DIR,{recursive:true});
+    await page.screenshot({path:path.join(process.env.QA_ARTIFACT_DIR,name+'.png')});
+  };
+  const writes=[];
+  page.on('request',r=>{if(!['GET','HEAD'].includes(r.method()))writes.push(r.method());});
+  const before=await snapshot();
+  await page.goto(origin+'/bugs/');
+  await page.getByRole('button',{name:'公開判断',exact:true}).click();
+  await button.click({trial:true});
+  await shot('01-list');
+  const rows=page.locator('.release-unit');
+  for(const [index,row] of (await rows.all()).entries()){
+    const action=row.locator('.row-trial');
+    await action.click();
+    assert.match(await dialog.getByLabel('試算する作業').locator('option:checked').innerText(),new RegExp('TC-'+(index+1)));
+    await dialog.getByLabel('仮の担当').selectOption('秋山');
+    await dialog.getByRole('button',{name:'試算を取り消す'}).click();
+    assert.ok(await action.evaluate(el=>el===document.activeElement));
+  }
+  assert.deepEqual(await snapshot(),before);
+  await button.click();
+  const target=dialog.getByLabel('試算する作業');
+  const person=dialog.getByLabel('仮の担当');
+  const at=dialog.getByLabel(/仮の完了見込み/);
+  const day='2027-02-10T';
+  const result=dialog.locator('.scenario-result');
+  const notes=dialog.locator('.scenario-notes');
+  const line=name=>result.locator('.scenario-line').filter({has:page.getByText(name,{exact:true})});
+  const choose=async text=>{
+    const options=await target.locator('option').allTextContents();
+    const index=options.findIndex(label=>label.includes(text));
+    assert.notEqual(index,-1);
+    await target.selectOption({index});
+  };
+  assert.equal(await target.locator('option').count(),7);
+  await choose('TC-1');
+  assert.equal(await person.inputValue(),'森');
+  await person.selectOption('秋山');
+  assert.equal(await at.inputValue(),day+'17:30');
+  assert.match(await line('森').innerText(),/過負荷 1pt\s*余力 0pt/);
+  assert.match(await line('秋山').innerText(),/余力 2pt\s*余力 1pt/);
+  assert.match(await notes.innerText(),/提供待ち.*14:30.*\+1時間30分/);
+  await shot('02-person');
+  await at.fill(day+'13:00');
+  assert.match(await notes.innerText(),/提供前の再テスト/);
+  assert.match(await line('日程').innerText(),/日程保留/);
+  await shot('03-provide');
+  await at.fill(day+'15:00');
+  assert.match(await line('日程').innerText(),/17:30.*\+1時間30分\s*.*15:00.*公開予定より前/);
+  await shot('04-earlier');
+  await person.selectOption('青木');
+  assert.match(await notes.innerText(),/割当不可/);
+  await shot('05-role');
+  await person.selectOption('上野');
+  assert.match(await line('上野').innerText(),/余力不明/);
+  await person.selectOption('秋山');
+  await at.fill('');
+  assert.match(await notes.innerText(),/見込み未入力/);
+  assert.match(await line('日程').innerText(),/予定不足/);
+  await at.fill(day+'16:00');
+  assert.match(await line('日程').innerText(),/余裕なし/);
+  await choose('TC-2');
+  await person.selectOption('秋山');
+  await choose('TC-1');
+  assert.equal(await at.inputValue(),day+'16:00');
+  await page.setViewportSize({width:320,height:720});
+  await shot('06-mobile');
+  await dialog.getByRole('button',{name:'試算を取り消す'}).click();
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await button.evaluate(el=>document.activeElement===el));
+  assert.deepEqual(await snapshot(),before);
+  await button.click();
+  await choose('TC-1');
+  assert.equal(await person.inputValue(),'森');
+  assert.equal(await at.inputValue(),day+'17:30');
+  await person.selectOption('秋山');
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  await page.reload();
+  await button.click({trial:true});
+  assert.match(await page.locator('.release-totals').innerText(),/必須テスト\s*0 \/ 3\s*合格/);
+  assert.match(await page.locator('.deadline-summary').innerText(),/17:30/);
+  assert.equal(await page.locator('.release-unit [data-rank="A"]').count(),2);
+  assert.equal(await page.locator('.release-unit [data-rank="B"]').count(),1);
+  assert.deepEqual(await snapshot(),before);
+  await button.click();
+  // 確認の応答が遅れたときに一覧から呼ばれる、比較の無効化を直接実行する。
+  await page.evaluate(async()=>{
+    const {invalidateSchedule}=await import('./release-schedule.mjs');
+    invalidateSchedule(document.querySelector('#remaining-units'));
+  });
+  assert.equal(await result.count(),0);
+  await dialog.getByText(/一覧を再取得/).waitFor();
+  const cancel=dialog.getByRole('button',{name:'試算を取り消す'});
+  assert.ok(await cancel.isEnabled());
+  await cancel.click();
+  await dialog.waitFor({state:'hidden'});
+  assert.ok(await button.isDisabled());
+  assert.deepEqual(await snapshot(),before);
+  assert.deepEqual(writes,[]);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(external,[]);
+  console.log(JSON.stringify({origin,widths:[1180,320],errors,external,writes,unchanged:true,result:'passed'}));
+} finally {
+  await browser?.close();
+  for(const end of callbacks) await end();
+}

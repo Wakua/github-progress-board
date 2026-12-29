@@ -68,7 +68,7 @@ function packet(input) {
   if(input.revision!==null&&(!Number.isSafeInteger(input.revision)||input.revision<1))fail();
   return {...input,values:values(input.values)};
 }
-export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
+export function loadPlan(db,id,{includeDeleted=false,includeHistory=true,includeLinks=true}={}) {
   const row=db.prepare('SELECT * FROM test_plans WHERE id=?').get(id);
   if(!row||row.deleted_at&&!includeDeleted)return null;
   const plan={...JSON.parse(row.values_json),revision:row.revision};
@@ -78,7 +78,11 @@ export function loadPlan(db,id,{includeDeleted=false,includeHistory=true}={}) {
     .map(r=>({caseId:`TC-${r.case_id}`,envId:r.condition_id,status:r.status,retest:!!r.retest_required,performer:r.performed_by,date:r.performed_at,recordedAt:r.recorded_at,...(r.actual==null?(r.comment?{comment:r.comment}:{}):{actual:r.actual,comment:r.comment})}));
   const snapshots = db.prepare('SELECT case_id,content_json FROM plan_case_snapshots WHERE plan_id=?').all(id);
   plan.caseSnapshots = Object.fromEntries(snapshots.map(row => ['TC-'+row.case_id, JSON.parse(row.content_json)]));
-  if (includeHistory) plan.history=db.prepare('SELECT id,at,event,before_json,after_json,corrected_by,report_id,repository,issue_number FROM plan_history LEFT JOIN plan_corrections ON plan_corrections.history_id=id LEFT JOIN plan_bug_links ON plan_bug_links.history_id=id WHERE plan_id=? ORDER BY id DESC').all(id).map(r=>({id:r.id,at:r.at,text:r.event,
+  if (includeHistory) plan.history=db.prepare(`SELECT id,at,event,before_json,after_json,corrected_by
+    ${includeLinks ? ',report_id,repository,issue_number' : ''}
+    FROM plan_history LEFT JOIN plan_corrections ON plan_corrections.history_id=id
+    ${includeLinks ? 'LEFT JOIN plan_bug_links ON plan_bug_links.history_id=id' : ''}
+    WHERE plan_id=? ORDER BY id DESC`).all(id).map(r=>({id:r.id,at:r.at,text:r.event,
     ...(r.report_id?{linkedBug:{reportId:r.report_id,repository:r.repository,number:r.issue_number}}:{}),
     ...(r.corrected_by?{corrector:r.corrected_by}:{}),before:r.before_json?JSON.parse(r.before_json):null,after:r.after_json?JSON.parse(r.after_json):null}));
   return plan;

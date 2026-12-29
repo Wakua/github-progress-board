@@ -6,6 +6,7 @@ import { invalidCase as invalid, normalizeCaseValues, object, requestToken } fro
 import { actOnCaseImport, createCaseImportSchema, listCaseImports, previewCaseImportUndo } from './test-case-import.mjs';
 import { TestStoreError } from './test-errors.mjs';
 import { evidenceNumber, retainMappingEvidence, validRequirements } from '../dist/testing/coverage-model.mjs';
+import { createScopeSchema } from './test-release-scope.mjs';
 import { createPlanSchema, loadPlans, newPlan, readPlans, savePlan, recordTestResult, setRetest } from './test-plan-store.mjs';
 
 export { TestStoreError } from './test-errors.mjs';
@@ -26,12 +27,12 @@ export class TestStore {
     try {
       this.db.exec('PRAGMA foreign_keys=ON;');
       const version = this.db.prepare('PRAGMA user_version').get().user_version;
-      if (![0,1,2,3,4].includes(version)) throw new Error('Unsupported test database version');
+      if (![0,1,2,3,4,5].includes(version)) throw new Error('Unsupported test database version');
       if (version === 0 && this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").get()) throw new Error('Unrecognized test database');
       this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
       this.db.exec('BEGIN IMMEDIATE');
       try {
-        if (![0,1,2,3,4].includes(this.db.prepare('PRAGMA user_version').get().user_version)) throw new Error('Unsupported test database version');
+        if (![0,1,2,3,4,5].includes(this.db.prepare('PRAGMA user_version').get().user_version)) throw new Error('Unsupported test database version');
         // 別接続の初期化が先に終わっていても、同じスキーマで安全に開始する。
         this.db.exec(`CREATE TABLE IF NOT EXISTS case_ids (id INTEGER PRIMARY KEY AUTOINCREMENT);
           CREATE TABLE IF NOT EXISTS cases (
@@ -48,7 +49,8 @@ export class TestStore {
           requirements TEXT NOT NULL CHECK(json_valid(requirements)))`);
         createPlanSchema(this.db);
         createCaseImportSchema(this.db);
-        this.db.exec('PRAGMA user_version=4; COMMIT;');
+        createScopeSchema(this.db);
+        this.db.exec('PRAGMA user_version=5; COMMIT;');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
     } catch (error) { this.db.close(); throw error; }
   }
