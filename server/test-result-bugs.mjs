@@ -15,12 +15,13 @@ export function resultBugs(store, worker, allowedRepository) {
   try { allowed=parseBugRepository(allowedRepository); }
   catch { allowed=null; } // 不正な許可先でも結果の保存は妨げない。
   const repository = allowed && worker?.client.repository === allowed ? allowed : null;
-  function annotate(plans) {
+  function annotate(plans, linkedIds = []) {
     if (!store || !plans.length) return;
     // 計画を開いただけでバグ管理に利用者を作らない。
-    const reports = store.db.prepare(`SELECT id,request_id FROM reports
-      WHERE reporter_id='local-shared' AND request_id GLOB 'test-result:*'`).all();
-    const ids = new Map(reports.map(row=>[row.request_id,row.id]));
+    const reports = store.db.prepare(`SELECT id,request_id,reporter_id FROM reports
+      WHERE (reporter_id='local-shared' AND request_id GLOB 'test-result:*')
+         OR id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(linkedIds));
+    const ids = new Map(reports.filter(row=>row.reporter_id==='local-shared').map(row=>[row.request_id,row.id]));
     for (const plan of plans) {
       if (repository) plan.bugRepository = repository;
       if (!ids.size) continue;
@@ -30,6 +31,10 @@ export function resultBugs(store, worker, allowedRepository) {
         if (reportId) h.reportId = reportId;
       }
     }
+    return new Set(reports.map(row=>row.id));
+  }
+  function reportIds(plan) {
+    return annotate([plan],plan.history.flatMap(h=>h.linkedBug ? [h.linkedBug.reportId] : []));
   }
   function failure(db, input) {
     if (!repository || repository !== input?.repository) throw new TestStoreError(403,'bug_destination');
@@ -74,6 +79,12 @@ export function resultBugs(store, worker, allowedRepository) {
       if (!entry.linkedBug) {
         db.prepare('INSERT INTO plan_bug_links(history_id,report_id,repository,issue_number) VALUES(?,?,?,?)')
           .run(entry.id,reportId,repository,number);
+        // 関連付け以前の再発を、この組での新しい再テストの起点にしない。
+        const {cycle}=store.db.prepare("SELECT max(id) AS cycle FROM report_events WHERE report_id=? AND result='unresolved'").get(reportId);
+        if(cycle!=null){
+          db.exec('CREATE TABLE IF NOT EXISTS release_link_cycles(history_id INTEGER PRIMARY KEY REFERENCES plan_bug_links(history_id) ON DELETE CASCADE, cycle INTEGER NOT NULL) STRICT');
+          db.prepare('INSERT INTO release_link_cycles VALUES(?,?)').run(entry.id,cycle);
+        }
         entry.linkedBug={reportId,repository,number};
       }
       db.exec('COMMIT');
@@ -107,5 +118,5 @@ export function resultBugs(store, worker, allowedRepository) {
       throw error;
     }
   }
-  return {annotate,create,link,candidates};
+  return {annotate,reportIds,create,link,candidates};
 }

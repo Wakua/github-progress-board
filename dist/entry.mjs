@@ -123,7 +123,7 @@ function mountEntry() {
     $('.topbar').remove();
     const nav=document.createElement('div');
     nav.className='entry-sub';
-    nav.innerHTML='<button data-status="">報告一覧</button><button data-status="received">未対応</button><button data-status="checking">テスター確認待ち</button>';
+    nav.innerHTML='<button disabled aria-controls="inbox" aria-current="page">報告一覧</button><button disabled aria-controls="release-readiness">公開判断</button>';
     const add=$('#new-report');
     add.className='entry-add'; add.hidden=true; nav.append(add);
     top.after(nav);

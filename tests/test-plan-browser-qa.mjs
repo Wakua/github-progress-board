@@ -1554,3 +1554,59 @@ test('不合格から既存のバグを選び、再取得しても同じ番号�
  assert.equal(await page.getByRole('link',{name:'元のテスト結果'}).count(),0);
  assert.deepEqual(errors,[]);
 });
+
+test('必須の組の候補判定から訂正履歴を開き、別タブとの競合でも編集値を保つ',async t=>{
+ const {editor,other,testDataDir,plan,errors}=await setup(t,{id:'scope',runPass:true,reloadRecovery:'select'},layouts[0]);
+ const corrected=withStore(testDataDir,store=>{
+  const unit={planId:plan.id,caseId:'TC-1',envId:'windows'};
+  const failed=store.recordFailure({...unit,performer:'田中',build:'C7',actual:'表示されない',requestId:'fail',revision:plan.revision});
+  const pass=store.correctResult({...unit,corrector:'佐藤',status:'Passed',requestId:'fix',revision:failed.revision});
+  const again=store.setRetest({...unit,required:true,requestId:'required',revision:pass.revision});
+  store.recordRetest({...unit,performer:'田中',build:'C8',status:'Failed',actual:'別の判定',requestId:'again',revision:again.revision});
+  return pass.history[0].id;
+ });
+ for(const page of [editor,other]){
+  await page.reload();
+  await page.locator('#plan-TP-1').click();
+  await page.locator('#plan-title:focus').waitFor();
+  await page.locator('#release-conditions').click();
+  await page.locator('[name=candidateBuild]').fill('C7');
+  await page.locator('[data-index="0"]').check();
+ }
+ const [evidence]=await Promise.all([editor.context().waitForEvent('page'),editor.locator('[data-verdict-for="0"] a').click()]);
+ try {
+  await evidence.locator('#modal[open] h3').waitFor({timeout:5000});
+  const text=await evidence.locator('#modal').innerText();
+  assert.ok(text.includes('履歴 #'+corrected));
+  assert.match(text,/C7 · 合格/);
+  assert.match(text,/佐藤/);
+  assert.doesNotMatch(text,/別の判定/);
+  await evidence.keyboard.press('Escape');
+  await evidence.locator('#plan-title:focus').waitFor();
+  const link=evidence.url();
+  await selectPlan(evidence,'TP-1');
+  assert.equal(evidence.url(),link);
+  await selectPlan(evidence,'TP-2');
+  await evidence.locator('#plan-title:focus').waitFor();
+  assert.equal(await evidence.locator('#plan-title').innerText(),'通知の確認');
+  const switched=new URL(evidence.url()).search;
+  await evidence.reload();
+  await evidence.locator('#plan-title').waitFor();
+  assert.equal(switched,'?plan=TP-2');
+  await evidence.locator('#plan-title:focus').waitFor();
+  assert.equal(await evidence.locator('#plan-title').innerText(),'通知の確認');
+  assert.equal(await evidence.locator('#modal[open]').count(),0);
+ } finally {await evidence.close();}
+ await other.locator('[name=candidateBuild]').fill('C8');
+ await other.locator('#release-scope [type=submit]').click();
+ await other.locator('#modal').waitFor({state:'hidden'});
+ await editor.locator('#release-scope [type=submit]').click();
+ await editor.getByText(/計画または公開条件が変更/).waitFor();
+ await editor.getByText('保存済みの公開条件').click();
+ assert.match(await editor.locator('[data-stored]').innerText(),/C8 · 必須 1件/);
+ assert.equal(await editor.locator('[name=candidateBuild]').inputValue(),'C7');
+ assert.ok(await editor.locator('[data-index="0"]').isChecked());
+ await editor.keyboard.press('Escape');
+ await editor.locator('#release-conditions:focus').waitFor();
+ assert.deepEqual(errors,[]);
+});

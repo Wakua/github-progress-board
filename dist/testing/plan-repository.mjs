@@ -1,6 +1,8 @@
 import { planCaseIncomplete } from './plan-model.mjs';
 
 const messages={
+ invalid_scope:'候補ビルドと選択した組を確認してください。',
+ scope_conflict:'計画または公開条件が変更されました。入力を控えてから計画を再取得してください。',
  bug_unavailable:'この報告は関連付けられません。候補を再取得してください。',
  bug_destination:'バグ報告の登録先を確認してから計画を再取得してください。',
  report_exists:'この結果は報告済みです。再取得して報告を確認してください。',
@@ -32,6 +34,8 @@ export function createPlanRepository({fetchImpl=fetch}={}) {
  }
  return {
   async load(){const [plans,cases]=await Promise.all([request('/api/testing/plans'),request('/api/testing/cases')]);return {...plans,...cases};},
+  loadScope:id=>request('/api/testing/plans/'+id+'/release-scope'),
+  saveScope:(id,data)=>request('/api/testing/plans/'+id+'/release-scope','PUT',data),
   loadCases:async()=>(await request('/api/testing/cases')).cases,
   newPlan:()=>request('/api/testing/plan-ids','POST',{}),
   existingBugs:()=>request('/api/testing/plan-results/bug-link'),

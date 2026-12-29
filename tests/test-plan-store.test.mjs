@@ -190,14 +190,14 @@ test('an assigned case with missing instructions blocks starting a plan',t=>{
 test('version 1 migration preserves every existing case and receipt',t=>{
  const {store,open}=fixture(t),c=seedCase(store);const rows=store.db.prepare('SELECT * FROM cases').all(),receipts=store.db.prepare('SELECT * FROM case_receipts').all();
  store.db.exec(dropImportSchema+'DROP TABLE plan_receipts; DROP TABLE plan_history; DROP TABLE plan_units; DROP TABLE test_plans; DROP TABLE plan_ids; PRAGMA user_version=1;');store.close();const migrated=open();
- assert.deepEqual(migrated.db.prepare('SELECT * FROM cases').all(),rows);assert.deepEqual(migrated.db.prepare('SELECT * FROM case_receipts').all(),receipts);assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,4);assert.equal(save(migrated,proposal(migrated,[c])).results.length,1);
+ assert.deepEqual(migrated.db.prepare('SELECT * FROM cases').all(),rows);assert.deepEqual(migrated.db.prepare('SELECT * FROM case_receipts').all(),receipts);assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,5);assert.equal(save(migrated,proposal(migrated,[c])).results.length,1);
 });
 test('version 2 migration preserves the plan, its recorded result and its revisions',t=>{
  const {store,open}=fixture(t),c=seedCase(store),before=recordFixture(store,save(store,proposal(store,[c])));
  store.db.exec(dropImportSchema+'PRAGMA user_version=2;');
  store.close();
  const migrated=open();
- assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,4);
+ assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,5);
  assert.deepEqual(migrated.loadPlans().plans,[before]);
  assert.deepEqual(migrated.listCaseImports(),{imports:[]});
 });
@@ -210,7 +210,7 @@ test('版3の不合格と履歴を保ったまま版4の関連表を追加する
  store.db.exec('DROP TABLE plan_bug_links; PRAGMA user_version=3;');
  store.close();
  const migrated=open();
- assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,4);
+ assert.equal(migrated.db.prepare('PRAGMA user_version').get().user_version,5);
  assert.deepEqual(migrated.db.prepare('SELECT * FROM plan_bug_links').all(),[]);
  assert.deepEqual(migrated.loadPlans().plans,[failed]);
 });

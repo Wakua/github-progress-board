@@ -31,3 +31,20 @@ test('session ignores duplicate action while a write is pending and reuses reque
  let release,calls=[];const repository={save:packet=>{calls.push(packet);return new Promise((resolve,reject)=>{release={resolve,reject};});}},session=createPlanSession(repository);const p={id:'TP-1',name:'A',version:'1',build:'',owner:'',purpose:'',start:'',end:'',issue:'',state:'Draft',conditions:[],caseIds:[],assignees:{}};
  const first=session.save(p);await assert.rejects(session.save(p),/保存中/);release.reject(new Error('failed'));await assert.rejects(first);const retry=session.save(p);assert.equal(calls[0].requestId,calls[1].requestId);release.reject(new Error('failed'));await assert.rejects(retry);const changed=session.save({...p,name:'B'});assert.notEqual(calls[1].requestId,calls[2].requestId);release.resolve({id:p.id});await changed;
 });
+
+test('公開条件の取得・変更に接続元の制限を適用し、再起動後も古い上書きを拒否する',async t=>{
+ const f=await fixture(t);
+ const p=await createPlanSession(f.repository).save(f.p);
+ const route='/api/testing/plans/'+p.id+'/release-scope';
+ const before=await f.repository.loadScope(p.id);
+ const packet={...before,candidateBuild:'C3',units:[{caseId:'TC-1',envId:'windows'}]};
+ assert.equal((await f.request(route,{headers:{'x-test-client':'0'}})).status,403);
+ assert.equal((await f.request(route,{method:'PUT',headers:{origin:'http://invalid.test'}})).status,403);
+ const saved=await f.repository.saveScope(p.id,packet);
+ await new Promise(r=>f.server.close(r));await f.server.bugClosed;
+ const next=await f.start();
+ assert.deepEqual(await next.repository.loadScope(p.id),saved);
+ assert.deepEqual(await next.repository.saveScope(p.id,packet),saved);
+ await assert.rejects(next.repository.saveScope(p.id,{...packet,units:[]}),e=>e.status===409);
+ assert.deepEqual(await next.repository.loadScope(p.id),saved);
+});

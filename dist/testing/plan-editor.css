@@ -172,3 +172,18 @@
 .bug-option small { display:block; margin-top:.3rem; }
 .bug-option:has(:checked) { background:#27476c; }
 .result-followup .bug-link { overflow-wrap:anywhere; }
+
+#release-scope { overflow-wrap:anywhere; }
+#release-scope h3 { margin:12px 0 4px; }
+#release-scope output { display:block; margin-bottom:8px; color:#b8d8ff; }
+#release-scope [role=alert] { color:#ffc593; }
+#release-scope .scope-list { max-height:42dvh; overflow:auto; padding-right:8px; }
+.scope-row { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; border-bottom:1px solid #38495c; padding:6px 0; }
+.scope-row label { display:flex; align-items:center; gap:8px; cursor:pointer; flex:1 1 220px; min-width:0; }
+.scope-row input { flex:none; }
+.scope-row a { color:#9acbff; }
+.scope-row span { font-size:14px; color:#c5d2e2; }
+@media(max-width:560px) {
+  #release-scope .actions { flex-wrap:wrap; }
+  .scope-row span { margin-left:32px; }
+}

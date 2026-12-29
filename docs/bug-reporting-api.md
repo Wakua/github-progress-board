@@ -11,6 +11,8 @@
 | POST | reports | JSONで報告を作成する |
 | POST | reports/search | JSONで本文を検索し、一致した報告のIDを返す |
 | GET | reports/:reportId | 本文、添付情報、対応状況と確認履歴 |
+| GET | reports/:reportId/rank | ランクの変更履歴を読む |
+| POST | reports/:reportId/rank | 報告のランクを変更する |
 | GET | reports/:reportId/body | 受付時からの報告文の変更履歴を読む |
 | POST | reports/:reportId/body | 報告文を編集・追記する |
 | POST | reports/:reportId/status | 対応状況を次の段階へ進める |
@@ -41,6 +43,20 @@
 | kind | 報告の種別。任意、未指定は不具合。形式は[報告の種別](#報告の種別)に従う |
 
 JSONの要求は `Content-Type: application/json` を使い、最大2MiBまで受ける。成功時は201と `{report: ...}` を返す。同じ受付キーで異なる内容を送ると409になる。
+
+## 報告のランク
+
+ランクの基準、履歴の閲覧権限とランクの変更権限は[報告のランク](bug-reporting.md#報告のランク)に従う。
+報告一覧・詳細とランクAPIの要求・応答で、`rank` と履歴の `previousRank` は `A`、`B`、`C` の文字列または `null`（未設定）である。
+
+`GET reports/:reportId/rank` は200と `{revision, rank, history}` を返す。
+`history` の要素には、`previousRank`、`rank`、`name`、`at`（変更日時）が入る。
+
+`POST reports/:reportId/rank` に `rank`、`name`（空白だけではない1行、100文字以内）、`revision`（報告の更新番号）、`requestId`（変更の受付キー）を送る。
+保存すると更新番号が一つ増え、200と `{report: ...}` を返す。
+入力不備と変更なしは400、更新番号の不一致は409を返す。
+同じ報告と利用者で同じランク変更の受付キーを再送すると、要求のランク、名前、更新番号が前回と一致すれば現在の報告を返す。
+どれかが違えば409を返す。
 
 ## 報告文の編集と追記
 
