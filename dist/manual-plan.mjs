@@ -1,4 +1,4 @@
-import { availability, assignmentWarnings, recordActivity, setCoOwners } from './manual-availability.mjs';
+import { availability, assignmentWarnings, recordActivity, recordIntake, setCoOwners } from './manual-availability.mjs';
 import { addOutcome, outcomeOwners, placeTask } from './manual-outcome.mjs';
 import { addGoal, addTask, findProject, saveMilestone, setTaskCriteria, updateProject } from './workspace.mjs';
 import { criteriaProgress, findGoal, findTask, goalProgress, issueProgress, iterationTiming, setCriterion, setEstimate,
@@ -7,6 +7,7 @@ import { savePeriod } from './manual-period.mjs';
 
 const schema = {
   'outcome.add': ['goalId','title'],
+  'intake.set': ['owner','state'],
   'activity.set': ['owner','state','taskId'],
   'goal.add': ['title'], 'goal.update': ['id','title'],
   'milestone.add': ['title','goalId','date'], 'milestone.update': ['id','title','goalId','date'],
@@ -29,6 +30,7 @@ function edit(data, projectId, op) {
   check(fields && typeof op.op === 'string' && Object.keys(op).every(k=>k==='op'||fields.includes(k)));
   if (fields.includes('id')) check(typeof op.id === 'string' && op.id.length);
   if (op.op.endsWith('.update')) check(fields.some(field => field !== 'id' && Object.hasOwn(op, field)));
+  if (op.op==='intake.set') return recordIntake(data,op);
   if (op.op==='activity.set') return recordActivity(data,op);
   if (op.op.startsWith('milestone.')) return saveMilestone(data,projectId,op);
   if (op.op==='outcome.add') return addOutcome(data,projectId,op).id;

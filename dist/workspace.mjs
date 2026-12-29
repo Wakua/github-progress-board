@@ -1,4 +1,4 @@
-import { assignmentStamp, validateAvailability } from './manual-availability.mjs';
+import { assignmentStamp, invalidateIntake, validateAvailability } from './manual-availability.mjs';
 import { validateOutcomes } from './manual-outcome.mjs';
 import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo, validateManualEstimate } from './engine.mjs';
 import { validateSnapshot, attachSnapshot, repositoryKey, isApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
@@ -238,6 +238,7 @@ export function updateProject(workspace, projectId, action) {
   const project = findProject(workspace, projectId);
   const prior = new Map(project.data.activities?.map(a=>[a,assignmentStamp(project.data,a.owner)]));
   action(project.data);
+  invalidateIntake(project.data);
   if (prior.size && project.data.activities) {
     project.data.activities = project.data.activities.filter(a =>
       !prior.has(a) || prior.get(a) === assignmentStamp(project.data,a.owner));

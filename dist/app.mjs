@@ -3,7 +3,7 @@ import { startManualSession } from './manual-session.mjs';
 import { savePeriod } from './manual-period.mjs';
 import { githubPlan, snapshotItemTitle } from './github-planning.mjs';
 import { renderGithubWork, githubNextActionText, githubOwners, renderGithubPeriods, githubItemPlanning, githubGoalTree, githubAttentionItems, githubMineItems, githubUrgentSummary, NEXT_ACTION_ASSIGNED } from './github-planning-view.mjs';
-import { availability, activityNames, assignmentWarnings, participants, recordActivity, setCoOwners } from './manual-availability.mjs';
+import { availability, activityNames, intakeNames, recordIntake, assignmentWarnings, participants, recordActivity, setCoOwners } from './manual-availability.mjs';
 import { createReleaseGantt } from './release-gantt.mjs';
 import { attentionPanelMarkup, attentionCount, attentionReasons, manualEndedOn, MINE_GROUPS } from './attention.mjs';
 import { findTask, findGoal, findParentIssue, issueChildren, issuePath, issueProgress, iterationTiming, taskTiming, periodGoalDeadline, currentIterations, iterationWork, groupTasksByGoal, iterationWorkload, workloadForTasks, taskOwner, setOwner, overdueTasks, setIteration, blockers, blockingTasks, statusLabel, orderedTasks, goalProgress, criteriaProgress, nextWork, descendants, directSuccessors, transition, setCriterion, setWait, setEstimate, reorder, resolveDecision, myWork, todayInTokyo } from './engine.mjs';
@@ -22,7 +22,7 @@ const store = cloudMode ? createCloudWorkspaceStore(window.fetch.bind(window), {
 let workspace, state, viewProjectId, manualSession;
 let busy = false;
 const exclusive = action => navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : Promise.resolve().then(action);
-const editingActions = new Set(['activity','milestone','add-outcome','place-task','connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
+const editingActions = new Set(['intake','activity','milestone','add-outcome','place-task','connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
 const expandedIterations = new Map();
 const collapsedPeriodGoals = new Set();
 let panel = null;
@@ -861,6 +861,21 @@ function renderMigration() {
 }
 function renderPanelContent() {
   const { type, id, goalId, owner } = panel;
+  if (type === 'intake' && !cloudMode) {
+    const item = availability(state).find(a=>a.owner===owner);
+    if (!item) { closePanel(); return; }
+    const {intake} = item;
+    $('#drawer-kicker').textContent = '担当者別';
+    $('#drawer-project').textContent = state.project;
+    $('#drawer-title').textContent = owner+'への新規依頼';
+    const date = intake.recordedAt ? '最終記録 '+new Date(intake.recordedAt).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo'})+'（日本時間）' : '本日の有効な回答なし';
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="intake">
+      <label class="field">新規依頼の可否<select id="intake-state" name="state">${Object.entries(intakeNames).map(([value,name])=>
+        '<option value="'+value+'"'+(value===intake.state?' selected':'')+'>'+name+'</option>').join('')}</select></label>
+      <p class="footnote">${escape(date)}　当日限り</p>
+      <div class="form-actions"><button class="button primary">可否を記録</button></div></form>`;
+    return;
+  }
   if (type === 'activity' && !cloudMode) {
     const item = availability(state).find(a=>a.owner===owner);
     if (!item) { closePanel(); return; }
@@ -1152,8 +1167,8 @@ document.addEventListener('click', async event => {
     const limit = $('#approval-limit-mode').value === 'unlimited' ? null : /^\d+$/.test(raw) ? Number(raw) : NaN;
     await commitWorkspace(draft => setApprovalLimit(draft, projectId, limit, { shareByRepository: cloudMode }), '承認待ちの上限を保存しました', null, true, ['approval-limit-mode', 'approval-limit']); return;
   }
-  if (action === 'activity' && !cloudMode) {
-    openPanel('activity','','',element.dataset.owner);
+  if ((action === 'activity' || action === 'intake') && !cloudMode) {
+    openPanel(action,'','',element.dataset.owner);
     return;
   }
   if (action === 'milestone' && !cloudMode && state?.goals.length) {
@@ -1259,11 +1274,14 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || store.status().readOnly) return;
   const fields = new FormData(form), type = form.dataset.form;
-  if (type === 'activity' && !cloudMode && panel?.type === type) {
+  if ((type === 'activity' || type === 'intake') && !cloudMode && panel?.type === type) {
+    if (panel.projectId !== workspace.selectedProjectId) return;
     const entry = {owner:panel.owner,...Object.fromEntries(fields)};
-    if (await mutate(data=>recordActivity(data,entry),'稼働を記録しました',false)) {
+    const save = type==='intake' ? recordIntake : recordActivity;
+    const message = type==='intake' ? '新規依頼の可否を記録しました' : '稼働を記録しました';
+    if (await mutate(data=>save(data,entry),message,false)) {
       closePanel();
-      const source = [...document.querySelectorAll('button.staff-state')].find(button=>
+      const source = [...document.querySelectorAll(type==='intake'?'button.staff-intake':'button.staff-state')].find(button=>
         button.dataset.owner === entry.owner && button.getClientRects().length);
       (source ?? $('.staff-toggle'))?.focus();
     }

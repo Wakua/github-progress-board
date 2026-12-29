@@ -92,9 +92,14 @@
    その人の担当作業に「作業中」「確認待ち」が残る間は「空き」を記録できない。
    記録しても、作業そのものの進捗や完了条件は変わらない。
 
+4. 一覧で稼働の横の「依頼要確認」「依頼可」「依頼不可」のいずれかを押す。
+   「新規依頼の可否」で「可」「不可」「要確認」から選び、「可否を記録」を押す。
+   主担当も共同担当も、作業を選ばずに回答できる。
+   「要確認」を選んで記録すると、一覧は「依頼要確認」に戻る。
+
 [現在の稼働の判定](specification.md#手動計画の担当者別の稼働)はプロジェクトごとに行う。
-保存HTMLでは保存時点の稼働を閲覧できる。
-新たに移す計画に共同担当や稼働の記録があるときは、クラウドでそれらを扱えないため一括移行を中止する。
+保存HTMLでは保存時点の稼働と新規依頼の可否を閲覧できる。
+新たに移す計画に共同担当、稼働の記録、新規依頼への回答のいずれかがあるときは、クラウドでそれらを扱えないため一括移行を中止する。
 ほかの計画も含めて1件も移行しない。該当する計画は引き続きブラウザ保存で使う。
 
 ## ローカルのCLIを接続する
@@ -156,6 +161,7 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 | period.update | `id` と期間名、開始日、終了日のうち変更する項目 |
 | task.add | `title`、`goalId`。任意で `status` と下の作業の更新項目も指定できる |
 | task.update | `id` と `parentId`、`estimateRole`、`title`、`owner`、`coOwners`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
+| intake.set | 担当者名 `owner` と新規依頼の可否 `state`。作業IDは指定しない |
 | activity.set | 担当者名 `owner`、稼働の状態 `state`。作業中・確認待ちでは担当する未完了作業の `taskId` も指定 |
 | progress.set | 作業の `id` と `status`、完了条件の番号 `criterion` と真偽値 `checked` の組、成果の記録 `evidence` のうち変更する項目 |
 
@@ -188,6 +194,25 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 `overlap` は期間の重複で、重なる期間の初日 `start` と最終日 `end` も返す。
 `undated` は画面の「重複未確認」に当たる。
 警告で保存は止まらない。
+
+### 新規依頼の可否
+
+`list` の `availability` で、担当者ごとの `intake.state` と回答日時 `intake.recordedAt` を確認する。
+`yes` は依頼可、`no` は依頼不可、`check` は要確認を表す。
+未記録のときと、日付や担当作業の変更などで[回答が失効したとき](specification.md#手動計画の担当者別の稼働)は、`intake.state` が `check`、`intake.recordedAt` が `null` になる。
+自分で「要確認」を記録した場合は、`check` とその記録日時が返る。
+現在の稼働は同じ担当者の `state` と `recordedAt` で確認できる。
+
+`apply` に次の配列を渡すと、新規依頼の可否だけを更新する。
+`intake.set` の `state` に、依頼可なら `yes`、依頼不可なら `no`、要確認に戻すなら `check` を指定する。
+`owner` は対象の計画にある担当者名に置き換える。
+
+```json
+[
+  {"op":"intake.set","owner":"井上","state":"yes"},
+  {"op":"intake.set","owner":"青木","state":"no"}
+]
+```
 
 ### 作業の見積と状態
 
