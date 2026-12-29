@@ -35,6 +35,8 @@ test('設定なしは従来どおり。確認待ちの指定を省略した場�
   const expected = { ...minimal, reviewStatuses: [], unassignedTestIssueUrls: [] };
   assert.deepEqual(validateStatusGanttConfig(minimal, repositories), expected);
   assert.deepEqual(validateStatusGanttConfig(expected, repositories), expected);
+  const aliases = { ...settings, activeStatuses: ['In Progress', 'In progress'] };
+  assert.deepEqual(validateStatusGanttConfig(aliases, repositories), aliases);
 });
 
 test('許可外の参照、重複、未定義項目、曖昧な状態、不正なファイルは設定に使えない', t => {
@@ -46,6 +48,8 @@ test('許可外の参照、重複、未定義項目、曖昧な状態、不正�
   check({ unassignedTestIssueUrls: [board + '/issues/1'] });
   check({ testProjectUrl: 'https://example.invalid/users/qa/projects/2' });
   check({ reviewStatuses: ['In Progress'] });
+  check({ reviewStatuses: ['in PROGRESS'] });
+  check({ activeStatuses: ['QA中'], reviewStatuses: ['qa中'] });
   check({ priorityField: ' ' });
   check({ priorities: ['P0','P0'] });
   check({ rows: [{ ...row, testIssueUrls: [board + '/issues/0'] }] });

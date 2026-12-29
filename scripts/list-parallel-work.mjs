@@ -1,3 +1,4 @@
+import { statusKey } from '../dist/github-status.mjs';
 // 読み取り専用。指定したマイルストーンで、並行して着手できる作業を一覧で出す。区分の規則は docs/parallel-work.md。
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -17,9 +18,9 @@ const SOURCE_PROBLEMS = { unselected: '対象repository外で、Projectの指定
 const LINK_FIELDS = ['blockedBy', 'children', 'parent', 'issue'];
 const workFinished = issue => validWorkProgress(issue.planning.workProgressPercent) && issue.planning.workProgressPercent.value === 100;
 
-function statusProblem(read) {
-  if (read.value === null) return 'Status未設定';
-  return ['Todo', 'In Progress'].includes(read.value) ? null : `Status「${read.value}」`;
+function statusProblem(value) {
+  if (value === null) return 'Status未設定';
+  return ['todo', 'in progress'].includes(statusKey(value)) ? null : `Status「${value}」`;
 }
 function progressProblem(read) {
   if (validWorkProgress(read)) return null;
@@ -75,22 +76,22 @@ function milestoneWork(snapshot, { projectId, milestone: number, baseDate = toda
     // 前提は、日程計算が親と集約Issueから展開した末端の作業を使う。
     const before = result.edges.filter(e => e.to === key).map(e => issues.get(e.from)).filter(i =>
       i.completion.value !== 'done' && !(i.completion.value === 'not-done' && workFinished(i) && mergedIssueKeys.has(i.key)));
-    const status = planning.status.value, start = planning.iteration.value?.startDate;
-    const later = status === 'Todo' && start > baseDate ? `開始日: ${start}` : null;
+    const status = statusKey(planning.status.value), start = planning.iteration.value?.startDate;
+    const later = status === 'todo' && start > baseDate ? `開始日: ${start}` : null;
     const open = before.filter(i => i.completion.value === 'not-done').map(i => i.key).sort(byKey);
     if (open.length) {
       const names = open.map(k => ref(k) + (workFinished(issues.get(k)) ? '（進捗100%・mainへの取り込み確認待ち）' : ''));
-      item.notes.push(`前提: ${names.join('、')}`, ...(later ? [later] : []), ...(status === 'In Progress' ? ['作業中'] : []));
+      item.notes.push(`前提: ${names.join('、')}`, ...(later ? [later] : []), ...(status === 'in progress' ? ['作業中'] : []));
       add('waiting'); continue;
     }
     const reasons = planning.sourceProblem ? [SOURCE_PROBLEMS[planning.sourceProblem]]
-      : [statusProblem(planning.status), progressProblem(planning.workProgressPercent)].filter(Boolean);
+      : [statusProblem(planning.status.value), progressProblem(planning.workProgressPercent)].filter(Boolean);
     reasons.push(...before.map(i => `前提${ref(i.key)}の完了を判定できない`));
     if (direct.some(d => LINK_FIELDS.includes(d.field))) reasons.push('前提を全件取得できていない');
     if (reasons.length) { unknown(reasons); continue; }
     if (later) { item.notes.push(later); add('waiting'); continue; }
     if (task.earliestStart === null) item.notes.push(`日程なし: ${task.diagnosticIds.map(id => scheduleProblem(diagnostics.get(id))).join('、')}`);
-    add(status === 'In Progress' ? 'active' : 'ready');
+    add(status === 'in progress' ? 'active' : 'ready');
   }
   return { report, result, milestone };
 }
