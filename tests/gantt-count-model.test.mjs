@@ -132,3 +132,20 @@ test('GitHubの対象Issue以外へ移動するリンクは渡さない', () => 
     { item: { number: 5 } }, { item: { url: 'https://github.com/../sample/issues/4' } }]);
   assert.ok(data.summary().groups[0].rows.every(row => row.url === null));
 });
+
+test('全体と優先度別の開発完了率は最後の1件が完了するまで100%にしない', () => {
+  const data = fixture(Array.from({length:200}, (_, i) => ({status:i === 199 ? 'Ready' : 'Done'})));
+  const rates = () => {
+    const {percent, groups} = data.summary();
+    return [percent, groups[0].percent];
+  };
+  assert.deepEqual(rates(), [99, 99]);
+  data.tasks.get(issue(200)).item.state = 'closed';
+  assert.deepEqual(rates(), [100, 100]);
+});
+
+test('終了後もStatusがIn Reviewの作業は完了に数え、空欄の進捗はStatusから換算する', () => {
+  const {done, groups} = fixture([{status:'In Review', closedAt:today}]).summary();
+  const row = groups[0].rows[0];
+  assert.deepEqual([done, row.state, row.progress, row.inferred], [1, 'done', 75, true]);
+});
