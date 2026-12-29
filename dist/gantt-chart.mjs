@@ -44,6 +44,12 @@ const fold = options.fold;
 const scaleButtons = [...root.querySelectorAll('.scale-buttons button')];
 const publication = options.publication ?? {};
 const goalSchedules = new Map();
+// Keep each checkpoint outside the collapsible task group, even on coincident dates.
+const goalMarks = new Map();
+if (milestone.manual) for (const mark of milestone.checkpoints ?? []) {
+  if (!goalMarks.has(mark.goalKey)) goalMarks.set(mark.goalKey, []);
+  goalMarks.get(mark.goalKey).push(mark);
+}
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
 const dependencyData = options.dependencyData ?? releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
@@ -187,7 +193,7 @@ function load() {
     unchecked.length ? `<button class="plain-action warn" data-panel="unchecked">重複未確認 ${unchecked.length}件</button>` : '',
   ].join('');
   for (const button of $('#alerts').querySelectorAll('button')) button.onclick = () => openDetails(button.dataset.panel, button);
-  const taskRow = (item, prerequisite) => {
+  const taskRow = (item, prerequisite, person) => {
     const prerequisiteLabel = prerequisite ? '<span class="gantt-prerequisite">条件外の前提</span>' : '';
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const point = item.durationDays === 0;
@@ -195,10 +201,21 @@ function load() {
     const phase = taskPhase(source(item.key));
     const unavailable = !milestone.manual && item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
     const row = options.countRows?.get(item.key);
-    const name = options.wide ? wideTask(item,taskOwnerLabel(taskOwner(source(item.key))),phase,
+    const issue = source(item.key);
+    const team = issue?.coOwners ?? [];
+    const main = taskOwner(issue);
+    const assigned = options.byOwner ? person : main;
+    const activity = options.byOwner ? milestone.staff.find(a=>a.owner===person) : null;
+    const active = activity?.recordedAt && activity.keys.includes(item.key);
+    const personText = options.byOwner
+      ? (active ? '現在' : assigned===null ? '未定' : assigned===main ? '主担当' : '共同')
+      : taskOwnerLabel(main) + (team.length ? ' ＋'+team.length : '');
+    const conflict = options.byOwner ? conflicts.get(item.key)?.some(w=>w.owner===person) : conflicts.has(item.key);
+    const role = active && (assigned===main ? '主担当' : '共同');
+    const name = options.wide ? wideTask(item,personText,phase,
       rowProgress(item.key).label,title(item.key),
-      [critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
-      { priority:row?.priority, selected:options.selection?.priority, waiting:waiting.has(item.key), conflict:conflicts.has(item.key), stage:testStage(source(item.key)) })
+      [role,critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
+      { priority:row?.priority, selected:options.selection?.priority, waiting:waiting.has(item.key), conflict, stage:testStage(source(item.key)) })
       : `<div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div>`;
     const meter = row?.progress != null ? '<span class="count-progress" style="--fill:'+row.progress+'%">'+
       row.progress+'%'+(row.inferred?' 換算':'')+'</span>' : '';
@@ -245,10 +262,24 @@ function load() {
     const label = (partial ? '一部 '+scheduled+'/'+remaining+'件 · ' : '') + (first === last && earliestStart.date === earliestFinish.date ? first : first+'–'+last);
     return `<div class="track"><span data-goal-bar="${escape(key)}" class="bar goal-bar${point ? ' point' : ''}${partial ? ' partial' : ''}" role="img"></span><span class="goal-period">${label}</span></div>`;
   }
+  function checkpointRows(key) {
+    return (goalMarks.get(key) ?? []).map(mark => {
+      const date = escape(mark.date.replaceAll('-', '/'));
+      const name = escape(mark.title);
+      const label = `<span>${name}</span><time>${date}</time>`;
+      const caption = options.editMilestones
+        ? `<button type="button" data-action="milestone" data-id="${escape(mark.id)}" aria-label="中間マイルストーンを編集　${name}　${date}">${label}</button>`
+        : `<span>${label}</span>`;
+      const pin = mark.inRange
+        ? `<span data-checkpoint-date="${escape(mark.date)}" aria-hidden="true">⚑</span>`
+        : '<span class="unavailable">表示範囲外</span>';
+      return `<div class="row checkpoint-row" title="中間マイルストーン　${name}　${date}"><div class="name">${caption}</div><div class="track">${pin}</div></div>`;
+    }).join('');
+  }
   function renderEntries(entries, depth, insideGoal = false) {
     return entries.map(entry => {
       if (entry.task) {
-        const row = taskRow(entry.task, entry.prerequisite);
+        const row = taskRow(entry.task, entry.prerequisite, entry.person);
         return plan && depth === 0 ? '<div class="gantt-plan-goal">'+row+planDetailsForRow(entry.key)+'</div>' : row;
       }
       const id = options.arrowId + '-group-' + groupIndex++;
@@ -270,11 +301,32 @@ function load() {
         goalSchedules.set(entry.key, range);
         row = `<div class="row gantt-goal-row">${heading}${scheduleTrack(entry.key,range)}</div>`;
       }
-      const content = `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${options.wide ? '' : parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
+      const content = `${row}${checkpointRows(entry.key)}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${options.wide ? '' : parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
       return plan && depth === 0 ? '<div class="gantt-plan-goal">'+content+'</div>' : content;
     }).join('');
   }
   $('#rows').innerHTML = renderEntries(options.groups, 0);
+  if (options.byOwner) {
+    const entries = new Map(options.groups.map(g=>[g.key,g]));
+    for (const toggle of chart.querySelectorAll('[data-parent]')) {
+      const activity = entries.get(toggle.dataset.parent)?.activity;
+      if (!activity) continue;
+      const label = document.createElement(options.editMilestones ? 'button' : 'span');
+      label.className = 'staff-state';
+      label.dataset.state = activity.state;
+      const inferred = !activity.recordedAt && ['working','waiting'].includes(activity.state);
+      label.textContent = activity.label + (inferred ? '（推定）' : '');
+      const context = options.editMilestones ? '稼働を記録' : '保存時の稼働';
+      label.title = activity.owner+'の'+context+' · '+label.textContent;
+      if (options.editMilestones) {
+        label.type = 'button';
+        label.dataset.action = 'activity';
+        label.dataset.owner = activity.owner;
+        label.setAttribute('aria-label',label.title);
+      }
+      toggle.after(label);
+    }
+  }
   for (const button of chart.querySelectorAll('.gantt-plan-relation button')) {
     button.onclick = () => openDetails(button.dataset.relation, button);
   }
@@ -301,6 +353,16 @@ function load() {
       button.dataset.panel = key;
       button.onclick = () => openDetails(key,button);
       toggle.before(button);
+      if (options.editMilestones && toggle.closest('.goal-heading')) {
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'add-checkpoint';
+        add.dataset.action = 'milestone';
+        add.dataset.id = key.slice('local:'.length);
+        add.textContent = '＋節目';
+        add.setAttribute('aria-label',title(key)+'に中間マイルストーンを登録');
+        toggle.after(add);
+      }
     }
     for (const bar of chart.querySelectorAll('[data-bar]')) {
       bar.onclick = () => bar.closest('.row').querySelector('[data-task]').click();
@@ -382,7 +444,8 @@ function showDetails(key) {
   dialog.classList.toggle('owner-summary',key.startsWith('owner:'));
   if (milestone.manual && key === 'release') {
     heading = milestone.title;
-    body = '<p>棒は割り当てたイテレーションの開始日から終了日までを示します。前提線は登録した作業の順序です。</p>';
+    body = '<p>棒は割り当てたイテレーションの開始日から終了日までを示します。前提線は登録した作業の順序です。</p>' +
+      (goalMarks.size ? '<p>⚑ は目標に登録した中間マイルストーンです。作業の期間や件数に含みません。</p>' : '');
   } else if (key.startsWith('owner:')) {
     const taskKey = key.slice(6);
     const issue = source(taskKey);
@@ -478,12 +541,20 @@ function showDetails(key) {
     if (milestone.manual && item) {
       const estimate = original.planning.estimatePoints.value;
       body = '<dl class="facts">'+fact('状態',escape(item.manualStatus))+fact('担当',owner)+
+        (original.coOwners?.length ? fact('共同担当',escape(original.coOwners.join('、'))) : '')+
         fact('イテレーション',escape(item.iterationTitle))+fact('開始日 ～ 期限',escape(item.period))+
         fact('見積',estimate == null ? '未入力' : estimate+'pt')+'</dl>'+taskDependencyDetails(key,original);
+      for (const warning of conflicts.get(key) ?? []) {
+        body += '<p class="warn">'+escape(warning.owner)+'の重複 '+escape(warning.start.date)+' ～ '+escape(warning.finish.date)+'　'+
+          warning.taskKeys.filter(other=>other!==key).map(taskLink).join(' ')+'</p>';
+      }
+      if (options.editMilestones) body += '<button type="button" class="manual-team">担当を編集</button>';
     } else if (plan?.closedWithoutSchedule.has(key)) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
       body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
       body += taskDependencyDetails(key, original);
+    } else if (milestone.manual && goalMarks.has(key) && !original?.children.keys.length) {
+      body = '<p>作業未登録</p>';
     } else if (milestone.manual && original?.children.keys.length) {
       const group = options.fullGroups.get(key);
       body = '<p>'+completionCount(goalSchedule(group))+'</p><ul>'+
@@ -524,6 +595,8 @@ function showDetails(key) {
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
       body += taskDependencyDetails(key, original);
     }
+    if (goalMarks.has(key)) body += '<h3>中間マイルストーン</h3><ul>'+goalMarks.get(key)
+      .map(mark=>'<li>'+escape(mark.date)+'　'+escape(mark.title)+'</li>').join('')+'</ul>';
     if (!milestone.manual) body += `<p><a href="${escape(key)}" target="_blank" rel="noopener noreferrer">GitHubで開く ↗</a></p>`;
   }
   const original = source(key);
@@ -532,6 +605,12 @@ function showDetails(key) {
   }
   $('#details-title').textContent = heading;
   $('#details-body').innerHTML = body;
+  const editTeam = $('#details-body').querySelector('.manual-team');
+  if (editTeam) editTeam.onclick = () => {
+    dialog.close();
+    restoreDetailsFocus();
+    options.editTeam(key.slice('local:'.length));
+  };
   const sourcePicker = dialog.querySelector('[data-source-project]');
   if (sourcePicker) sourcePicker.onchange = () => options.onSourceProject?.(key, sourcePicker.value);
   $('#details-body').scrollTop = 0;
@@ -643,6 +722,9 @@ function renderScale() {
   if (options.wide) {
     calendarWidth = dates.clientWidth;
     drawCalendar(dates, chart, axis, input.baseDate, publication.planned);
+  }
+  for (const flag of chart.querySelectorAll('[data-checkpoint-date]')) {
+    flag.style.left = percentage(+parseDate(flag.dataset.checkpointDate) + 43200000) + '%';
   }
   for (const bar of chart.querySelectorAll('[data-bar], [data-goal-bar]')) {
     const key = bar.dataset.goalBar ?? bar.dataset.bar;

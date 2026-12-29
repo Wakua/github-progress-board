@@ -457,7 +457,7 @@ test('Estimateが欠けた目標は未算出とし、入力後に計算する', 
 });
 test('不正なEstimateを記録せず、元の値を維持する', () => {
   const state = createSample();
-  for (const value of [0, -1, Infinity, NaN, '0.5']) assert.throws(() => setEstimate(state, 'move', value), /0より大きい/);
+  for (const value of [-1, -0.25, Infinity, NaN, '0.5', '0', false, undefined]) assert.throws(() => setEstimate(state, 'move', value), /0以上/);
   assert.equal(state.tasks.find(t => t.id === 'move').estimatePoints, 3);
   assert.equal(state.history.length, 0);
   state.tasks.find(t => t.id === 'move').estimatePoints = -1;
