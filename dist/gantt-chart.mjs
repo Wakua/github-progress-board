@@ -72,11 +72,13 @@ const taskLink = key => `<button class="plain-action" data-follow="${escape(key)
 const planningGapList = items => `<ul>${items.map(item => `<li>${taskLink(item.key)}<p>${item.reasons.map(reason => reason === 'owner-unknown' ? escape(taskOwnerLabel(taskOwner(source(item.key)))) : planningGapLabels[reason]).join('・')}</p></li>`).join('')}</ul>`;
 function shortName(key) {
   const issue = source(key);
+  if (milestone.manual) return title(key);
   if (!issue) return key.replace('https://github.com/','').replace('/issues/','#');
   return issue.external ? issue.title.split(' ')[0] : '#'+key.split('/').at(-1);
 }
 const diagnosticsById = new Map(result.diagnostics.map(issue => [issue.id, issue]));
 function scheduleGap(key) {
+  if (milestone.manual) return task(key)?.durationDisplay ?? '未割当';
   if (plan?.closedWithoutSchedule.has(key)) return 'リリース終了';
   const id = task(key)?.diagnosticIds[0];
   const why = diagnosticsById.get(id);
@@ -159,12 +161,16 @@ function loadReleaseSummary() {
   }
 }
 function rowProgress(key) {
+  if (milestone.manual) return {value:task(key)?.completion.value==='done' ? 100 : null, label:task(key)?.manualStatus};
   const row = options.countRows?.get(key);
   return row?.inferred ? { value:row.progress, label:row.progress+'%（'+row.status+' 換算）' }
     : progressDisplay(source(key).planning.workProgressPercent);
 }
 function load() {
-  if (plan) {
+  if (milestone.manual) {
+    $('#release-name').textContent = milestone.title;
+    $('#release-details').setAttribute('aria-label','手動計画の期間');
+  } else if (plan) {
     $('#release-name').textContent = milestone.title;
     $('.title-row').hidden = true;
     $('#due-legend').hidden = true;
@@ -187,7 +193,7 @@ function load() {
     const point = item.durationDays === 0;
     const warning = item.iterationOverflow ? '期間外' : '';
     const phase = taskPhase(source(item.key));
-    const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
+    const unavailable = !milestone.manual && item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
     const row = options.countRows?.get(item.key);
     const name = options.wide ? wideTask(item,taskOwnerLabel(taskOwner(source(item.key))),phase,
       rowProgress(item.key).label,title(item.key),
@@ -254,9 +260,9 @@ function load() {
         const progress = groupProgress(fullEntry);
         if (progress !== null) range.progress = progress;
       }
-      const counts = options.tasksByKey ? goalTaskCounts(fullEntry, options.tasksByKey) : null;
+      const counts = !milestone.manual && options.tasksByKey ? goalTaskCounts(fullEntry, options.tasksByKey) : null;
       const metrics = range ? completionCount(range, counts) : '';
-      const parentLink = goal && source(entry.key) && !source(entry.key).external
+      const parentLink = !milestone.manual && goal && source(entry.key) && !source(entry.key).external
         ? '<a class="goal-issue" href="'+escape(entry.key)+'" target="_blank" rel="noopener noreferrer" aria-label="子Issueの追加はGitHubで">'+(options.wide ? "↗" : "子Issueの追加はGitHubで ↗")+'</a>' : '';
       const heading = `<div class="parent-heading ${goal?'goal-heading':entry.key==='other-work'?'other-heading':''}" style="--level:${Math.min(depth,3)}"><button type="button" class="fold-button" data-parent="${escape(entry.key)}" id="${id}-toggle" aria-expanded="${expanded}" aria-controls="${id}" ${range ? `aria-describedby="${id}-metrics"` : ''}>${escape(entry.title ?? title(entry.key))}</button>${range ? `<span class="goal-metrics" id="${id}-metrics">${metrics}</span>` : ''}${options.wide ? parentLink : ''}${releaseNames(entry.key)}</div>`;
       let row = heading;
@@ -335,9 +341,9 @@ function load() {
   for (const tag of chart.querySelectorAll('.priority-tag')) tag.onclick = () => options.onPriority(tag.dataset.priority,tag.nextElementSibling.dataset.task);
   for (const button of chart.querySelectorAll('[data-task]')) button.onclick = event => {
     const key = button.dataset.task;
-    openDetails(event.target.closest('.wide-owner') ? 'owner:'+key : key, button);
+    openDetails(!milestone.manual && event.target.closest('.wide-owner') ? 'owner:'+key : key, button);
   };
-  if (options.wide) for (const button of chart.querySelectorAll('[data-task]')) {
+  if (options.wide && !milestone.manual) for (const button of chart.querySelectorAll('[data-task]')) {
     button.setAttribute('aria-keyshortcuts','Alt+Enter');
     button.onkeydown = event => {
       if (!event.altKey || event.key !== 'Enter') return;
@@ -361,7 +367,7 @@ function load() {
   }
   releaseToggle.onclick = () => { fold.collapsed = !fold.collapsed; displayRelease(); redraw(); };
   displayRelease();
-  if (options.wide) updateLines = arrangeWideGantt(root, options.selection, input.baseDate, options.theme, publication, drawDependencies, options.unfilteredGroups);
+  if (options.wide) updateLines = arrangeWideGantt(root, options.selection, input.baseDate, options.theme, publication, drawDependencies, options.unfilteredGroups, milestone.manual);
   if (options.wide) syncNameWidth = mountNameWidth(frame, options.selection, redraw);
   renderScale();
 }
@@ -374,7 +380,10 @@ function showDetails(key) {
   $('#back').hidden = history.length < 2;
   let heading, body;
   dialog.classList.toggle('owner-summary',key.startsWith('owner:'));
-  if (key.startsWith('owner:')) {
+  if (milestone.manual && key === 'release') {
+    heading = milestone.title;
+    body = '<p>棒は割り当てたイテレーションの開始日から終了日までを示します。前提線は登録した作業の順序です。</p>';
+  } else if (key.startsWith('owner:')) {
     const taskKey = key.slice(6);
     const issue = source(taskKey);
     const item = task(taskKey);
@@ -466,10 +475,19 @@ function showDetails(key) {
     const item = task(key), original = source(key);
     heading = title(key);
     const owner = escape(taskOwnerLabel(taskOwner(original)));
-    if (plan?.closedWithoutSchedule.has(key)) {
+    if (milestone.manual && item) {
+      const estimate = original.planning.estimatePoints.value;
+      body = '<dl class="facts">'+fact('状態',escape(item.manualStatus))+fact('担当',owner)+
+        fact('イテレーション',escape(item.iterationTitle))+fact('開始日 ～ 期限',escape(item.period))+
+        fact('見積',estimate == null ? '未入力' : estimate+'pt')+'</dl>'+taskDependencyDetails(key,original);
+    } else if (plan?.closedWithoutSchedule.has(key)) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
       body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
       body += taskDependencyDetails(key, original);
+    } else if (milestone.manual && original?.children.keys.length) {
+      const group = options.fullGroups.get(key);
+      body = '<p>'+completionCount(goalSchedule(group))+'</p><ul>'+
+        group.children.map(child=>'<li>'+taskLink(child.key)+'</li>').join('')+'</ul>';
     } else if (options.wide && goalSchedules.has(key)) {
       const group = options.fullGroups.get(key);
       const range = goalSchedules.get(key);
@@ -506,7 +524,7 @@ function showDetails(key) {
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
       body += taskDependencyDetails(key, original);
     }
-    body += `<p><a href="${escape(key)}" target="_blank" rel="noopener noreferrer">GitHubで開く ↗</a></p>`;
+    if (!milestone.manual) body += `<p><a href="${escape(key)}" target="_blank" rel="noopener noreferrer">GitHubで開く ↗</a></p>`;
   }
   const original = source(key);
   if (original?.projects.length && (original.external || !original.projects.some(p => p.id === input.selectedProjectId) || original.projects.length > 1)) {
@@ -646,7 +664,7 @@ function renderScale() {
     if (range?.progress != null) bar.style.setProperty('--progress',range.progress+'%');
     if (progress?.value != null) bar.style.setProperty('--progress',progress.value+'%');
     const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';
-    const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}${progress ? "、進捗"+progress.label : ""}`;
+    const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}${progress ? (milestone.manual ? "、" : "、進捗")+progress.label : ""}`;
     bar.setAttribute('aria-label', description); bar.title = description;
   }
   for (const button of scaleButtons) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));
