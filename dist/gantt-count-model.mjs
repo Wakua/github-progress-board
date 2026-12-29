@@ -44,7 +44,8 @@ function countRow(key, task, planning, rates) {
 }
 
 function totals(total, done) {
-  return { total, done, percent: total ? Math.round(done * 100 / total) : null };
+  const percent = total ? Math.min(done === total ? 100 : 99, Math.round(done * 100 / total)) : null;
+  return { total, done, percent };
 }
 
 function summarize(rows, priority) {
