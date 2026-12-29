@@ -359,3 +359,13 @@ test('閉じたマイルストーンのJSONに着手候補と将来日程を含�
   assert.deepEqual(summary.missingInformation, { schedule: [], workload: [], start: [] });
   await assert.rejects(ganttSummary([], { run: async () => assert.fail('取得しない') }), /使い方: node scripts\/gantt-summary.mjs/);
 });
+
+test('Statusの英字の大小が違っても作業中と開始日待ちを区別する', async () => {
+  const data = fixture([
+    { number: 1, milestone: true, fields: { status: 'In progress' } },
+    { number: 2, milestone: true, fields: { status: 'TODO', start: '2026-10-12' } },
+  ]);
+  const output = await main(args, { run: fakeRun(data), now: () => now });
+  assert.match(output, /## 作業中 1件\n- #1 /);
+  assert.match(output, /## 待っている 1件\n- #2 .*開始日: 2026-10-12/);
+});
