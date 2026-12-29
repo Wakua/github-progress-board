@@ -543,19 +543,23 @@ for (const layout of layouts) {
 }
 
 test('計画がないときは最初の1件を作成し、再読込後に開ける', async t => {
-  const { editor: page, other, errors } = await setup(t, { id: 'entry-empty', empty: true }, layouts[0]);
+  const { editor: page, errors } = await setup(t, { id: 'entry-empty', empty: true }, layouts[0]);
   await page.locator('.empty #new:focus').waitFor();
   assert.equal(await page.getByRole('button', { name: /計画を作る/ }).count(), 1);
   const id = await saveNamedDraft(page, '初回の計画');
   await reloadSelectedPlan(page, { id, name: '初回の計画' });
   // 別タブでは計画を選んでいないので、一覧の先頭からキーボードで開ける。
-  await other.reload();
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(5000);
+  other.on('pageerror', error => errors.push('new tab: ' + error.message));
+  await other.goto(page.url());
   const row = other.locator('#plan-' + id + ':focus');
   await row.waitFor();
   assert.doesNotMatch(await row.innerText(), /未実施|×/);
   await other.keyboard.press('Enter');
   await other.locator('#plan-title:focus').waitFor();
   assert.equal(await other.locator('#plan-title').innerText(), '初回の計画');
+  await assertNarrowListClosed(other);
   assert.deepEqual(errors, []);
 });
 
@@ -1089,14 +1093,22 @@ async function reloadSelectedPlan(page, { id, name }) {
   await page.locator('#plan-title:focus').waitFor();
   assert.equal(await page.locator('#plan-title').innerText(), name);
   assert.equal(await page.locator('.panel-head:has(#plan-title) small').innerText(), id);
+  await assertNarrowListClosed(page);
+}
+
+async function assertNarrowListClosed(page) {
+  if (page.viewportSize().width > 800) return;
+  assert.equal(await page.locator('#toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('#plans').isVisible(), false);
 }
 
 async function assertPlanVersion(page, id, label) {
   const header = page.locator('.panel-head:has(#plan-title)');
   assert.equal(await header.locator('small').innerText(), id);
   const version = page.locator('.panel > .entry-version');
-  await version.waitFor();
-  assert.equal(await version.innerText(), '確認する版　' + label);
+  const expected = '確認する版　' + label;
+  await version.filter({ hasText: expected }).waitFor();
+  assert.equal(await version.innerText(), expected);
 }
 
 async function showPlanList(page) {
@@ -1113,6 +1125,7 @@ async function selectPlan(page, id) {
   await showPlanList(page);
   await page.locator('#plan-' + id).click();
   await page.locator('#plan-title').waitFor();
+  await assertNarrowListClosed(page);
 }
 
 async function editVersion(page, id, version) {
