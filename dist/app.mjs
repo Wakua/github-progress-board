@@ -45,7 +45,8 @@ function writeView(change) {
 }
 const attentionReasonFilters = new Map();
 const attentionMe = new Map(Object.entries(readView().attentionMe || {}).filter(([, value]) => typeof value === 'string'));
-let viewTab = ['iterations', 'attention', 'release'].includes(readView().tab) ? readView().tab : 'my-work';
+let viewTab = ['gantt','my-work','iterations','attention','release'].includes(readView().tab) ? readView().tab : null;
+let entryProject;
 // 担当者の絞り込みは { all: true } か { owner: 担当者名 | null（未担当） }。担当者名と「全員」が衝突しないように種類で分ける。
 const validOwnerFilter = value => value && typeof value === 'object' && (value.all === true || typeof value.owner === 'string' || value.owner === null);
 const githubDisclosures = new Map();
@@ -364,7 +365,15 @@ const releaseGantt = createReleaseGantt($('#release-panel'));
 function renderViewTabs(project) {
   const config = getStatusGanttConfig();
   const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
+  const open = githubPlan(project.githubSnapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
+  const available = !cloudMode && open.length>0;
   $('#tab-release').hidden = !hasRelease;
+  $('#tab-gantt').hidden = !available;
+  if ((entryProject !== undefined && entryProject !== project.id) || !viewTab) {
+    viewTab = config ? 'release' : available ? 'gantt' : 'my-work';
+  }
+  entryProject = project.id;
+  if (viewTab==='gantt' && !available) viewTab=hasRelease?'release':'my-work';
   if (!hasRelease && viewTab === 'release') viewTab = 'my-work';
   for (const tab of document.querySelectorAll('.view-tab')) {
     const selected = tab.dataset.view === viewTab;
@@ -373,9 +382,11 @@ function renderViewTabs(project) {
   $('#my-work-panel').hidden = viewTab !== 'my-work';
   $('#iterations-panel').hidden = viewTab !== 'iterations';
   $('#attention-panel').hidden = viewTab !== 'attention';
-  $('#release-panel').hidden = viewTab !== 'release';
-  releaseGantt.update(project.githubSnapshot, project.id, viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
-    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)});
+  const direct = viewTab === 'gantt';
+  $('#release-panel').hidden = !direct && viewTab !== 'release';
+  $('#release-panel').setAttribute('aria-labelledby',direct ? 'tab-gantt' : 'tab-release');
+  releaseGantt.update(project.githubSnapshot, project.id, direct || viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct);
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);
@@ -420,6 +431,8 @@ function render() {
   $('#open-overview').hidden = !project;
   document.title = `今日の進捗 — ${project?.name || 'プロジェクト一覧'}`;
   if (!project) {
+    entryProject=null;
+    releaseGantt.update(null,null,false);
     $('#project-name').textContent = 'プロジェクト一覧';
     $('#projects-overview').innerHTML = workspace.projects.length ? `${workspace.projects.some(project => project.githubSnapshot) ? '<p class="snapshot-note">次の作業・要対応・確認待ちは手動の目標・作業から、承認待ちのPRはGitHub snapshotから表示します。</p>' : ''}<div class="project-grid">${workspace.projects.map(project => {
       const summary = projectSummary(project);
@@ -1337,7 +1350,7 @@ function refreshViewDate() {
   const next = todayInTokyo();
   if (next === viewDate) return;
   viewDate = next;
-  if (state && (viewTab === 'release' || viewTab === 'my-work')) render();
+  if (state && (viewTab === 'release' || viewTab === 'gantt' || viewTab === 'my-work')) render();
 }
 setInterval(refreshViewDate, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshViewDate(); });
