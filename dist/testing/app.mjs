@@ -8,6 +8,7 @@ const requirement = params.get('requirement');
 if (requirement) {
   const link = document.querySelector('nav a[href="/testing/coverage.html"]');
   link.href = '/testing/coverage.html?requirement=' + encodeURIComponent(requirement) + '#cases';
+  link.removeAttribute('aria-label');
   link.textContent = '点検していた要求に戻る';
 }
 if (params.get('new') === '1') {

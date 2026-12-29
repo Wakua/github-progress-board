@@ -412,7 +412,9 @@ test('新規ケースの入口は一度だけ採番し、取込履歴はJSが使
   assert.equal(ids, 1);
   assert.equal(new URL(page.url()).searchParams.get('new'), null);
   await page.reload();
-  await page.getByRole('link', { name:'点検していた要求に戻る',exact:true }).waitFor();
+  const back = page.getByRole('link', { name:'点検していた要求に戻る',exact:true });
+  await back.waitFor();
+  assert.equal(await back.innerText(), '点検していた要求に戻る');
   assert.equal(await page.locator('input[name=id]').filter({visible:true}).count(), 0);
   assert.equal(ids, 1);
   assert.equal((await read('cases')).cases.length, 3);
@@ -678,8 +680,18 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   assert.deepEqual(writes, []);
   assert.deepEqual(await readPlans(), before);
 
-  await page.goto(plansHome);
-  await page.locator('#plan-' + fixture.legacy.id).click();
+  let lastPlan = fixture.earlier;
+  const switchPlan = async plan => {
+    await page.goto(plansHome);
+    await page.locator('#plan-title:focus').waitFor();
+    assert.equal(await page.locator('#plan-title').innerText(), lastPlan.name);
+    await button(page, '一覧を開く').click();
+    await page.locator('#plan-' + plan.id).click();
+    await page.locator('#plan-title:focus').waitFor();
+    assert.equal(await page.locator('#plan-title').innerText(), plan.name);
+    lastPlan = plan;
+  };
+  await switchPlan(fixture.legacy);
   await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
   await text(modal, '記録時の本文不明').waitFor();
   assert.equal(await modal.locator('.record-body').count(), 0);
@@ -713,8 +725,7 @@ test('通常の結果から選んだ要求と組に進み、旧本文と本文�
   assert.equal(response.ok(), true);
   await button(modal, '閉じる').click();
   const showEarlier = async () => {
-    await page.goto(plansHome);
-    await page.locator('#plan-' + fixture.earlier.id).click();
+    await switchPlan(fixture.earlier);
     await page.getByRole('button', { name: /不合格.*記録を見る/ }).click();
   };
   const linksToFirst = related.filter({ hasText: 'R-01' });
