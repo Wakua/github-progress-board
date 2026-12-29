@@ -1,3 +1,4 @@
+import { mountNameWidth } from './gantt-name-width.mjs';
 import { publicationLabel, drawCalendar } from './gantt-calendar.mjs';
 import { arrangeWideGantt, wideTask } from './gantt-wide.mjs';
 import { axisFor, calendarPosition, positionText, diagnosticText, diagnosticReason, parseDate, monthDay, addDays } from './gantt-axis.mjs';
@@ -32,7 +33,7 @@ export function mountGanttChart(root, input, result, milestone, options = {}) {
 const $ = selector => root.querySelector(selector.startsWith('#') ? '[data-gantt="'+selector.slice(1)+'"]' : selector);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]);
 const fact = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
-let updateLines, calendarWidth;
+let updateLines, calendarWidth, syncNameWidth;
 let selectedScale = options.scale, scale, fittedWidth, fittedFontSize, opener, history = [];
 const overlaps = result.overlaps.filter(item => item.taskKeys.some(key => milestone.taskKeys.includes(key)));
 const unchecked = result.overlapUnchecked.filter(item => milestone.taskKeys.includes(item.key));
@@ -361,6 +362,7 @@ function load() {
   releaseToggle.onclick = () => { fold.collapsed = !fold.collapsed; displayRelease(); redraw(); };
   displayRelease();
   if (options.wide) updateLines = arrangeWideGantt(root, options.selection, input.baseDate, options.theme, publication, drawDependencies, options.unfilteredGroups);
+  if (options.wide) syncNameWidth = mountNameWidth(frame, options.selection, redraw);
   renderScale();
 }
 function openDetails(key, button) {
@@ -577,6 +579,7 @@ function renderScale() {
   const fitToDeadline = Boolean(milestone.dueDate || plan) && (!selectedScale || selectedScale === 'month');
   chart.toggleAttribute('data-fit', fitToDeadline);
   frame.toggleAttribute('data-fit', fitToDeadline);
+  syncNameWidth?.();
   if (fitToDeadline) frame.style.removeProperty('--axis-width');
   const width = fitToDeadline ? dates.clientWidth : null;
   if (width === 0) return;
@@ -659,6 +662,7 @@ function renderScale() {
   drawDependencies();
 }
 function redraw() {
+  syncNameWidth?.();
   if ((options.wide && calendarWidth !== dates.clientWidth) || (chart.hasAttribute('data-fit') &&
     (dates.clientWidth !== fittedWidth || parseFloat(getComputedStyle(dates).fontSize) !== fittedFontSize))) renderScale();
   else drawDependencies();
