@@ -1,3 +1,4 @@
+import { availability, assignmentWarnings, activityNames } from './manual-availability.mjs';
 import { orderedTasks, statusLabel, taskOwner, taskTiming } from './engine.mjs';
 
 export const manualKey = 'manual';
@@ -21,7 +22,7 @@ export function manualGanttModel(data, baseDate) {
     const parent = row.parentId ?? row.goalId;
     const completion = read(row.status === 'done' ? 'done' : 'not-done');
     issues.push({
-      key, title:row.title, parent:read(parent ? keyOf(parent) : null),
+      key, title:row.title, coOwners:row.coOwners ?? [], parent:read(parent ? keyOf(parent) : null),
       children:links(children.get(row.id) ?? []), blockedBy:links((row.deps ?? []).map(keyOf)),
       completion, projects:[],
       planning:{owner:read(taskOwner(row)), estimatePoints:read(row.estimatePoints ?? null),
@@ -48,13 +49,23 @@ export function manualGanttModel(data, baseDate) {
     id, goalKey:keyOf(goalId), title, date,
     inRange:inRange(date),
   })).sort((a,b)=>a.date.localeCompare(b.date));
+  const staff = availability(data,baseDate).map(({owner,state,taskIds,recordedAt})=>({
+    owner, state, label:activityNames[state], keys:taskIds.map(keyOf), recordedAt,
+  }));
+  const warnings = assignmentWarnings(data);
+  const undated = new Set(warnings.filter(w=>w.reason==='undated').map(w=>w.taskIds[0]));
+  const overlapUnchecked = [...undated].map(id=>({key:keyOf(id),reasons:['schedule-unknown']}));
+  const overlaps = warnings.filter(w=>w.reason==='overlap').map(w=>({
+    owner:w.owner, taskKeys:w.taskIds.map(keyOf), start:{date:w.start,boundary:'start',fraction:0},
+    finish:{date:w.end,boundary:'end',fraction:1},
+  }));
   const taskKeys = tasks.map(t=>t.key);
-  const milestone = {key:manualKey, title:'手動計画', manual:true, checkpoints, taskKeys,
+  const milestone = {key:manualKey, title:'手動計画', manual:true, checkpoints, staff, taskKeys,
     targetTaskKeys:taskKeys, diagnosticIds:[], criticalTaskKeys:[]};
   return {
     milestone,
     input:{baseDate, issues, milestones:[{key:manualKey, title:milestone.title, tasks:links(taskKeys)}]},
     result:{tasks, calculationStartDate:baseDate, edges:[], relations:[], diagnostics:[],
-      cycles:[], overlaps:[], overlapUnchecked:[]},
+      cycles:[], overlaps, overlapUnchecked},
   };
 }

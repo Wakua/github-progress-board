@@ -122,7 +122,7 @@ export function arrangeWideGantt(root, selection, baseDate, theme, publication, 
   }
   const total = countTasks(groups);
   root.style.setProperty('--table-lines', Math.max(1,rows.querySelectorAll('.row').length));
-  const overview = ()=>'作業 '+rows.querySelectorAll('.task-button:not([hidden] *)').length+' / '+total+'件';
+  const overview = ()=>'作業 '+new Set([...rows.querySelectorAll('.task-button:not([hidden] *)')].map(b=>b.dataset.task)).size+' / '+total+'件';
   let hover = null;
   let highlighted = null;
   function highlight() {

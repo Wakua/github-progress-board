@@ -423,7 +423,7 @@ export function myWork(state, owner, today = todayInTokyo()) {
     .map(([id, title]) => ({ id, title, tasks: [] }));
   const byId = new Map(sections.map(section => [section.id, section]));
   for (const task of orderedTasks(state)) {
-    if (owner !== undefined && taskOwner(task) !== owner) continue;
+    if (owner !== undefined && taskOwner(task) !== owner && !task.coOwners?.includes(owner)) continue;
     const category = workCategory(state, task, today);
     if (!category) continue;
     const id = category.group !== 'ready' ? category.group : current && task.iterationId === current.id ? 'ready-now' : 'ready-later';

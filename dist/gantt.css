@@ -765,3 +765,16 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
 .gantt-wide .checkpoint-row [data-checkpoint-date]{
   position:absolute;top:50%;transform:translate(-50%,-50%);font-size:16px;line-height:1;color:var(--accent);z-index:1
 }
+
+.gantt-wide button.staff-state::after{content:' ▾'}
+.gantt-wide .goal-heading .staff-state{white-space:nowrap}
+.gantt-wide .goal-heading:has(.staff-state) .fold-button{flex:auto;min-width:0}
+.gantt-wide .goal-heading:has(.staff-state) .goal-metrics{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.gantt-wide .goal-heading .staff-state{flex:none;min-height:0;height:18px;line-height:16px;border:1px solid currentColor;border-radius:5px;padding:0 6px;font-size:11px;color:var(--muted);background:var(--soft)}
+.gantt-wide .staff-state[data-state=working]{color:#165ab0;background:#e3f0ff}
+.gantt-wide .staff-state[data-state=free]{color:#096349;background:#dcf6ed}
+.gantt-wide .staff-state[data-state=waiting]{color:#834508;background:#fff0cc}
+.gantt-wide button.staff-state:hover{text-decoration:underline}
+#drawer-body .assignment-warning:not([hidden]){white-space:pre-line;border-left:3px solid #d78a24;padding:5px 9px;margin-block:8px;font-size:13px}
+#drawer-body #task-co-owners{min-height:52px}
+.gantt-wide .staff-toggle[aria-pressed=true]{background:#0c625f;color:#fff}
