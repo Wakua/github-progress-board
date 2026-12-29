@@ -34,6 +34,7 @@ try {
   page.on('request',r=>{if(!['GET','HEAD'].includes(r.method()))writes.push(r.method());});
   const before=await snapshot();
   await page.goto(origin+'/bugs/');
+  await page.getByRole('button',{name:'公開判断',exact:true}).click();
   await button.click({trial:true});
   await shot('01-list');
   const rows=page.locator('.release-unit');

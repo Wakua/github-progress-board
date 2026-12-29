@@ -55,6 +55,7 @@ try {
     assert.ok(extra.every(x=>x<=1),JSON.stringify(extra));
   };
   await page.goto(origin+'/bugs/');
+  await page.getByRole('button',{name:'公開判断',exact:true}).click();
   await publish.waitFor();
   await checkWidth();
   const summary = page.locator('.deadline-summary');

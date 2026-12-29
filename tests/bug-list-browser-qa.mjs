@@ -89,6 +89,9 @@ export async function checkBugList({browser,artifacts,checks,errors}) {
       await rows(expected);
     }
     await page.goto(base+'/bugs/');await rows(all);
+    const more=page.locator('#more');
+    assert.equal(await more.getAttribute('aria-expanded'),'false');
+    await more.click();
     for(const fixture of fixtures) {
       const item=row(fixture.title);
       assert.equal(await item.locator('.report-number').textContent(),'#'+fixture.number);
@@ -142,7 +145,7 @@ export async function checkBugList({browser,artifacts,checks,errors}) {
     const failure=async route=>route.fulfill({status:503,json:{error:'QA: 本文を検索できませんでした。'}});
     await page.route('**/api/bugs/reports/search',failure);
     await search('再読込',[title[0],title[6]]);
-    assert.equal(await page.locator('#notice.error').textContent(),'QA: 本文を検索できませんでした。');
+    assert.equal(await page.locator('#notice.error').textContent(),'検索結果を読み込めませんでした。QA: 本文を検索できませんでした。');
     assert.equal(await page.locator('#notice').isVisible(),true);
     assert.equal(await group('main').locator('input:checked').count(),1);
     assert.equal(await group('sub').locator('input:checked').count(),1);
@@ -159,10 +162,19 @@ export async function checkBugList({browser,artifacts,checks,errors}) {
     await search('再読込',[title[0],title[6]]);
     const refreshed=page.waitForResponse(res=>new URL(res.url()).pathname==='/api/bugs/reports/search'&&res.request().postDataJSON().query==='再読込');
     await page.getByRole('button',{name:'更新',exact:true}).click();await refreshed;await rows([title[0],title[6]]);
-    await page.reload();await rows(all);assert.equal(await page.locator('#filter-groups input:checked').count(),0);
-    checks.push('更新時は同じ語を検索し直し、再読み込みでは検索とカテゴリ条件を初期化する');
+    await more.click();
+    assert.match(await more.innerText(),/検索条件.*2/);
+    await page.getByRole('button',{name:'公開判断',exact:true}).click();
+    await page.getByRole('button',{name:'報告一覧',exact:true}).click();
+    await rows([title[0],title[6]]);
+    assert.equal(await page.locator('#search').inputValue(),'再読込');
+    await page.reload();await rows([title[0],title[6]]);
+    assert.equal(await page.locator('#search').inputValue(),'再読込');
+    assert.equal(await page.locator('#filter-groups input:checked').count(),2);
+    await more.click();
+    await clear('sub');await clear('main');await search('',all);
+    checks.push('更新、公開判断との往復、再読み込みで検索語とカテゴリを保ち、解除すると全件に戻る');
 
-    await page.goto(base+'/bugs/');await rows(all);
     await page.setViewportSize({width:390,height:844});
     await choose('main','label:1');await choose('sub','label:2');await search('qa-csv',[title[0]]);
     await capture('12-mobile-filtered-list');await row(title[0]).click();

@@ -68,6 +68,12 @@ try {
   });
   page.setDefaultTimeout(5000);
   await page.goto(origin+'/bugs/');
+  const decision=page.getByRole('button',{name:'公開判断',exact:true});
+  const inbox=page.getByRole('button',{name:'報告一覧',exact:true});
+  await page.locator('#reports .report-row').first().waitFor();
+  assert.equal(await page.locator('#release-readiness').isVisible(),false);
+  await decision.click();
+  assert.equal(await page.locator('#inbox').isVisible(),false);
   const select=page.locator('.release-heading select');
   await select.selectOption({index:1});
   await page.locator('.release-unit').last().filter({hasText:'TC-120'}).waitFor({state:'attached'});
@@ -81,8 +87,11 @@ try {
   const last=region.locator('.release-unit').last();
   await last.getByRole('link').focus();
   assert.ok(await last.evaluate(el=>el.getBoundingClientRect().top<innerHeight));
-  await page.getByRole('button',{name:'報告一覧へ ↓'}).press('Enter');
-  assert.equal(await page.evaluate(()=>document.activeElement.id),'list-heading');
+  await inbox.press('Enter');
+  assert.equal(await inbox.getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('#list-heading').isVisible(),true);
+  await decision.press('Enter');
+  assert.ok(await last.evaluate(el=>el.getBoundingClientRect().top<innerHeight));
   await page.getByRole('button',{name:'担当別の余力 ↓'}).click();
   assert.ok(await page.locator('.schedule-heading').evaluate(el=>el.getBoundingClientRect().top<innerHeight));
 
@@ -164,7 +173,8 @@ try {
   assert.equal(await page.locator('.deadline-summary,.deadline-note').count(),0);
   assert.match(await page.locator('.schedule-heading').textContent(),/日程保留/);
   assert.ok(await firstButton.evaluate(el=>el.isConnected));
-  for(const button of [ranks.first(),ranks.last()]){
+  for(const [tab,button] of [[decision,ranks.first()],[inbox,ranks.last()]]){
+    await tab.click();
     assert.match(await button.getAttribute('aria-label'),/ランク A/);
     await button.click();
     await page.locator('.rank-dialog li').first().waitFor();
@@ -174,6 +184,7 @@ try {
     await page.locator('.rank-dialog').waitFor({state:'detached'});
   }
 
+  await decision.click();
   planScope(store.db,1,{...first,candidateBuild:'rc2'});
   await page.reload();
   await page.getByText(/計画を選び直してください/).waitFor();

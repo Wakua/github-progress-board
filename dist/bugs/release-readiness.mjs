@@ -111,23 +111,17 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   score.setAttribute('role','status');
   const content=node('div');
   content.id='remaining-units';
-  const toggle=node('button','閉じる','quiet');
+  const toggle=node('button','内訳を閉じる','quiet');
   toggle.setAttribute('aria-controls',content.id);
   toggle.ariaExpanded='true';
   toggle.onclick=()=>{
     content.hidden=!content.hidden;
-    toggle.textContent=content.hidden?'内訳を表示':'閉じる';
+    toggle.textContent=content.hidden?'内訳を表示':'内訳を閉じる';
     toggle.ariaExpanded=String(!content.hidden);
-  };
-  const jump=node('button','報告一覧へ ↓','quiet');
-  jump.onclick=()=>{
-    const list=document.querySelector('#list-heading');
-    list.focus({preventScroll:true});
-    list.scrollIntoView({block:'start'});
   };
   heading.append(node('h2','公開までの確認'),target,retry);
   const tools=node('div',null,'release-tools');
-  tools.append(jump,toggle);
+  tools.append(toggle);
   const totals=node('div',null,'release-totals');
   const publish=node('div',null,'release-publish');
   const forecast=node('div',null,'release-forecast');
@@ -245,7 +239,6 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
     content.replaceChildren();
     totals.replaceChildren(score);
     toggle.hidden=!work;
-    jump.hidden=!work;
     if(!work){score.textContent='必須の組は未指定です';return;}
     const {rows,summary,partial}=work;
     publish.replaceChildren(node('span','公開予定'),node('b','取得中…'));
@@ -309,7 +302,7 @@ export function mountReadiness(root,{openReport,getReports,refreshReports,rankCo
   }
   function pending() {
     rememberView();
-    loaded=null;toggle.hidden=jump.hidden=true;reportButtons.clear();content.replaceChildren();
+    loaded=null;toggle.hidden=true;reportButtons.clear();content.replaceChildren();
     totals.replaceChildren(score);
     score.textContent='確認中…';
   }

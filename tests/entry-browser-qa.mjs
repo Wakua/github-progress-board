@@ -89,7 +89,7 @@ try {
     await click('[data-status=received]');
     await click('.report-row');
     await find('#detail.mobile-open').waitFor();
-    await click('[data-status=received]');
+    await click('#detail .back');
     await click('#test-management-link');
     assert.equal(await find('#plan-title').innerText(),plan.name);
     await click('#progress-link');

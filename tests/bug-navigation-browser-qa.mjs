@@ -27,6 +27,7 @@ try {
     await page.goto(fixture.origin+'/bugs/');await page.locator('.report-row').first().waitFor();
     const searched=page.waitForResponse(response=>response.request().method()==='POST'&&new URL(response.url()).pathname==='/api/bugs/reports/search');
     await page.locator('#search').fill('架空');await(await searched).finished();
+    if(await page.locator('#filter-groups[hidden]').count())await page.locator('#more').click();
     await page.locator('[data-filter=status] summary').click();
     await page.getByRole('checkbox',{name:'確認完了を除く',exact:true}).check();
     await page.getByRole('checkbox',{name:'確認完了を除く',exact:true}).press('Escape');
@@ -108,6 +109,7 @@ try {
     await page.unroute('**/api/bugs/reports/*');
     checks.push('詳細の再読込中に戻ると、遅い応答が来ても一覧とURLを維持');
     await page.goto(fixture.origin+'/bugs/');await page.locator('.report-row').first().waitFor();
+    if(await page.locator('#filter-groups[hidden]').count())await page.locator('#more').click();
     await page.locator('[data-filter=status] summary').click();
     await page.locator('[data-filter=status] input[value=working]').check();
     await page.locator('[data-filter=status] input[value=working]').press('Escape');
@@ -161,6 +163,8 @@ try {
     await page.setViewportSize({width:390,height:844});
     await page.goto(fixture.origin+'/bugs/');
     await page.locator('#view-list').click();
+    // 上の試験で選んだ「対応中」を外し、受付済みの報告を開く。
+    await page.locator('#shortcuts [data-status=""]').click();
     const row=page.locator('.report-row').filter({hasText:'#102'});
     await row.scrollIntoViewIfNeeded();await row.focus();
     const start=await location();assert.ok(start.y>0);

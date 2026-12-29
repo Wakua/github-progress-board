@@ -139,6 +139,7 @@ function renderList() {
     else button.removeAttribute('aria-current');
   }
   if (quickFilters.length) $('#list-heading').textContent=filters.status.length===1 ? (statusNames[filters.status[0]]??'報告一覧') : '報告一覧';
+  if (quickFilters.length) updateFilterButton();
   const visible=reports.filter(report=>matchesFilters(report,filters));
   $('#report-count').textContent=visible.length+' / '+reports.length+'件';
   if(reports.length&&!visible.length){box.append(element('p','条件に一致する報告はありません。','empty'));return;}
@@ -200,6 +201,7 @@ function closeReport() {
   clearConfirmationNotice();
   reportRequest++;
   $('#detail').classList.remove('mobile-open');
+  if (quickFilters.length) $('.list-head').append($('#refresh'));
   const url=new URL(location.href);url.searchParams.delete('report');history.replaceState(history.state,'',url);
   const board=$('.board');if(board)board.scrollLeft=listPosition.boardX;
   // 詳細の更新で条件に合わなくなった報告には戻れないため、一覧の見出しを次の操作の起点にする。
@@ -208,6 +210,11 @@ function closeReport() {
     const target=readiness.returnTo(origin);
     target.focus({preventScroll:true});
     target.scrollIntoView({block:'nearest'});
+    return;
+  }
+  if (showingRelease) {
+    $('.entry-sub [aria-controls="release-readiness"]').focus({preventScroll:true});
+    globalThis.scrollTo?.(listPosition.x,listPosition.y);
     return;
   }
   const active=$('#reports').querySelector('.active'),target=active??$('#list-heading');
@@ -281,7 +288,8 @@ function renderDetail(report,move,summaryOnly=false) {
   detailReport=summaryOnly?null:report;
   const id=report.id;
   const detail=$('#detail'); detail.replaceChildren(); if(move) detail.classList.add('mobile-open');
-  const back=element('button','← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
+  if (move && quickFilters.length) $('#workspace>.heading .actions').append($('#refresh'));
+  const back=element('button',showingRelease?'← 公開判断へ':'← 報告一覧へ','quiet back');back.type='button';back.onclick=closeReport;
   const totals=element('h3');
   const state=element('span',statusNames[report.status],'status workflow-'+report.status);
   state.tabIndex=-1;
@@ -972,6 +980,47 @@ document.ondragover=document.ondrop=event=>{
 };
 // 領域を離れる時は編集中の報告や未送信の添付を確認する。入力値は保存しない。
 let returnList=null, quickFilters=[];
+let showingRelease=false;
+function updateFilterButton() {
+  const count=Object.entries(filterPanel.snapshot()).filter(([key,values])=>
+    values.length && !(key==='status' && values.length===1 && ['checking','received'].includes(values[0]))).length;
+  const hidden=$('#filter-groups').hidden;
+  const more=$('#more');
+  more.setAttribute('aria-expanded',String(!hidden));
+  more.textContent='検索条件'+(count?' ('+count+')':'')+(hidden?' ▾':' ▴');
+}
+
+function connectViews() {
+  const inbox=$('#inbox'), release=$('#release-readiness');
+  const listTab=$('.entry-sub [aria-controls="inbox"]');
+  const releaseTab=$('.entry-sub [aria-controls="release-readiness"]');
+  const positions={inbox:0,release:0};
+  function switchPanel(next) {
+    if ($('#detail').classList.contains('mobile-open')) closeReport();
+    if (showingRelease===next) return;
+    // 切替前に開いた報告の遅い応答で、移動先を覆わない。
+    reportRequest++;
+    positions[showingRelease?'release':'inbox']=scrollY;
+    showingRelease=next;
+    inbox.hidden=next;
+    release.hidden=!next;
+    (next?listTab:releaseTab).removeAttribute('aria-current');
+    (next?releaseTab:listTab).setAttribute('aria-current','page');
+    history.replaceState({...history.state,releaseView:next},'');
+    scrollTo(0,positions[next?'release':'inbox']);
+  }
+  listTab.onclick=()=>switchPanel(false);
+  releaseTab.onclick=()=>switchPanel(true);
+  listTab.disabled=releaseTab.disabled=false;
+  if (history.state?.releaseView) switchPanel(true);
+  $('.list-head').append($('#refresh'));
+  $('#more').onclick=()=>{
+    const groups=$('#filter-groups');
+    groups.hidden=!groups.hidden;
+    updateFilterButton();
+  };
+}
+
 function connectEntry() {
   returnList=deepLink ? null : recall('reports');
 const initialValues=new WeakMap();
@@ -997,13 +1046,13 @@ window.addEventListener('pagehide',()=>{
     x:$('.board')?.scrollLeft,
   });
 });
-quickFilters=document.querySelectorAll('.entry-sub [data-status]');
+connectViews();
+quickFilters=document.querySelectorAll('#shortcuts [data-status]');
 for (const button of quickFilters) {
   button.onclick=()=>{
     if (!actor) return;
     if ($('#detail').classList.contains('mobile-open')) closeReport();
-    filterPanel.restore({status:[button.dataset.status]});
-    $('#search').value='';
+    filterPanel.restore({...filterPanel.snapshot(),status:button.dataset.status?[button.dataset.status]:[]});
     renderFilters();
     void search();
   };

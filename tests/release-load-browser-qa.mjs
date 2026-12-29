@@ -33,6 +33,7 @@ try {
     await page.screenshot({path:path.join(process.env.QA_ARTIFACT_DIR,name+'.png')});
   };
   await page.goto(origin+'/bugs/');
+  await page.getByRole('button',{name:'公開判断',exact:true}).click();
   await button.click({trial:true});
   await shot('01-list');
   await button.click();

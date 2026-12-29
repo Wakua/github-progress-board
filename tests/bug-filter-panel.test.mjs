@@ -125,9 +125,9 @@ test('メニューは、1つだけ開く。枠の外を押すと閉じ、枠の�
   assert.equal(fx.group('registration').open,false);
   fx.outsideClick();
 });
-test('画面の枠は、「＋ 条件」と × を持たず、条件を並べる枠だけを持つ',()=>{
+test('検索条件は初期表示で閉じ、従来の「＋ 条件」と × は置かない',()=>{
   const html=readFileSync(new URL('../dist/bugs/index.html',import.meta.url),'utf8');
-  assert.match(html,/<div class="filter-groups" id="filter-groups"><\/div>/);
+  assert.match(html,/<div class="filter-groups" id="filter-groups" hidden><\/div>/);
   for(const gone of ['add-filter','filter-remove','id="main-filter"','id="kind-filter"','id="status-filter"','id="registration-filter"'])assert.equal(html.includes(gone),false,gone);
 });
 
