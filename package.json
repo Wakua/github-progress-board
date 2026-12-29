@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
+    "test:browser:manual-outcome": "node tests/manual-outcome-browser-qa.mjs",
     "test:browser:manual-plan": "node tests/manual-plan-browser-qa.mjs",
     "test:browser:gantt-count": "node tests/gantt-count-browser-qa.mjs",
     "test:browser:gantt-density": "node tests/gantt-density-browser-qa.mjs",

@@ -1,3 +1,4 @@
+import { budgetLowerBound, countedPoints, missingEstimatesFor } from './manual-outcome.mjs';
 import { capacityLimit, sumEstimates, assessLoad } from './capacity.mjs';
 export function createSample() {
   const sampleEstimates = { read: 0.5, timeline: 1, preview: 2, move: 3, multi: 1, delete: 1, format: 0.5, save: 2, restore: 1, check: 1,
@@ -96,18 +97,24 @@ const percentOf = (count, total) => {
   const ratio = count * 100 / total;
   return Math.floor(ratio + Number.EPSILON * Math.max(1, Math.abs(ratio)) * 4);
 };
-const hasEstimate = task => Number.isFinite(task.estimatePoints) && task.estimatePoints > 0;
-function progressOf(tasks) {
+const estimated = points => Number.isFinite(points) && points >= 0;
+const hasEstimate = task => estimated(task.estimatePoints);
+export function validateManualEstimate(points) {
+  if (points !== null && !estimated(points)) throw new Error('Estimateは0以上の数値で入力してください。');
+}
+function progressOf(state, tasks) {
   const completed = tasks.filter(t => t.status === 'done');
-  const missingEstimates = tasks.filter(t => !hasEstimate(t)).length;
-  const totalPoints = tasks.length && !missingEstimates ? tasks.reduce((sum, t) => sum + t.estimatePoints, 0) : null;
-  const completePoints = completed.every(hasEstimate) ? completed.reduce((sum, t) => sum + t.estimatePoints, 0) : null;
-  const percent = percentOf(completePoints, totalPoints);
+  const missingEstimates = tasks.some(t => t.estimateRole === 'budget')
+    ? missingEstimatesFor(state,tasks) : tasks.filter(t => !hasEstimate(t)).length;
+  const totalPoints = tasks.length && !missingEstimates ? sumEstimates(tasks.map(t => countedPoints(state,t))).points : null;
+  const details = completed.filter(t => t.estimateRole !== 'budget');
+  const completePoints = details.every(hasEstimate) ? sumEstimates(details.map(t => t.estimatePoints)).points : null;
+  const percent = completePoints === null ? null : percentOf(completePoints, totalPoints);
   return { total: tasks.length, complete: completed.length, missingEstimates, totalPoints, completePoints,
     percent: percent === null || completed.length === tasks.length ? percent : Math.min(99, percent) };
 }
 export function goalProgress(state, goalId) {
-  return progressOf(orderedTasks(state, goalId));
+  return progressOf(state, orderedTasks(state, goalId));
 }
 export function findParentIssue(state, id) {
   const issue = state.goals.find(g => g.id === id) || state.parentIssues?.find(p => p.id === id);
@@ -137,7 +144,7 @@ export function issueProgress(state, id) {
   const issue = findParentIssue(state, id);
   if (state.goals.some(g => g.id === id)) return goalProgress(state, id);
   const tasks = orderedTasks(state).filter(t => issuePath(state, t.id).some(p => p.id === id));
-  return progressOf(tasks);
+  return progressOf(state, tasks);
 }
 const dayMilliseconds = 86400000;
 function dateIndex(value) {
@@ -184,16 +191,18 @@ export function periodGoalDeadline(state, tasks, today = todayInTokyo()) {
 export function overdueTasks(state, goalId, today = todayInTokyo()) {
   return orderedTasks(state, goalId).filter(task => task.status !== 'done' && taskTiming(state, task, today).phase === 'past');
 }
-function workSummary(tasks) {
+function workSummary(state, tasks) {
   const remainingTasks = tasks.filter(t => t.status !== 'done');
-  const remainingPoints = remainingTasks.every(hasEstimate) ? remainingTasks.reduce((sum, t) => sum + t.estimatePoints, 0) : null;
-  return { tasks, remainingTasks, remainingPoints, progress: progressOf(tasks) };
+  const unallocated = tasks.filter(t => t.status === 'done' && hasRemainingWork(state,t));
+  const load = [...remainingTasks, ...unallocated];
+  const remainingPoints = load.every(hasEstimate) ? sumEstimates(load.map(t => countedPoints(state,t))).points : null;
+  return { tasks, remainingTasks, unallocatedCount:unallocated.length, remainingPoints, progress: progressOf(state, tasks) };
 }
 export function iterationWork(state, iterationId, goalId) {
   const iteration = state.iterations?.find(i => i.id === iterationId);
   if (!iteration) throw new Error('イテレーションが見つかりません。');
   const tasks = orderedTasks(state, goalId).filter(t => t.iterationId === iterationId);
-  return { iteration, ...workSummary(tasks) };
+  return { iteration, ...workSummary(state, tasks) };
 }
 export function groupTasksByGoal(state, tasks) {
   const byGoal = new Map();
@@ -202,13 +211,24 @@ export function groupTasksByGoal(state, tasks) {
     if (!byGoal.has(goalId)) byGoal.set(goalId, []);
     byGoal.get(goalId).push(task);
   }
-  return state.goals.filter(goal => byGoal.has(goal.id)).map(goal => ({ goal, ...workSummary(byGoal.get(goal.id)) }));
+  return state.goals.filter(goal => byGoal.has(goal.id)).map(goal => ({ goal, ...workSummary(state, byGoal.get(goal.id)) }));
 }
 export function taskOwner(task) {
   return typeof task.owner === 'string' && task.owner.trim() ? task.owner.trim() : null;
 }
-function workloadBucket(tasks) {
-  return { tasks, ...sumEstimates(tasks.map(t => hasEstimate(t) ? t.estimatePoints : null)) };
+function hasRemainingWork(state, task) {
+  return task.status !== 'done' || (task.estimateRole === 'budget' && countedPoints(state,task) !== 0);
+}
+function workloadBucket(state, tasks) {
+  const totals = sumEstimates(tasks.map(t => hasEstimate(t) ? countedPoints(state,t) : null));
+  if (totals.missingEstimates && tasks.some(t => t.estimateRole === 'budget')) {
+    const ids = new Set(tasks.map(t => t.id));
+    const lowerBounds = tasks.filter(t => t.estimateRole === 'budget' && countedPoints(state,t) === null)
+      .map(t => budgetLowerBound(state,t,ids));
+    totals.knownPoints = sumEstimates([totals.knownPoints, ...lowerBounds]).knownPoints;
+    totals.missingEstimates = missingEstimatesFor(state,tasks);
+  }
+  return { tasks, ...totals };
 }
 // limit は capacityLimit の結果。渡さないとき、と担当者のいない作業（未担当）には、上限を当てない。
 export function workloadForTasks(state, tasks, limit = null) {
@@ -219,16 +239,17 @@ export function workloadForTasks(state, tasks, limit = null) {
     groups.get(owner).push(task);
   }
   return [...groups].map(([owner, assigned]) => {
-    const remaining = assigned.filter(t => t.status !== 'done');
-    const active = [], ready = [], waiting = [];
+    const remaining = assigned.filter(t => hasRemainingWork(state,t));
+    const active = [], ready = [], waiting = [], unallocated = [];
     for (const task of remaining) {
-      if (blockers(state, task).length) waiting.push(task);
+      if (task.status === 'done') unallocated.push(task);
+      else if (blockers(state, task).length) waiting.push(task);
       else if (task.status === 'active') active.push(task);
       else if (task.status === 'todo') ready.push(task);
       else waiting.push(task);
     }
-    const bucket = workloadBucket(remaining);
-    return { owner, assigned, ...bucket, load: owner === null ? null : assessLoad(bucket, limit), active: workloadBucket(active), ready: workloadBucket(ready), waiting: workloadBucket(waiting) };
+    const bucket = workloadBucket(state, remaining);
+    return { owner, assigned, ...bucket, load: owner === null ? null : assessLoad(bucket, limit), active: workloadBucket(state, active), ready: workloadBucket(state, ready), waiting: workloadBucket(state, waiting), unallocated: workloadBucket(state, unallocated) };
   });
 }
 // 上限との比較は期間全体の作業で行う。目標を絞った内訳には、その目標以外の作業が入らないため当てない。
@@ -307,7 +328,7 @@ export function setIteration(state, id, iterationId) {
 }
 export function setEstimate(state, id, points) {
   const task = findTask(state, id);
-  if (points !== null && (!Number.isFinite(points) || points <= 0)) throw new Error('Estimateは0より大きい数値で入力してください。0.5などの小数も使えます。');
+  validateManualEstimate(points);
   if (task.estimatePoints === points) return;
   const previous = task.estimatePoints;
   task.estimatePoints = points;

@@ -144,7 +144,7 @@ test('重複ID・Issue番号・順序の欠落・循環を保存せず、直前�
       data.tasks[0].deps = ['next']; data.tasks[1].deps = ['task'];
     },
     data => { data.goals.push({ ...data.goals[0] }); },
-    data => { data.tasks[0].estimatePoints = 0; },
+    data => { data.tasks[0].estimatePoints = -0.1; },
     data => { data.tasks[0].criteria[0].checked = 'true'; },
     data => { data.tasks[0].status = 'done'; }
   ];
@@ -347,9 +347,10 @@ test('判断待ちの登録は名前・2件以上の重複しない選択肢・�
   assert.throws(() => add({ options: ['A'] }), /2件以上/);
   assert.throws(() => add({ options: ['A', ' A '] }), /重複/);
   assert.throws(() => add({ decider: 'x'.repeat(61) }), /判断する人/);
-  assert.throws(() => add({ estimatePoints: 0 }), /Estimate/);
+  assert.throws(() => add({ estimatePoints: -0.5 }), /Estimate/);
   assert.equal(store.snapshot().projects[0].data.tasks.length, 1, '失敗した登録は保存しない');
-  add({ decider: null });
+  add({ decider: null, estimatePoints: 0 });
+  assert.equal(store.snapshot().projects[0].data.tasks.find(task => task.decisionId).estimatePoints, 0);
   assert.equal(store.snapshot().projects[0].data.tasks.find(task => task.decisionId).owner, null);
 });
 
