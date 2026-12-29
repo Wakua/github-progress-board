@@ -90,6 +90,14 @@ export function mountFilterPanel({ root, onChange = () => {} }) {
   });
 
   return {
+    restore(values) {
+      for (const group of groups.values()) {
+        const saved=values?.[group.def.id];
+        group.checked=new Set(group.choices.map(c=>c.value).filter(value=>Array.isArray(saved)&&saved.includes(value)));
+        sync(group);
+      }
+    },
+    snapshot: () => Object.fromEntries([...groups].map(([key,group])=>[key,[...group.checked]])),
     values: id => [...groups.get(id).checked],
     setChoices(id, choices) {
       const group = groups.get(id);

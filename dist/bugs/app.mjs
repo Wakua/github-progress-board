@@ -1,3 +1,4 @@
+import { recall, remember } from '../entry-state.mjs';
 import {registrationName,registrationMark,registrationTarget,matchesFilters,roleMap,areaText,mainChoices,subChoices,statusNames,nextStatusNames,nextAction,threadEvents,beforeFixVersion,tagAcquisitionFailed} from './view.mjs';
 import {mountTagRoles} from './tag-roles.mjs';
 import {mountFilterPanel} from './filter-panel.mjs';
@@ -54,7 +55,7 @@ function showActor(value) {
   if(actor && actor.id!==value.id) clearDraft();
   actor=value; $('#workspace').hidden=false; $('#account').hidden=false; $('#refresh').disabled=$('#new-report').disabled=false;
   $('#person').textContent=actor.name; $('#progress-link').hidden=actor.role!=='admin'; $('#new-report').hidden=!actor.shared&&actor.role!=='tester';
-  $('#list-heading').textContent='すべての報告';
+  $('#list-heading').textContent='報告一覧';
   $('#policy').textContent='1報告 '+bytes(actor.policy.maxBytes)+'・'+actor.policy.maxFiles+'ファイルまで';
 }
 // 検索欄に語があれば、本文の検索をやり直してから一覧を描く。語がなければ、検索の絞り込みを外す。
@@ -90,7 +91,17 @@ async function reload(result,{deferRolesNotice=false}={}) {
   reports=result.reports.map(item=>known.get(item.id)?.revision>item.revision?known.get(item.id):item);
   const failure=await tagRoles.load(); rolesError=failure?failure.message:'';
   if(!deferRolesNotice&&(failure||currentNotice.roles))notice('',false,failure?rolesNotice(failure.message):'');
-  renderFilters(); await search();
+  renderFilters();
+  if (returnList) {
+    filterPanel.restore(returnList.filters);
+    renderFilters();
+    filterPanel.restore(returnList.filters);
+    renderFilters();
+    $('#search').value = typeof returnList.query==='string' ? returnList.query : '';
+    selected=reports.find(r=>r.id===returnList.selected)?.id;
+    returnList=null;
+  }
+  await search();
 }
 async function refresh({afterStatusSave=false,allowDetail}={}) {
   const current=actor;
@@ -116,6 +127,12 @@ function renderList() {
   const box=$('#reports'); box.replaceChildren();
   const roles=roleMap(tagRoles.tags());
   const filters={main:filterPanel.values('main'),sub:filterPanel.values('sub'),state:filterPanel.values('registration'),status:filterPanel.values('status'),kind:filterPanel.values('kind'),decision:filterPanel.values('decision'),tags:filterPanel.values('tags'),found:searchIds,roles};
+  for (const button of quickFilters) {
+    const active=filters.status.length===1 ? filters.status[0] : '';
+    if (button.dataset.status===(['received','checking'].includes(active)?active:'')) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  if (quickFilters.length) $('#list-heading').textContent=filters.status.length===1 ? (statusNames[filters.status[0]]??'報告一覧') : '報告一覧';
   const visible=reports.filter(report=>matchesFilters(report,filters));
   $('#report-count').textContent=visible.length+' / '+reports.length+'件';
   if(reports.length&&!visible.length){box.append(element('p','条件に一致する報告はありません。','empty'));return;}
@@ -605,6 +622,7 @@ function attachmentForm(report,showFiles) {
   target.append(element('strong','ファイルを選択'),element('span','またはここにドロップ'),input);
   label.append(target);
   const choice=fileSelection(input,target,list);
+  form.hasFiles=()=>choice.files.length>0;
   const status=element('p','','file-status muted'),button=element('button','データを追加');
   status.setAttribute('role','status');form.append(label,list,status,button);
   const route='reports/'+report.id;
@@ -937,4 +955,51 @@ $('#report-form').onsubmit=async event=>{
 document.ondragover=document.ondrop=event=>{
   if(event.dataTransfer.types.includes('Files'))event.preventDefault();
 };
-try { showActor(await api('me')); await refresh(); } catch(error) { notice(error.message,true); }
+// 領域を離れる時は編集中の報告や未送信の添付を確認する。入力値は保存しない。
+let returnList=null, quickFilters=[];
+function connectEntry() {
+  returnList=deepLink ? null : recall('reports');
+const initialValues=new WeakMap();
+const inputValue=control=>['checkbox','radio'].includes(control.type)?control.checked:control.value;
+$('#detail').addEventListener('focusin',e=>{
+  if (e.target.form && !initialValues.has(e.target)) initialValues.set(e.target,inputValue(e.target));
+});
+$('#detail').addEventListener('input',e=>{
+  if (e.target.form && e.target.type!=='file') e.target.dataset.edited='true';
+});
+function unfinished() {
+  const draft=$('#report-form').elements;
+  return !!(draft.body.value || draft.reportedVersion.value || draft.kind.value!=='bug' ||
+    checkedCategories($('#category-choices')).length || $('#body-dialog').open || draftFiles.files.length ||
+    [...document.querySelectorAll('#detail form')].some(form=>form.hasFiles?.() ||
+      [...form.elements].some(el=>el.dataset.edited && initialValues.get(el)!==inputValue(el))));
+}
+window.addEventListener('beforeunload',e=>{ if(unfinished()){e.preventDefault();e.returnValue='';} });
+window.addEventListener('pagehide',()=>{
+  if (actor && !returnList) remember('reports',{
+    selected, filters:filterPanel.snapshot(), query:$('#search').value,
+    y:$('#detail').classList.contains('mobile-open')?listPosition.y:scrollY,
+    x:$('.board')?.scrollLeft,
+  });
+});
+quickFilters=document.querySelectorAll('.entry-sub [data-status]');
+for (const button of quickFilters) {
+  button.onclick=()=>{
+    if (!actor) return;
+    if ($('#detail').classList.contains('mobile-open')) closeReport();
+    filterPanel.restore({status:[button.dataset.status]});
+    $('#search').value='';
+    renderFilters();
+    void search();
+  };
+}
+}
+try { showActor(await api('me'));
+  connectEntry();
+  const position=returnList;
+  await refresh();
+  if (position) {
+    globalThis.scrollTo?.(0,Number(position.y)||0);
+    if ($('.board')) $('.board').scrollLeft=Number(position.x)||0;
+  }
+} catch(error) { notice(error.message,true); }

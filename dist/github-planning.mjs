@@ -87,9 +87,10 @@ export function validatePlanning(planning, snapshot) {
     const projects = new Set();
     for (const p of m.projects) {
       // 優先度は後から取得に加えた。古いsnapshotには無く、新しいsnapshotではすべてのProject登録に有る。
-      keys(p, ['id', 'title', 'url', 'owner', 'status', 'estimatePoints', 'iteration'], ['priority', 'statusGanttPriorityField', 'statusGanttPriority']);
+      keys(p, ['id', 'title', 'url', 'owner', 'status', 'estimatePoints', 'iteration'], ['priority', 'ganttPriority', 'statusGanttPriorityField', 'statusGanttPriority']);
       text(p.id); text(p.title); nullableText(p.owner); nullableText(p.status);
       if (Object.hasOwn(p, 'priority')) nullableText(p.priority);
+      if (Object.hasOwn(p, 'ganttPriority') && !['P0', 'P1', 'P2'].includes(p.ganttPriority)) fail();
       // 旧snapshotの未取得と、指定した優先度が空欄だった場合を分ける。
       if (Object.hasOwn(p, 'statusGanttPriorityField') || Object.hasOwn(p, 'statusGanttPriority')) {
         text(p.statusGanttPriorityField);

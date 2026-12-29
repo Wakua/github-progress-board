@@ -41,6 +41,7 @@ try {
 
   await owner.selectOption({ label:'すべて' });
   if (await release.getAttribute('aria-expanded') === 'false') await release.click();
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   for (const name of ['設計','検証','資料','公開準備','未分類']) await filter(name).uncheck();
   await owner.selectOption({ label:'Codex' });
   const implementation = card.locator('[data-task$="/502"]');
@@ -57,6 +58,7 @@ try {
     await page.waitForFunction(() => document.activeElement?.dataset.ganttFilter === "owner");
   } else failures.push('refresh hid the open details and history with no matching rows');
   await card.getByText('該当する作業はありません', { exact:true }).waitFor();
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   await filter('検証').check();
   await implementation.waitFor();
   if (await dialog.isVisible()) failures.push('changing the phase reopened dismissed details');
