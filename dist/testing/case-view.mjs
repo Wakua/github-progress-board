@@ -125,6 +125,7 @@ export function mountCaseEditor(root, { repository, window: win = window, docume
     const value = editor.snapshot(), busy = ['loading', 'creating', 'saving'].includes(value.phase);
     layout(value);
     if (['load', 'select', 'filter', 'saved', 'cancel'].includes(kind)) renderRows(value);
+    if (kind === 'filter') { category.value=value.category; state.value=value.status; }
     if (kind === 'load' || kind === 'saved') {
       category.replaceChildren(select([['', 'すべて']]).firstChild);
       categoryNames.replaceChildren();

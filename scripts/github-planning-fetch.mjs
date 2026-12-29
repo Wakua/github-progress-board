@@ -69,6 +69,12 @@ export function buildPlanning({ repositoryUrl, issuePages, milestonePages, hiera
       const seen = new Set();
       for (const value of connection(item.fieldValues)) {
         const field = value.field?.name;
+        // 「開発とテスト」の取得対象と、全作業の札を分ける。
+        if (field === 'Priority' && value.__typename === 'ProjectV2ItemFieldSingleSelectValue' &&
+            ['P0', 'P1', 'P2'].includes(value.name) && p.statusGanttPriorityField !== field) {
+          if (Object.hasOwn(p, 'ganttPriority')) fail();
+          p.ganttPriority = value.name;
+        }
         if (p.statusGanttPriorityField && field === p.statusGanttPriorityField) {
           if (value.__typename !== 'ProjectV2ItemFieldSingleSelectValue' || p.statusGanttPriority !== null ||
               typeof value.name !== 'string') fail();
