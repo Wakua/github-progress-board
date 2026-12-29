@@ -41,6 +41,7 @@ async function letters(page, expected) {
 }
 const selectOwner = (page, label) => page.getByRole('combobox', { name:'担当' }).selectOption({ label });
 async function phases(page, names) {
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   for (const name of PHASE_NAMES) await page.getByRole('checkbox', { name, exact:true }).setChecked(names.includes(name));
 }
 async function verify(page) {
@@ -59,12 +60,14 @@ async function verify(page) {
   const period = await page.locator('[data-bar$="/502"]').getAttribute('aria-label');
   const parentCount = await page.locator('[data-parent$="/500"] + .goal-metrics').innerText();
 
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   await page.getByRole('checkbox',{name:'実装',exact:true}).uncheck();
   await letters(page,'ABCDEFGH');
   await page.getByRole('checkbox',{name:'実装',exact:true}).check();
   await expand(page);
   await selectOwner(page,'Codex');
-  await letters(page,'BDG');
+  await letters(page,'ABCDG');
+  assert.equal(await page.locator('.gantt-filter-empty').textContent(), '一致 3件・条件外の前提 2件');
   await selectOwner(page,'担当未定');
   await letters(page,'EH');
   await selectOwner(page,'すべて');
@@ -138,6 +141,9 @@ try {
   await offline.goto(pathToFileURL(plan).href);
   await expand(offline);
   await letters(offline,'ABCDEFGH');
+  await selectOwner(offline,'Codex');
+  await letters(offline,'BDG');
+  await selectOwner(offline,'すべて');
   await phases(offline,['実装','検証']);
   await selectOwner(offline,'Codex');
   await letters(offline,'ABCD');

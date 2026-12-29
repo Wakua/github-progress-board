@@ -1,3 +1,4 @@
+import { recall, remember } from '../entry-state.mjs';
 import {RESULT_STATES as statuses,statusNames,clone,emptyPlan,counts,resultRates,formatResultRate,planResultSummary,recorded,canDelete,completion,validatePlan as validate,planValues,planCaseIncomplete,planHasIncompleteCases,caseHasInstructions} from './plan-model.mjs';
 import {createPlanRepository} from './plan-repository.mjs';
 import {createPlanSession} from './plan-session.mjs';
@@ -254,8 +255,9 @@ function detailView(p){
  const summary = planResultSummary(p);
  const c=counts(p),done=['Completed','Archived'].includes(p.state);
  const startError=p.state==='Draft'?(validate({...p,state:'In Progress'}) || (planHasIncompleteCases(p,cases)?planCaseIncomplete:'')):'';
- return `<div class="panel-head"><div><small>${p.id} · ${planVersion(p)}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="release-conditions" ${p.version ? '' : 'disabled title="先に対象バージョンを設定してください"'}>公開条件</button><button id="edit-plan">編集</button></div></div>
+ return `<div class="panel-head"><div><small>${p.id}</small><h2 id="plan-title" tabindex="-1">${esc(p.name)}</h2></div><div class="right">${badge(p.state)}${canExportPlan(p,cases)?'<button id="export-plan">書き出す</button>':''}<button id="release-conditions" ${p.version ? '' : 'disabled title="先に対象バージョンを設定してください"'}>公開条件</button><button id="edit-plan">編集</button></div></div>
  ${summary?`<div class="summary"><span>${summary.breakdown} <strong>全${summary.total}件</strong></span><span>${done?'計画を完了':'未実施'} <strong>${done?`合格 ${c.Passed}件`:`${summary.remaining}件`}</strong></span></div>${summaryTotals(p)}`:''}
+ <div class="entry-version">確認する版　${planVersion(p)}${p.build ? " · "+esc(p.build) : ""}</div>
  <div class="section-head"><h3>ケース</h3><button id="add-cases" ${done?'disabled':''}>＋ ケースを追加</button></div>
  ${p.caseIds.length?`<table class="results"><thead><tr><th>ケース・担当</th><th>実施条件ごとの結果</th><th>計画から</th></tr></thead><tbody>${p.caseIds.map(id=>{const tc=executionCase(p,id),locked=recorded(p,'case',id);return `<tr><td><small>${esc(id)} · ${esc(tc.category)}</small>${esc(tc.title)}<small><button class="quiet" id="assignee-${id}" data-assignee="${id}">${esc(p.assignees[id]||'担当を設定')}</button></small></td><td class="result-stack">${resumeAction(p,tc)}${p.results.filter(r=>r.caseId===id).map(r=>`<div class="result-line"><span>${esc(envName(p.conditions.find(e=>e.id===r.envId)))}</span>${p.state==='In Progress' && r.status==='Not Run' ? tc.unavailable ? `<span>未実施${tc.status==='Draft'?'':' · '+esc(tc.unavailable)}</span>` : `<button class="quiet" id="run-${r.caseId}-${r.envId}" data-run-case="${r.caseId}" data-run-env="${esc(r.envId)}" aria-label="${esc(tc.title)}・${esc(envName(p.conditions.find(e=>e.id===r.envId)))}の結果を入力">未実施 · 結果を入力</button>` : resultButton(r,reports.has(id+"|"+r.envId))}</div>`).join('')}</td><td><button data-remove-case="${id}" ${locked||done||(p.state!=='Draft'&&p.caseIds.length===1)?'disabled':''}>外す</button>${locked?`<small class="lock">記録済み ${locked}件</small>`:''}</td></tr>`;}).join('')}</tbody></table>`:'<p class="muted">ケースはありません。</p>'}
  <div class="section"><div class="section-head"><h3>実施条件 <span class="muted">${p.conditions.length}</span></h3><button id="manage-env" ${done?'disabled':''}>${p.conditions.length?'条件を編集':'＋ 条件を追加'}</button></div>${p.conditions.length?`<p class="muted">${p.conditions.map(envName).map(esc).join(' ／ ')}</p>`:''}</div>
@@ -767,7 +769,7 @@ function showRecord(plan,id,envId) {
    ${r.comment ? `<dt>コメント</dt><dd>${esc(r.comment)}</dd>` : ''}
    <dt>実施者</dt><dd>${esc(r.performer)} · ${esc(localTime(r.date))}</dd>
   </dl>
-  ${latest?.after.build?'<p>対象ビルド　'+esc(latest.after.build)+'</p>':''}
+  <p class="entry-version">確認する版　${planVersion(plan)}</p><p>実施ビルド　${esc(latest?.after.build || "未記録")}</p>
   ${recordContext(plan.caseSnapshots?.[id])}
   <section class="result-followup">
    ${reportLink(latest)}
@@ -1035,7 +1037,15 @@ function openLinkedResult() {
  action.click();
 }
 const fromResult = params.has('case') || params.has('env');
-load(params.get('plan'),{followResult:fromResult}).then(()=>{
+const remembered = !location.search && recall('plan');
+window.addEventListener('pagehide',()=>{
+ if (!loadError && !busy) remember('plan',{id:current()?.id, y:scrollY, list:el('plans')?.scrollTop});
+});
+load(params.get('plan')||remembered?.id,{followResult:fromResult}).then(()=>{
+ if (remembered && (selected||null)===(remembered.id||null)) requestAnimationFrame(()=>{
+   window.scrollTo(0,Number(remembered.y)||0);
+   if (el('plans')) el('plans').scrollTop=Number(remembered.list)||0;
+ });
  if (fromResult) return;
  const reportId=params.get('report');
  if (!reportId) return;

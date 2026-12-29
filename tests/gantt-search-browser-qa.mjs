@@ -29,6 +29,7 @@ async function rows(page, expected, prerequisites = []) {
 }
 
 async function phase(page, choices) {
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   for (const name of PHASE_NAMES) {
     await page.getByRole('checkbox', { name, exact: true }).setChecked(choices.includes(name));
   }
@@ -56,12 +57,12 @@ async function save(page) {
 async function verify(page, suffix) {
   await rows(page, [501, 502, 503, 504, 505, 506, 507, 508]);
   await owner(page).selectOption({ label: 'Codex' });
-  await rows(page, [502, 504, 507]);
+  await rows(page, [501, 502, 504, 505, 507], [501, 505]);
   await owner(page).selectOption({ label: 'すべて' });
   const query = search(page);
   await query.fill('  フロー ');
-  await rows(page, [501, 502, 504, 505], [501, 502, 505]);
-  assert.equal(await page.getByText('一致 1件・条件外の前提 3件', { exact: true }).count(), 1);
+  await rows(page, [501, 502, 504, 505, 506], [501, 502, 505]);
+  assert.equal(await page.getByText('一致 2件・条件外の前提 3件', { exact: true }).count(), 1);
   await query.clear();
   await phase(page, ['検証']);
   await rows(page, [501, 502, 504, 505, 508], [501, 502, 505]);
@@ -150,7 +151,7 @@ try {
   await expand(refreshedExport.offline);
   await rows(refreshedExport.offline, [501, 502, 503, 504, 505, 506, 507, 508]);
   await search(refreshedExport.offline).fill('フロー');
-  await rows(refreshedExport.offline, [501, 502, 504], [501, 502]);
+  await rows(refreshedExport.offline, [501, 502, 504, 506], [501, 502]);
   assert.deepEqual(refreshedExport.requests, []);
   assert.deepEqual(errors, []);
   result.saveSeconds = Number(((performance.now() - start) / 1000 - result.refreshSeconds).toFixed(3));
