@@ -111,3 +111,12 @@ test('不足情報があっても、既知の値だけで確定する完了判�
   assert.equal(scheduleCompletion(missing, [todo], true).value, 'unknown');
   assert.equal(scheduleCompletion(missing, [done], true).value, 'done');
 });
+
+test('複数ProjectのStatusの大小差は矛盾にせず、未取得があるときは完了を断定しない', () => {
+  const completion = (...statuses) => scheduleCompletion(read('open'), statuses.map(status => ({ status })), true);
+  assert.deepEqual(completion(read('Done'), read('DONE')), { value: 'done', reasons: [] });
+  assert.equal(completion(read('done'), missing).value, 'unknown');
+  assert.deepEqual(completion(read('In Progress'), read('in progress')), { value: 'not-done', reasons: [] });
+  assert.deepEqual(completion(read('in progress'), read('Todo')).reasons, ['状態が未確認：ProjectごとにStatusが異なる']);
+  assert.deepEqual(completion(read('In review')).reasons, ['状態が未確認：Status「In review」']);
+});

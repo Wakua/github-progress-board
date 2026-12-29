@@ -30,6 +30,13 @@ test('unauthenticated data calls and spoofed caller identities fail before datab
  assert.equal((await h.rpc('tools/call',{name:'read_progress',arguments:{}},null,{headers:{'oai-authenticated-user-id':'qa-owner'}})).status,401);
  assert.equal((await h.tool('read_progress',{userId:'qa-owner'})).body.result.isError,true);assert.equal((await h.tool('preview_estimates',{userId:'qa-other'})).body.result.isError,true);
 });
+test('read_progressは手動計画の0ptと未入力を区別して返す',async t=>{
+ const h=harness(t),workspace=structuredClone(baseline);
+ workspace.projects[0].data.tasks[0].estimatePoints=0;
+ await h.seed('qa-owner',workspace);
+ const {tasks}=result(await h.tool('read_progress'));
+ assert.deepEqual(tasks.slice(0,2).map(t=>t.estimatePoints),[0,null]);
+});
 test('private progress is isolated by dispatcher identity, never caller project/user fields',async t=>{
  const h=harness(t);await h.seed();assert.equal(result(await h.tool('read_progress')).totalTasks,18);assert.equal(result(await h.tool('read_progress',{},'qa-other')).totalTasks,0);assert.equal((await h.tool('read_progress',{projectId:'recipe-app'},'qa-other')).body.result.isError,true);
  const one=result(await h.tool('read_progress',{limit:1}));assert.equal(one.tasks.length,1);assert.equal(one.nextOffset,1);assert.equal('userId' in one,false);

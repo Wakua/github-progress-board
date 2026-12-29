@@ -201,3 +201,10 @@ test('工程は出典Projectの単一選択を使い、旧snapshotでも日程�
   assert.deepEqual(getPhase(previous), { value:null, problem:'not-fetched' });
   assert.deepEqual(calculateMilestoneSchedule(previous), calculateMilestoneSchedule(current));
 });
+
+test('Doneの大小が違っても完了した作業の外部前提を取得しない', async () => {
+  const data = scheduleFixture();
+  data.hierarchyPages[0].data.repository.issues.nodes[0].projectItems = connection([projectNode('P1', 0, 'DONE')]);
+  await scheduleSnapshot(data);
+  assert.equal(data.reads.includes(url(1, external)), false);
+});
