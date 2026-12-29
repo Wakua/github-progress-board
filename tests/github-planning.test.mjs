@@ -440,3 +440,17 @@ test('親子情報がなくてもIssueの先頭だけを除く。空欄になる
   assert.equal(issue('[hub] 作業'), '[hub] 作業');
   assert.equal(snapshotItemTitle({kind:'pull_request',title:'[Hub] QA変更'}), '[Hub] QA変更');
 });
+
+test('ガント用のPriorityを取得し、既存の優先度を保持する', () => {
+  const data = inputs();
+  const fields = data.hierarchyPages[0].data.repository.issues.nodes[2].projectItems.nodes[0].fieldValues;
+  fields.nodes.push(single('優先度','緊急'), single('Priority','P1'));
+  fields.totalCount += 2;
+  const task = snapshot(data).planning.issues.find(i => i.number === 3);
+  assert.equal(task.projects[0].priority,'緊急');
+  assert.equal(task.projects[0].ganttPriority,'P1');
+  assert.equal(task.projects[0].statusGanttPriority,undefined);
+  const invalid = snapshot(data);
+  invalid.planning.issues.find(i => i.number === 3).projects[0].ganttPriority = 'P9';
+  assert.throws(() => validateSnapshot(invalid));
+});
