@@ -44,6 +44,12 @@ const fold = options.fold;
 const scaleButtons = [...root.querySelectorAll('.scale-buttons button')];
 const publication = options.publication ?? {};
 const goalSchedules = new Map();
+// Keep each checkpoint outside the collapsible task group, even on coincident dates.
+const goalMarks = new Map();
+if (milestone.manual) for (const mark of milestone.checkpoints ?? []) {
+  if (!goalMarks.has(mark.goalKey)) goalMarks.set(mark.goalKey, []);
+  goalMarks.get(mark.goalKey).push(mark);
+}
 const task = key => result.tasks.find(item => item.key === key);
 const plan = options.plan;
 const dependencyData = options.dependencyData ?? releaseDependencies(input,result,milestone,options.unfilteredGroups ?? options.groups);
@@ -245,6 +251,20 @@ function load() {
     const label = (partial ? '一部 '+scheduled+'/'+remaining+'件 · ' : '') + (first === last && earliestStart.date === earliestFinish.date ? first : first+'–'+last);
     return `<div class="track"><span data-goal-bar="${escape(key)}" class="bar goal-bar${point ? ' point' : ''}${partial ? ' partial' : ''}" role="img"></span><span class="goal-period">${label}</span></div>`;
   }
+  function checkpointRows(key) {
+    return (goalMarks.get(key) ?? []).map(mark => {
+      const date = escape(mark.date.replaceAll('-', '/'));
+      const name = escape(mark.title);
+      const label = `<span>${name}</span><time>${date}</time>`;
+      const caption = options.editMilestones
+        ? `<button type="button" data-action="milestone" data-id="${escape(mark.id)}" aria-label="中間マイルストーンを編集　${name}　${date}">${label}</button>`
+        : `<span>${label}</span>`;
+      const pin = mark.inRange
+        ? `<span data-checkpoint-date="${escape(mark.date)}" aria-hidden="true">⚑</span>`
+        : '<span class="unavailable">表示範囲外</span>';
+      return `<div class="row checkpoint-row" title="中間マイルストーン　${name}　${date}"><div class="name">${caption}</div><div class="track">${pin}</div></div>`;
+    }).join('');
+  }
   function renderEntries(entries, depth, insideGoal = false) {
     return entries.map(entry => {
       if (entry.task) {
@@ -270,7 +290,7 @@ function load() {
         goalSchedules.set(entry.key, range);
         row = `<div class="row gantt-goal-row">${heading}${scheduleTrack(entry.key,range)}</div>`;
       }
-      const content = `${row}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${options.wide ? '' : parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
+      const content = `${row}${checkpointRows(entry.key)}${planDetailsForRow(entry.key)}<div role="group" id="${id}" aria-labelledby="${id}-toggle" style="--level:${Math.min(depth+1,4)}"${expanded ? '' : ' hidden'}>${options.wide ? '' : parentLink}${renderEntries(entry.children, depth+1, goal || insideGoal)}</div>`;
       return plan && depth === 0 ? '<div class="gantt-plan-goal">'+content+'</div>' : content;
     }).join('');
   }
@@ -301,6 +321,16 @@ function load() {
       button.dataset.panel = key;
       button.onclick = () => openDetails(key,button);
       toggle.before(button);
+      if (options.editMilestones && toggle.closest('.goal-heading')) {
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'add-checkpoint';
+        add.dataset.action = 'milestone';
+        add.dataset.id = key.slice('local:'.length);
+        add.textContent = '＋節目';
+        add.setAttribute('aria-label',title(key)+'に中間マイルストーンを登録');
+        toggle.after(add);
+      }
     }
     for (const bar of chart.querySelectorAll('[data-bar]')) {
       bar.onclick = () => bar.closest('.row').querySelector('[data-task]').click();
@@ -382,7 +412,8 @@ function showDetails(key) {
   dialog.classList.toggle('owner-summary',key.startsWith('owner:'));
   if (milestone.manual && key === 'release') {
     heading = milestone.title;
-    body = '<p>棒は割り当てたイテレーションの開始日から終了日までを示します。前提線は登録した作業の順序です。</p>';
+    body = '<p>棒は割り当てたイテレーションの開始日から終了日までを示します。前提線は登録した作業の順序です。</p>' +
+      (goalMarks.size ? '<p>⚑ は目標に登録した中間マイルストーンです。作業の期間や件数に含みません。</p>' : '');
   } else if (key.startsWith('owner:')) {
     const taskKey = key.slice(6);
     const issue = source(taskKey);
@@ -484,6 +515,8 @@ function showDetails(key) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
       body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
       body += taskDependencyDetails(key, original);
+    } else if (milestone.manual && goalMarks.has(key) && !original?.children.keys.length) {
+      body = '<p>作業未登録</p>';
     } else if (milestone.manual && original?.children.keys.length) {
       const group = options.fullGroups.get(key);
       body = '<p>'+completionCount(goalSchedule(group))+'</p><ul>'+
@@ -524,6 +557,8 @@ function showDetails(key) {
       if (item.diagnosticIds.length) body += `<h3>計算できない理由</h3>${diagnosticsHtml(item.diagnosticIds)}`;
       body += taskDependencyDetails(key, original);
     }
+    if (goalMarks.has(key)) body += '<h3>中間マイルストーン</h3><ul>'+goalMarks.get(key)
+      .map(mark=>'<li>'+escape(mark.date)+'　'+escape(mark.title)+'</li>').join('')+'</ul>';
     if (!milestone.manual) body += `<p><a href="${escape(key)}" target="_blank" rel="noopener noreferrer">GitHubで開く ↗</a></p>`;
   }
   const original = source(key);
@@ -643,6 +678,9 @@ function renderScale() {
   if (options.wide) {
     calendarWidth = dates.clientWidth;
     drawCalendar(dates, chart, axis, input.baseDate, publication.planned);
+  }
+  for (const flag of chart.querySelectorAll('[data-checkpoint-date]')) {
+    flag.style.left = percentage(+parseDate(flag.dataset.checkpointDate) + 43200000) + '%';
   }
   for (const bar of chart.querySelectorAll('[data-bar], [data-goal-bar]')) {
     const key = bar.dataset.goalBar ?? bar.dataset.bar;

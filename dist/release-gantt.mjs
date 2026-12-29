@@ -128,7 +128,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
     }
     visibleStatus = null;
     let saved = direct ? recall('gantt.'+projectId) : null;
-    const hasManual = Boolean(manual?.data.tasks.length);
+    const hasManual = Boolean(manual?.data.tasks.length || manual?.data.milestones?.length);
     if (direct) {
       selection.overview = false;
       const open = githubPlan(snapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
@@ -325,6 +325,7 @@ export function createReleaseGantt(root, publicationByRelease = new Map()) {
       selection.showAll = false;
     }
     const chartOptions = {
+      editMilestones: Boolean(milestone.manual),
       publication: overview || milestone.manual ? undefined : publicationDates(publicationByRelease.get(selected.url)),
       arrowId:'gantt-arrow-'+(overview ? 'plan' : selected?.number ?? manualKey), releaseSummary:summary, groups, fold, plan:overview, allAcceptancePending:!overview && releaseTaskCounts(releaseTasks).allPending, tasksByKey:new Map(releaseTasks.map(task => [task.item.url.toLowerCase(),task])),
       scale:selection.scales[milestone.key], onScale:scale=>{ chartOptions.scale = scale; selection.scales[milestone.key] = scale; },

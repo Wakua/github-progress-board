@@ -109,3 +109,13 @@ test('旧形式のテストでは指定ProjectのIterationだけを使い、進�
   testing.planning.issues.find(record=>record.number===17).projects[0].url='https://github.com/users/example/projects/99';
   assert.deepEqual(values(pending()),[null,null,null,false]);
 });
+
+test('設定したStatusは英字の大小だけを無視し、部分一致で集計しない', () => {
+  const snapshot = decimalInput(.3);
+  const names = ['IN PROGRESS', 'QA待ち', 'Before QA待ち', 'dOne'];
+  snapshot.items.forEach(item => { item.state = 'open'; item.closedAt = null; });
+  snapshot.planning.issues.forEach((issue, i) => { issue.projects[0].status = names[i]; issue.blockedBy = []; });
+  const config = { ...firstConfig, activeStatuses: ['In progress'], reviewStatuses: ['qa待ち'] };
+  const [row] = buildStatusGantt(config, [snapshot], baseDate).rows;
+  assert.deepEqual(row.counts, { done: 1, active: 1, review: 1, blocked: 0, todo: 1, unknown: 0 });
+});

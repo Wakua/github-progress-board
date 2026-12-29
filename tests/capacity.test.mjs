@@ -154,3 +154,9 @@ test('表示部品：上限と超過量を値のあとに並べ、未担当と�
   assert.match(workloadLimitMarkup(over.load), /<dt>上限<\/dt><dd>3pt<small>残りの稼働日3日 × 1pt<\/small><\/dd><dt>超過<\/dt><dd class="workload-over">1.5pt<\/dd>/);
   assert.match(workloadLimitMarkup({ status: 'within', limit: 5, days: 5, phase: 'upcoming', margin: 2 }), /<dt>余裕<\/dt><dd>2pt<\/dd>/);
 });
+
+test('GitHubの期間の負荷から小文字のdoneも除く', () => {
+  const snapshot = snapshotOf(projects => { projects[4].status = 'done'; });
+  const [row] = githubPeriodWorkload(period(snapshot, 'It1'), '2026-10-07');
+  assert.deepEqual([row.owner, row.points], ['Claude', 2]);
+});

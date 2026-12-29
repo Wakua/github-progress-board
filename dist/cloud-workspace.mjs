@@ -5,21 +5,28 @@ const preferenceKey = userId => `progress-tool.selection.${userId}`;
 const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 export function planWorkspaceMigration(current, incoming) {
   validateWorkspace(current); validateWorkspace(incoming);
-  const next = structuredClone(current), added = [], skipped = [], blocked = [];
+  const next = structuredClone(current), added = [], skipped = [], blocked = [], marked = [];
   for (const project of incoming.projects) {
     const existing = current.projects.find(item => item.id === project.id);
     if (existing) {
       if (canonical(existing) !== canonical(project)) throw new Error(`同じプロジェクトIDの異なるデータがあります：${project.name}。両方を書き出し、内容を確認してください。既存データは上書きしません。`);
       skipped.push(project.id);
-    } else if (project.data.parentIssues.some(parent => parent.outcome)) {
-      blocked.push(`「${project.name}」`);
-    } else {
+      continue;
+    }
+    const hasOutcomes = project.data.parentIssues.some(parent => parent.outcome);
+    if (hasOutcomes) blocked.push(`「${project.name}」`);
+    if (project.data.milestones?.length) marked.push(`「${project.name}」`);
+    if (!hasOutcomes && !project.data.milestones?.length) {
       next.projects.push(structuredClone(project));
       added.push(project.id);
     }
   }
-  if (blocked.length) {
-    throw new Error(`${blocked.join('、')}に成果があります。クラウドでは所属や見積枠を変更できないため、ほかの計画も含めて1件も移行しません。ブラウザ保存で続けてください。`);
+  if (blocked.length || marked.length) {
+    const reasons = [
+      blocked.length ? `${blocked.join('、')}に成果があります。クラウドでは所属や見積枠を変更できません。` : '',
+      marked.length ? `${marked.join('、')}に中間マイルストーンがあります。クラウドでは編集できません。` : '',
+    ];
+    throw new Error(reasons.join('') + 'ほかの計画も含めて1件も移行しません。ブラウザ保存で続けてください。');
   }
   if (!current.projects.length) next.selectedProjectId = incoming.selectedProjectId;
   validateWorkspace(next);

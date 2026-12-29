@@ -6,7 +6,7 @@ import { renderGithubWork, githubNextActionText, githubOwners, renderGithubPerio
 import { createReleaseGantt } from './release-gantt.mjs';
 import { attentionPanelMarkup, attentionCount, attentionReasons, manualEndedOn, MINE_GROUPS } from './attention.mjs';
 import { findTask, findGoal, findParentIssue, issueChildren, issuePath, issueProgress, iterationTiming, taskTiming, periodGoalDeadline, currentIterations, iterationWork, groupTasksByGoal, iterationWorkload, workloadForTasks, taskOwner, setOwner, overdueTasks, setIteration, blockers, blockingTasks, statusLabel, orderedTasks, goalProgress, criteriaProgress, nextWork, descendants, directSuccessors, transition, setCriterion, setWait, setEstimate, reorder, resolveDecision, myWork, todayInTokyo } from './engine.mjs';
-import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, projectsForRepository, sharedApprovalSetting, setNextAction } from './workspace.mjs';
+import { STORAGE_KEY, createWorkspaceStore, registerProject, selectProject, updateProject, findProject, addGoal, addTask, saveMilestone, setTaskCriteria, projectSummary, importSnapshots, addDecision, setApprovalLimit, projectsForRepository, sharedApprovalSetting, setNextAction } from './workspace.mjs';
 import { MAX_IMPORT_BYTES, parseSnapshotImport, repositoryKey, snapshotAge, githubStateLabel, approvalQueue, approvalState, projectApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { createLocalGithubClient, applyRefreshedSnapshot, getStatusGanttConfig, localRepositoryKey, isLocalRuntime, REFRESH_INTERVAL_MS } from './local-github.mjs';
 import { createCloudWorkspaceStore, MAX_CLOUD_BYTES } from './cloud-workspace.mjs';
@@ -21,7 +21,7 @@ const store = cloudMode ? createCloudWorkspaceStore(window.fetch.bind(window), {
 let workspace, state, viewProjectId, manualSession;
 let busy = false;
 const exclusive = action => navigator.locks ? navigator.locks.request(STORAGE_KEY, action) : Promise.resolve().then(action);
-const editingActions = new Set(['add-outcome','place-task','connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
+const editingActions = new Set(['milestone','add-outcome','place-task','connect-plan', 'period','period-task','prepared-estimates', 'prepared-workspace', 'migrate-workspace', 'import-snapshot', 'add-project', 'add-goal', 'add-task', 'assign-owner', 'assign-iteration', 'estimate', 'evidence', 'resolve', 'wait', 'clear-wait', 'up', 'down', 'start', 'review', 'complete', 'pause', 'reopen', 'dependencies', 'criteria', 'add-decision', 'save-approval-limit', 'next-action']);
 const expandedIterations = new Map();
 const collapsedPeriodGoals = new Set();
 let panel = null;
@@ -417,7 +417,7 @@ function renderViewTabs(project) {
   const config = getStatusGanttConfig();
   const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
   const open = githubPlan(project.githubSnapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
-  const available = !cloudMode && (open.length>0 || project.data.tasks.length>0);
+  const available = !cloudMode && (open.length>0 || project.data.tasks.length>0 || project.data.milestones?.length>0);
   $('#tab-release').hidden = !hasRelease;
   $('#tab-gantt').hidden = !available;
   if (entryProject !== project.id) {
@@ -696,7 +696,7 @@ function issueTree(parentId, depth = 0) {
 }
 function treeForGoal(goal, showTitle = true) {
   const progress = goalProgress(state, goal.id);
-  return `<section class="overview-goal"><p class="issue-root-reference">親Issue · ${escape(issueReference(goal))} ${parentIssueBadge(goal)}</p>${showTitle ? `<h3 class="overview-goal-title">${escape(goal.title)}</h3>` : ''}<div class="overview-progress">${goalProgressMetric(progress, '登録計画の見積完了率', false, hasProvisional(orderedTasks(state, goal.id)))}</div>${parentProgressNote(goal, progress)}<div class="actions overview-actions">${cloudMode ? '' : button('成果を登録','add-outcome',goal.id)}${button('優先順を変更', 'order', goal.id)}${button('期間の内訳', 'iteration', goal.id)}${button('依存関係', 'blockers', goal.id)}</div>${issueTree(goal.id)}</section>`;
+  return `<section class="overview-goal"><p class="issue-root-reference">親Issue · ${escape(issueReference(goal))} ${parentIssueBadge(goal)}</p>${showTitle ? `<h3 class="overview-goal-title">${escape(goal.title)}</h3>` : ''}<div class="overview-progress">${goalProgressMetric(progress, '登録計画の見積完了率', false, hasProvisional(orderedTasks(state, goal.id)))}</div>${parentProgressNote(goal, progress)}<div class="actions overview-actions">${cloudMode ? '' : button('成果を登録','add-outcome',goal.id)+button('中間マイルストーンを登録','milestone',goal.id)}${button('優先順を変更', 'order', goal.id)}${button('期間の内訳', 'iteration', goal.id)}${button('依存関係', 'blockers', goal.id)}</div>${issueTree(goal.id)}</section>`;
 }
 function blockingDetail(row, goalId) {
   const task = row.task;
@@ -821,6 +821,21 @@ function renderMigration() {
 }
 function renderPanelContent() {
   const { type, id, goalId, owner } = panel;
+  if (type === 'milestone' && !cloudMode) {
+    $('#drawer-kicker').textContent = '手動計画';
+    $('#drawer-project').textContent = state.project;
+    const marks = (state.milestones ?? []).slice().sort((a,b) => a.date.localeCompare(b.date));
+    const mark = marks.find(m => m.id === id);
+    $('#drawer-title').textContent = mark ? '中間マイルストーンを編集' : '中間マイルストーン';
+    $('#drawer-body').innerHTML = `<form class="registration-form" data-form="milestone">
+      <label class="field">目標<select id="milestone-goal" name="goalId" required>${parentChoices(mark?.goalId ?? id,false)}</select></label>
+      <label class="field">節目の名前<input id="milestone-name" name="title" maxlength="100" required value="${escape(mark?.title ?? '')}"></label>
+      <label class="field">日付<input id="milestone-date" name="date" type="date" required value="${escape(mark?.date ?? '')}"></label>
+      <div class="form-actions"><button class="button primary" type="submit">${mark?'更新':'登録'}して保存</button></div>
+    </form>` + (marks.length && !mark ? `<section class="detail-section"><h3>登録済み</h3><ul class="compact-task-list">${marks.map(m =>
+      `<li><button type="button" class="text-button" data-action="milestone" data-id="${escape(m.id)}">${escape(m.date)}　${escape(m.title)}</button><p class="footnote">${escape(findGoal(state,m.goalId).title)}</p></li>`).join('')}</ul></section>` : '');
+    return;
+  }
   if (type === 'period' && !cloudMode) {
     const period = state.iterations.find(i => i.id === id);
     const count = period ? state.tasks.filter(t => t.iterationId === id).length : 0;
@@ -847,7 +862,7 @@ function renderPanelContent() {
     $('#drawer-kicker').textContent = 'データの登録と取込';
     $('#drawer-title').textContent = '登録・取込';
     $('#drawer-project').textContent = project ? `${project.name} · ${project.repositoryUrl || 'repository未登録'}` : '';
-    $('#drawer-body').innerHTML = `<section class="detail-section"><h3>プロジェクトとGitHub snapshot</h3><div class="actions">${button('プロジェクトを登録', 'add-project')}${button('GitHub snapshotを読み込む', 'import-snapshot')}</div></section>${project ? `<section class="detail-section"><h3>このプロジェクトの目標・作業</h3><div class="actions">${button('目標を登録', 'add-goal')}${cloudMode || !state.goals.length ? '' : button('成果を登録','add-outcome')}${cloudMode ? '' : button('期間を作成', 'period')}<button class="button secondary" id="add-task" data-action="add-task">作業を登録</button></div>${!cloudMode && navigator.locks && !store.status().readOnly && (!manualSession || manualSession.signal.aborted) ? '<div class="actions">' + button('CLI接続を許可', 'connect-plan') + '<small>このプロジェクトの手動計画を30分間、読み書きできます。</small></div>' : ''}</section><section id="github-snapshot" class="github-snapshot" aria-label="GitHub snapshot">${renderGithubSnapshot(project)}</section>` : ''}`;
+    $('#drawer-body').innerHTML = `<section class="detail-section"><h3>プロジェクトとGitHub snapshot</h3><div class="actions">${button('プロジェクトを登録', 'add-project')}${button('GitHub snapshotを読み込む', 'import-snapshot')}</div></section>${project ? `<section class="detail-section"><h3>このプロジェクトの目標・作業</h3><div class="actions">${button('目標を登録', 'add-goal')}${cloudMode || !state.goals.length ? '' : button('成果を登録','add-outcome')+button('中間マイルストーン','milestone')}${cloudMode ? '' : button('期間を作成', 'period')}<button class="button secondary" id="add-task" data-action="add-task">作業を登録</button></div>${!cloudMode && navigator.locks && !store.status().readOnly && (!manualSession || manualSession.signal.aborted) ? '<div class="actions">' + button('CLI接続を許可', 'connect-plan') + '<small>このプロジェクトの手動計画を30分間、読み書きできます。</small></div>' : ''}</section><section id="github-snapshot" class="github-snapshot" aria-label="GitHub snapshot">${renderGithubSnapshot(project)}</section>` : ''}`;
     return;
   }
   $('#drawer-project').textContent = type === 'add-project' ? '' : `${findProject(workspace, panel.projectId).name} · ${findProject(workspace, panel.projectId).repositoryUrl || 'repository未登録'}`;
@@ -1075,6 +1090,11 @@ document.addEventListener('click', async event => {
     const limit = $('#approval-limit-mode').value === 'unlimited' ? null : /^\d+$/.test(raw) ? Number(raw) : NaN;
     await commitWorkspace(draft => setApprovalLimit(draft, projectId, limit, { shareByRepository: cloudMode }), '承認待ちの上限を保存しました', null, true, ['approval-limit-mode', 'approval-limit']); return;
   }
+  if (action === 'milestone' && !cloudMode && state?.goals.length) {
+    openPanel('milestone', id);
+    $('#milestone-name').focus();
+    return;
+  }
   if (action === 'add-outcome' && !cloudMode && state?.goals.length) {
     openPanel(action,id);
     $('#outcome-title').focus();
@@ -1165,6 +1185,25 @@ document.addEventListener('submit', async event => {
   event.preventDefault();
   if (busy || store.status().readOnly) return;
   const fields = new FormData(form), type = form.dataset.form;
+  if (type === 'milestone' && !cloudMode && panel?.type === type) {
+    const { projectId, id } = panel;
+    if (projectId !== workspace.selectedProjectId) return;
+    const input = Object.fromEntries(fields);
+    if (state.milestones?.some(m => m.id === id)) input.id = id;
+    let savedId;
+    const saved = await commitWorkspace(draft => updateProject(draft, projectId, data => {
+      savedId = saveMilestone(data, projectId, input);
+    }), '中間マイルストーンを保存しました', closePanel, false);
+    if (saved) {
+      const visible = (selector, key) => [...document.querySelectorAll(selector)]
+        .find(el => el.dataset.id === key && el.getClientRects().length);
+      const target = visible('.checkpoint-row button', savedId)
+        ?? visible('.overview-actions [data-action="milestone"]', input.goalId)
+        ?? $('summary[aria-label="プロジェクトの操作"]');
+      target?.focus();
+    }
+    return;
+  }
   if (type === 'period' && !cloudMode && panel?.type === 'period') {
     const { projectId, id, owner: taskId } = panel;
     if (projectId !== workspace.selectedProjectId) return;

@@ -1,5 +1,5 @@
 import { addOutcome, outcomeOwners, placeTask } from './manual-outcome.mjs';
-import { addGoal, addTask, findProject, setTaskCriteria, updateProject } from './workspace.mjs';
+import { addGoal, addTask, findProject, saveMilestone, setTaskCriteria, updateProject } from './workspace.mjs';
 import { criteriaProgress, findGoal, findTask, goalProgress, issueProgress, iterationTiming, setCriterion, setEstimate,
   setIteration, setOwner, taskTiming, transition } from './engine.mjs';
 import { savePeriod } from './manual-period.mjs';
@@ -7,6 +7,7 @@ import { savePeriod } from './manual-period.mjs';
 const schema = {
   'outcome.add': ['goalId','title'],
   'goal.add': ['title'], 'goal.update': ['id','title'],
+  'milestone.add': ['title','goalId','date'], 'milestone.update': ['id','title','goalId','date'],
   'period.add': ['title','startDate','endDate'], 'period.update': ['id','title','startDate','endDate'],
   'task.add': ['title','goalId','status','criteria','owner','estimatePoints','iterationId','parentId','estimateRole'],
   'task.update': ['id','title','criteria','owner','estimatePoints','iterationId','parentId','estimateRole'],
@@ -26,6 +27,7 @@ function edit(data, projectId, op) {
   check(fields && typeof op.op === 'string' && Object.keys(op).every(k=>k==='op'||fields.includes(k)));
   if (fields.includes('id')) check(typeof op.id === 'string' && op.id.length);
   if (op.op.endsWith('.update')) check(fields.some(field => field !== 'id' && Object.hasOwn(op, field)));
+  if (op.op.startsWith('milestone.')) return saveMilestone(data,projectId,op);
   if (op.op==='outcome.add') return addOutcome(data,projectId,op).id;
   if (op.op==='goal.add') return addGoal(data,projectId,{title:title(op.title)}).id;
   if (op.op==='goal.update') {
@@ -100,6 +102,7 @@ export async function listManualPlan(workspace,projectId) {
     outcomes:data.parentIssues.filter(p=>p.outcome).map(({id,title,goalId})=>({
       id,title,goalId,owners:outcomeOwners(data,id),progress:issueProgress(data,id)
     })),
+    milestones:(data.milestones ?? []).map(({id,title,goalId,date})=>({id,title,goalId,date})),
     periods:data.iterations.map(({id,title,startDate,durationDays})=>({
       id,title,startDate,endDate:iterationTiming({startDate,durationDays}).endDate
     })),

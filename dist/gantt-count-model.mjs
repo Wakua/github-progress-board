@@ -1,3 +1,4 @@
+import { statusKey } from './github-status.mjs';
 import { validWorkProgress } from './milestone-schedule.mjs';
 import { dateDay, dayString, nextWeekday } from './milestone-schedule-math.mjs';
 
@@ -6,6 +7,7 @@ export const DEFAULT_RATES = Object.freeze({
 });
 
 const statuses = Object.keys(DEFAULT_RATES);
+const rateNames = new Map(statuses.map(name => [statusKey(name), name]));
 const priorities = ['P0', 'P1', 'P2'];
 const states = ['review', 'active', 'blocked', 'todo', 'unknown', 'done'];
 
@@ -16,11 +18,11 @@ export function validRates(obj) {
 }
 
 function taskState(task, status) {
-  if (task.item.state === 'closed' || status === 'Done') return 'done';
+  if (task.item.state === 'closed' || status === 'done') return 'done';
   if (task.blockedBy?.some(issue => issue.state === 'open')) return 'blocked';
-  if (['In Review', 'レビュー中', '確認待ち'].includes(status) || task.pullRequests?.some(pr => pr.draft === false)) return 'review';
-  if (['In Progress', '進行中', '作業中'].includes(status)) return 'active';
-  if (['Backlog', 'Ready', 'Todo', '準備', '未着手'].includes(status)) return 'todo';
+  if (['in review', 'レビュー中', '確認待ち'].includes(status) || task.pullRequests?.some(pr => pr.draft === false)) return 'review';
+  if (['in progress', '進行中', '作業中'].includes(status)) return 'active';
+  if (['backlog', 'ready', 'todo', '準備', '未着手'].includes(status)) return 'todo';
   return 'unknown';
 }
 
@@ -31,14 +33,16 @@ function taskPriority(project) {
 function countRow(key, task, planning, rates) {
   const project = task.projects.find(p => p.id === planning.sourceProjectId);
   const status = project?.status ?? null;
+  const normalized = statusKey(status);
+  const rateName = rateNames.get(normalized);
   const read = planning.workProgressPercent;
-  const inferred = read?.problem === null && read.value === null && statuses.includes(status);
-  const progress = inferred ? rates[status] : validWorkProgress(read) ? read.value : null;
+  const inferred = read?.problem === null && read.value === null && rateName !== undefined;
+  const progress = inferred ? rates[rateName] : validWorkProgress(read) ? read.value : null;
   const { number, title, url } = task.item;
   const validUrl = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/[1-9]\d*$/.test(url) &&
     !/\/\.+\//.test(url) && url.toLowerCase() === key && url.endsWith('/' + number);
   return {
-    key, number, title, url: validUrl ? url : null, state: taskState(task, status),
+    key, number, title, url: validUrl ? url : null, state: taskState(task, normalized),
     status, priority: taskPriority(project), progress, inferred,
   };
 }
