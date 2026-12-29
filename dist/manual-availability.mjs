@@ -1,0 +1,115 @@
+import { taskOwner, taskTiming, todayInTokyo } from './engine.mjs';
+
+export const activityNames = { working:'作業中', free:'空き', waiting:'確認待ち', unknown:'不明' };
+
+export function participants(task) {
+  return [taskOwner(task), ...(task.coOwners ?? [])].filter(Boolean);
+}
+
+export function setCoOwners(task, names) {
+  if (!Array.isArray(names) || names.some(name => typeof name !== 'string' || !name.trim() || name.trim().length > 60 || /[\r\n]/.test(name))) {
+    throw new Error('共同担当は1人ずつ60文字以内で入力してください。');
+  }
+  if (names.length) task.coOwners = names.map(name => name.trim());
+  else delete task.coOwners;
+  validateTeam(task);
+}
+
+function validateTeam(task) {
+  if (task.coOwners === undefined) return;
+  if (!Array.isArray(task.coOwners) || task.coOwners.some(name =>
+    typeof name !== 'string' || !name || name.length > 60 || name !== name.trim() || /[\r\n]/.test(name))) {
+    throw new Error('共同担当を確認してください。');
+  }
+  if (task.coOwners.length && !taskOwner(task)) throw new Error('共同担当を登録するには主担当を指定してください。');
+  const team = participants(task);
+  if (new Set(team).size !== team.length) throw new Error('同じ担当者が複数回指定されています。');
+}
+
+function assigned(data, owner) {
+  return data.tasks.filter(task => participants(task).includes(owner));
+}
+
+function checkEntry(data, {owner, state, taskId}) {
+  if (typeof owner !== 'string' || !Object.hasOwn(activityNames,state) || typeof state !== 'string') {
+    throw new Error('担当者と稼働の状態を確認してください。');
+  }
+  const tasks = assigned(data,owner);
+  if (!tasks.length) throw new Error('この計画の担当者を選んでください。');
+  if (state === 'working' || state === 'waiting') {
+    if (!tasks.some(t=>t.id===taskId && t.status!=='done')) throw new Error('担当している未完了の作業を選んでください。');
+  } else if (taskId != null) throw new Error('空き・不明には作業を指定できません。');
+  if (state === 'free' && tasks.some(t=>t.status==='active' || t.status==='review')) {
+    throw new Error('作業中・確認待ちの作業が残っています。先に作業の状態を確認してください。');
+  }
+}
+
+export function recordActivity(data, {owner,state,taskId=null}) {
+  checkEntry(data,{owner,state,taskId});
+  const entries = (data.activities ?? []).filter(entry=>entry.owner!==owner);
+  entries.push({owner,state,taskId,recordedAt:new Date().toISOString()});
+  data.activities = entries;
+  return owner;
+}
+
+export function validateAvailability(data) {
+  for (const task of data.tasks) validateTeam(task);
+  if (data.activities === undefined) return;
+  if (!Array.isArray(data.activities)) throw new Error('稼働の記録を確認してください。');
+  const seen = new Set();
+  for (const entry of data.activities) {
+    if (!entry || seen.has(entry.owner) || typeof entry.recordedAt !== 'string' ||
+        !Number.isFinite(Date.parse(entry.recordedAt))) throw new Error('稼働の記録を確認してください。');
+    seen.add(entry.owner);
+    checkEntry(data,entry);
+  }
+}
+
+// A plan edit cannot make an earlier declaration of availability valid again.
+export function assignmentStamp(data,owner) {
+  return JSON.stringify(assigned(data,owner).map(t=>[t.id,t.status,t.iterationId,
+    data.iterations.find(i=>i.id===t.iterationId)?.startDate,
+    data.iterations.find(i=>i.id===t.iterationId)?.durationDays]));
+}
+
+export function availability(data, today=todayInTokyo()) {
+  const people = new Map();
+  for (const task of data.tasks) for (const name of participants(task)) {
+    if (!people.has(name)) people.set(name,[]);
+    people.get(name).push(task);
+  }
+  return [...people].map(([owner,tasks])=>{
+    const entry = data.activities?.find(a=>a.owner===owner);
+    if (entry && todayInTokyo(new Date(entry.recordedAt))===today) {
+      return {owner,state:entry.state,taskIds:entry.taskId ? [entry.taskId] : [],recordedAt:entry.recordedAt};
+    }
+    const working = tasks.filter(t=>t.status==='active');
+    const waiting = tasks.filter(t=>t.status==='review');
+    return {owner,state:working.length?'working':waiting.length?'waiting':'unknown',
+      taskIds:(working.length ? working : waiting).map(t=>t.id),recordedAt:null};
+  });
+}
+
+// Compare inclusive calendar dates, even when two different iterations touch on the same day.
+export function assignmentWarnings(data) {
+  const warnings = [], calendars = new Map();
+  for (const task of data.tasks) {
+    if (task.status === 'done') continue;
+    const {startDate:start,endDate:end} = taskTiming(data,task);
+    for (const owner of new Set(participants(task))) {
+      if (!start || !end) {
+        warnings.push({owner,taskIds:[task.id],reason:'undated'});
+        continue;
+      }
+      if (!calendars.has(owner)) calendars.set(owner,[]);
+      const periods = calendars.get(owner);
+      for (const other of periods) {
+        if (start>other.end || end<other.start) continue;
+        warnings.push({owner,taskIds:[other.id,task.id],reason:'overlap',
+          start:start>other.start?start:other.start,end:end<other.end?end:other.end});
+      }
+      periods.push({id:task.id,start,end});
+    }
+  }
+  return warnings;
+}

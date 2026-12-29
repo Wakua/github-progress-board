@@ -72,6 +72,28 @@
 - 「表示範囲外」は、開始日か終了日が今日（日本時間）から3,660日を超えて離れている。
   日付は作業の詳細で確認できる。
 
+## 担当者別の予定と稼働を見る
+
+ブラウザ保存の「全作業ガント」で「担当者別」を押すと、担当者ごとに作業と期間が並ぶ。
+もう一度押すと、目標別の表示に戻り、中間マイルストーンも確認できる。
+担当者で絞り込むと、主担当の作業と共同で担当する作業の両方が残る。
+
+1. 作業名から「担当を編集」を開く。
+   主担当に加えて、共同担当を1行に1人ずつ入力する。
+   同じ人が担当する未完了の作業で期間が重なると、相手の作業と重なる日付が出る。
+   期間が分からない場合は「重複未確認」と表示する。
+2. 予定を確かめて「担当を更新」を押す。
+   作業は各人の行に出るが、作業数は1件のままで、見積は主担当にだけ加算する。
+   期間を変更するときは「割当を更新」を別に押す。
+3. 担当者名の横の状態を選び、現在の稼働を記録する。
+   「作業中」「確認待ち」は担当している未完了の作業を1件選ぶ。
+   「空き」「不明」では作業を選ばない。
+   記録しても、作業そのものの進捗や完了条件は変わらない。
+
+[現在の稼働の判定](specification.md#手動計画の担当者別の稼働)はプロジェクトごとに行う。
+保存HTMLでは保存時点の稼働を閲覧できる。
+共同担当や稼働の記録を含む計画を新たにクラウドへ移す操作は、ほかの計画を含めて移行前に止まる。
+
 ## ローカルのCLIを接続する
 
 1. [起動手順](../README.md#起動と検証)に従い、計画を保存したブラウザで同じURLを開く。
@@ -130,8 +152,36 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 | period.add | `title`、`startDate`、`endDate`。日付は YYYY-MM-DD |
 | period.update | `id` と期間名、開始日、終了日のうち変更する項目 |
 | task.add | `title`、`goalId`。任意で `status` と下の作業の更新項目も指定できる |
-| task.update | `id` と `parentId`、`estimateRole`、`title`、`owner`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
+| task.update | `id` と `parentId`、`estimateRole`、`title`、`owner`、`coOwners`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
+| activity.set | 担当者名 `owner`、稼働の状態 `state`。作業中・確認待ちでは担当する作業の `taskId` も指定 |
 | progress.set | 作業の `id` と `status`、完了条件の番号 `criterion` と真偽値 `checked` の組、成果の記録 `evidence` のうち変更する項目 |
+
+### 共同担当と現在の稼働
+
+計画を更新する人は `task.add` または `task.update` で主担当を `owner`、共同担当を `coOwners` に渡す。
+共同担当は名前の配列で、指定すると全員を置き換える。
+省略すると更新前の割当を保ち、空配列で解除する。
+主担当を解除するときは共同担当も外す。
+同じ人を重ねて指定できない。
+
+実際の稼働は `activity.set` で記録する。
+`state` には `working`（作業中）、`waiting`（確認待ち）、`free`（空き）、`unknown`（不明）のいずれかを指定する。
+次は既に担当者がいる作業の例で、`a` は `list` で得た作業IDに置き換える。
+
+```json
+[
+  {"op":"task.update","id":"a","owner":"青木","coOwners":["井上"]},
+  {"op":"activity.set","owner":"青木","state":"working","taskId":"a"},
+  {"op":"activity.set","owner":"井上","state":"working","taskId":"a"}
+]
+```
+
+`list` の `availability` で担当者名、状態、対象の作業ID、記録日時を確認できる。
+`recordedAt` が `null` なら本日の記録はない。
+`list` と `apply` の `assignmentWarnings` は未完了の作業を対象に、期間の重複（`overlap`）と期間の未設定（`undated`）を返す。
+警告で保存は止まらない。
+
+### 作業の見積と状態
 
 手動計画の `estimatePoints` は0以上で、小数も指定できる。
 `0` は[見積済みの0pt](specification.md#表示ルール)を表す。

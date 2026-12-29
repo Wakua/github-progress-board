@@ -1,3 +1,4 @@
+import { assignmentStamp, validateAvailability } from './manual-availability.mjs';
 import { validateOutcomes } from './manual-outcome.mjs';
 import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo, validateManualEstimate } from './engine.mjs';
 import { validateSnapshot, attachSnapshot, repositoryKey, isApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
@@ -126,6 +127,7 @@ function validateProject(project) {
     if (task.status === 'done' && (!task.criteria.length || task.criteria.some(criterion => !criterion.checked))) fail('完了の根拠となる条件を確認してください。');
     if (task.decisionId !== undefined && !data.decisions.some(decision => decision.id === task.decisionId && decision.taskId === task.id)) fail('判断待ちを確認してください。');
   }
+  validateAvailability(data);
   validateOutcomes(data);
   const visiting = new Set(), visited = new Set();
   const visit = taskId => {
@@ -230,7 +232,13 @@ export function importSnapshots(workspace, snapshots, targets, makeId = () => cr
 
 export function updateProject(workspace, projectId, action) {
   const project = findProject(workspace, projectId);
+  const prior = new Map(project.data.activities?.map(a=>[a,assignmentStamp(project.data,a.owner)]));
   action(project.data);
+  if (prior.size && project.data.activities) {
+    project.data.activities = project.data.activities.filter(a =>
+      !prior.has(a) || prior.get(a) === assignmentStamp(project.data,a.owner));
+    if (!project.data.activities.length) delete project.data.activities;
+  }
   // Existing engine writes local history; stamp it at the workspace boundary.
   for (const entry of project.data.history) if (entry.projectId === undefined) entry.projectId = projectId;
 }

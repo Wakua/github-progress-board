@@ -193,7 +193,7 @@ function load() {
     unchecked.length ? `<button class="plain-action warn" data-panel="unchecked">重複未確認 ${unchecked.length}件</button>` : '',
   ].join('');
   for (const button of $('#alerts').querySelectorAll('button')) button.onclick = () => openDetails(button.dataset.panel, button);
-  const taskRow = (item, prerequisite) => {
+  const taskRow = (item, prerequisite, person) => {
     const prerequisiteLabel = prerequisite ? '<span class="gantt-prerequisite">条件外の前提</span>' : '';
     const critical = milestone.criticalTaskKeys.includes(item.key);
     const point = item.durationDays === 0;
@@ -201,10 +201,21 @@ function load() {
     const phase = taskPhase(source(item.key));
     const unavailable = !milestone.manual && item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
     const row = options.countRows?.get(item.key);
-    const name = options.wide ? wideTask(item,taskOwnerLabel(taskOwner(source(item.key))),phase,
+    const issue = source(item.key);
+    const team = issue?.coOwners ?? [];
+    const main = taskOwner(issue);
+    const assigned = options.byOwner ? person : main;
+    const activity = options.byOwner ? milestone.staff.find(a=>a.owner===person) : null;
+    const active = activity?.recordedAt && activity.keys.includes(item.key);
+    const personText = options.byOwner
+      ? (active ? '現在' : assigned===null ? '未定' : assigned===main ? '主担当' : '共同')
+      : taskOwnerLabel(main) + (team.length ? ' ＋'+team.length : '');
+    const conflict = options.byOwner ? conflicts.get(item.key)?.some(w=>w.owner===person) : conflicts.has(item.key);
+    const label = options.byOwner && active ? {...item,manualStatus:assigned===main?'主担当':'共同'} : item;
+    const name = options.wide ? wideTask(label,personText,phase,
       rowProgress(item.key).label,title(item.key),
       [critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
-      { priority:row?.priority, selected:options.selection?.priority, waiting:waiting.has(item.key), conflict:conflicts.has(item.key), stage:testStage(source(item.key)) })
+      { priority:row?.priority, selected:options.selection?.priority, waiting:waiting.has(item.key), conflict, stage:testStage(source(item.key)) })
       : `<div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div>`;
     const meter = row?.progress != null ? '<span class="count-progress" style="--fill:'+row.progress+'%">'+
       row.progress+'%'+(row.inferred?' 換算':'')+'</span>' : '';
@@ -268,7 +279,7 @@ function load() {
   function renderEntries(entries, depth, insideGoal = false) {
     return entries.map(entry => {
       if (entry.task) {
-        const row = taskRow(entry.task, entry.prerequisite);
+        const row = taskRow(entry.task, entry.prerequisite, entry.person);
         return plan && depth === 0 ? '<div class="gantt-plan-goal">'+row+planDetailsForRow(entry.key)+'</div>' : row;
       }
       const id = options.arrowId + '-group-' + groupIndex++;
@@ -295,6 +306,27 @@ function load() {
     }).join('');
   }
   $('#rows').innerHTML = renderEntries(options.groups, 0);
+  if (options.byOwner) {
+    const entries = new Map(options.groups.map(g=>[g.key,g]));
+    for (const toggle of chart.querySelectorAll('[data-parent]')) {
+      const activity = entries.get(toggle.dataset.parent)?.activity;
+      if (!activity) continue;
+      const label = document.createElement(options.editMilestones ? 'button' : 'span');
+      label.className = 'staff-state';
+      label.dataset.state = activity.state;
+      const inferred = !activity.recordedAt && ['working','waiting'].includes(activity.state);
+      label.textContent = activity.label + (inferred ? '（推定）' : '');
+      const context = options.editMilestones ? '稼働を記録' : '保存時の稼働';
+      label.title = activity.owner+'の'+context+' · '+label.textContent;
+      if (options.editMilestones) {
+        label.type = 'button';
+        label.dataset.action = 'activity';
+        label.dataset.owner = activity.owner;
+        label.setAttribute('aria-label',label.title);
+      }
+      toggle.after(label);
+    }
+  }
   for (const button of chart.querySelectorAll('.gantt-plan-relation button')) {
     button.onclick = () => openDetails(button.dataset.relation, button);
   }
@@ -509,8 +541,14 @@ function showDetails(key) {
     if (milestone.manual && item) {
       const estimate = original.planning.estimatePoints.value;
       body = '<dl class="facts">'+fact('状態',escape(item.manualStatus))+fact('担当',owner)+
+        (original.coOwners?.length ? fact('共同担当',escape(original.coOwners.join('、'))) : '')+
         fact('イテレーション',escape(item.iterationTitle))+fact('開始日 ～ 期限',escape(item.period))+
         fact('見積',estimate == null ? '未入力' : estimate+'pt')+'</dl>'+taskDependencyDetails(key,original);
+      for (const warning of conflicts.get(key) ?? []) {
+        body += '<p class="warn">'+escape(warning.owner)+'の重複 '+escape(warning.start.date)+' ～ '+escape(warning.finish.date)+'　'+
+          warning.taskKeys.filter(other=>other!==key).map(taskLink).join(' ')+'</p>';
+      }
+      if (options.editMilestones) body += '<button type="button" class="manual-team">担当を編集</button>';
     } else if (plan?.closedWithoutSchedule.has(key)) {
       const period = original.completion.value === 'done' ? '完了済み（実績日不明）' : 'リリース終了';
       body = '<dl class="facts">'+fact('期間',period)+fact('担当',owner)+'</dl>';
@@ -567,6 +605,12 @@ function showDetails(key) {
   }
   $('#details-title').textContent = heading;
   $('#details-body').innerHTML = body;
+  const editTeam = $('#details-body').querySelector('.manual-team');
+  if (editTeam) editTeam.onclick = () => {
+    dialog.close();
+    restoreDetailsFocus();
+    options.editTeam(key.slice('local:'.length));
+  };
   const sourcePicker = dialog.querySelector('[data-source-project]');
   if (sourcePicker) sourcePicker.onchange = () => options.onSourceProject?.(key, sourcePicker.value);
   $('#details-body').scrollTop = 0;

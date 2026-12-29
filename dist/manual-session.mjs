@@ -1,3 +1,4 @@
+import { assignmentWarnings } from './manual-availability.mjs';
 import { findProject } from './workspace.mjs';
 import { applyManualPlan, listManualPlan, manualRevision } from './manual-plan.mjs';
 
@@ -29,7 +30,8 @@ export function startManualSession({projectId,store,save,notify}) {
       }
       ids=applyManualPlan(draft,projectId,command.operations);
     });
-    return {ids,projectId,revision:await manualRevision(findProject(store.snapshot(),projectId).data)};
+    const saved=findProject(store.snapshot(),projectId).data;
+    return {ids,projectId,revision:await manualRevision(saved),assignmentWarnings:assignmentWarnings(saved)};
   }
   async function post(path,data) {
     const response=await fetch('/api/manual-plan/'+path,{

@@ -5,7 +5,7 @@ const preferenceKey = userId => `progress-tool.selection.${userId}`;
 const canonical = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 export function planWorkspaceMigration(current, incoming) {
   validateWorkspace(current); validateWorkspace(incoming);
-  const next = structuredClone(current), added = [], skipped = [], blocked = [], marked = [];
+  const next = structuredClone(current), added = [], skipped = [], blocked = [], marked = [], shared = [];
   for (const project of incoming.projects) {
     const existing = current.projects.find(item => item.id === project.id);
     if (existing) {
@@ -16,13 +16,16 @@ export function planWorkspaceMigration(current, incoming) {
     const hasOutcomes = project.data.parentIssues.some(parent => parent.outcome);
     if (hasOutcomes) blocked.push(`「${project.name}」`);
     if (project.data.milestones?.length) marked.push(`「${project.name}」`);
-    if (!hasOutcomes && !project.data.milestones?.length) {
+    const hasTeam = project.data.activities?.length || project.data.tasks.some(t=>t.coOwners?.length);
+    if (hasTeam) shared.push(`「${project.name}」`);
+    if (!hasTeam && !hasOutcomes && !project.data.milestones?.length) {
       next.projects.push(structuredClone(project));
       added.push(project.id);
     }
   }
-  if (blocked.length || marked.length) {
+  if (blocked.length || marked.length || shared.length) {
     const reasons = [
+      shared.length ? `${shared.join('、')}に共同担当または稼働の記録があります。クラウドでは編集できません。` : '',
       blocked.length ? `${blocked.join('、')}に成果があります。クラウドでは所属や見積枠を変更できません。` : '',
       marked.length ? `${marked.join('、')}に中間マイルストーンがあります。クラウドでは編集できません。` : '',
     ];
