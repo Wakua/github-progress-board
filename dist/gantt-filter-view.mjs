@@ -56,6 +56,28 @@ function wideFilters(host, selection, update) {
   };
 }
 
+// Group references to the same work. Keep the goal tree for totals and details.
+function byPerson(rows, issues, staff, selected) {
+  const groups = new Map();
+  function visit(entries) {
+    for (const entry of entries) {
+      if (!entry.task) { visit(entry.children); continue; }
+      const issue = issues.get(entry.key);
+      for (const person of [taskOwner(issue), ...(issue.coOwners ?? [])]) {
+        if (!entry.prerequisite && selected !== undefined && selected !== person) continue;
+        if (!groups.has(person)) groups.set(person,[]);
+        groups.get(person).push({...entry, person});
+      }
+    }
+  }
+  visit(rows);
+  return [...groups].sort(([a],[b])=>taskOwnerLabel(a).localeCompare(taskOwnerLabel(b),'ja'))
+    .map(([person,children])=>({
+      key:person===null?'unassigned':'staff:'+person, title:taskOwnerLabel(person), children,
+      activity:staff.find(a=>a.owner===person),
+    }));
+}
+
 export function mountFilteredGantt(chart, input, result, milestone, options, { host, selection }) {
   const { groups, fold } = options;
   host.hidden = groups.length === 0;
@@ -81,7 +103,11 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   function index(entries) {
     for (const entry of entries) {
       fullGroups.set(entry.key, entry);
-      if (entry.task) owners.add(taskOwner(issues.get(entry.key)));
+      if (entry.task) {
+        const issue = issues.get(entry.key);
+        owners.add(taskOwner(issue));
+        if (milestone.manual) for (const name of issue.coOwners ?? []) owners.add(name);
+      }
       else index(entry.children);
     }
   }
@@ -136,6 +162,18 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   if (wide && milestone.manual) {
     host.querySelector('.phase-menu').remove();
     host.querySelector('.modes').remove();
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.textContent = '担当者別';
+    toggle.title = options.editMilestones ? '担当者別の予定と稼働' : '担当者別の予定と保存時の稼働';
+    toggle.className = 'staff-toggle';
+    toggle.setAttribute('aria-pressed',String(!!selection.byOwner));
+    toggle.onclick = () => {
+      selection.byOwner = !selection.byOwner;
+      toggle.setAttribute('aria-pressed',String(selection.byOwner));
+      update();
+    };
+    host.prepend(toggle);
   }
   const conflict = new Set(result.overlaps.flatMap(entry=>entry.taskKeys));
   function include(entry,issue) {
@@ -200,11 +238,13 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
       syncFilters();
       host.querySelector('.timeline-toolbar')?.remove();
     }
+    const grouped = wide && milestone.manual && selection.byOwner;
+    const display = grouped ? byPerson(visible,issues,milestone.staff,selection.owner) : visible;
     chart.innerHTML = ganttTemplate;
     controller = mountGanttChart(chart, input, result, milestone, {
-      ...options, wide, selection, groups: visible, fullGroups, unfilteredGroups: groups, dependencyData,
+      ...options, wide, selection, byOwner:grouped, groups: display, fullGroups, unfilteredGroups: groups, dependencyData,
       filteredRowKeys: keepPrerequisites ? filteredRows.keys : null,
-      fold: filtered ? filteredFold : fold, filterFocus: owner,
+      fold: grouped ? (selection.staffFold ??= {collapsed:false,parents:new Set()}) : filtered ? filteredFold : fold, filterFocus: owner,
       onScale: scale => { options.scale = scale; options.onScale?.(scale); },
     });
     if (wide && !noMatches) host.append(chart.querySelector('.timeline-toolbar'));
