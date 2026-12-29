@@ -6,7 +6,7 @@ import path from 'node:path';
 import {TestStore} from '../server/test-store.mjs';
 import {planScope} from '../server/test-release-scope.mjs';
 import {seedCase,proposal,save} from './support/test-plan-fixture.mjs';
-import {candidateResult,indexRuns,unitKey,unitHref} from '../dist/testing/release-scope-model.mjs';
+import {candidateResult,indexRuns,recordedVersions,unitKey,unitHref} from '../dist/testing/release-scope-model.mjs';
 
 function fixture(t) {
   const dir = mkdtempSync(path.join(tmpdir(),'scope-'));
@@ -119,6 +119,8 @@ test('同名ビルドでも対象版を分け、版変更後の訂正は元の�
   assert.equal(judge().latest.entryId,first);
   p=store.correctResult({...packet(),corrector:'岡田',status:'Blocked',comment:'確認中'});
   const corrected=p.history[0].id;
+  assert.equal(recordedVersions(p).get(first),plan.version);
+  assert.equal(recordedVersions(p).get(corrected),'2.0');
   assert.equal(judge().latest.entryId,first);
   p=save(store,{...p,version:'2.0'});
   p=reopen().loadPlans().plans[0];

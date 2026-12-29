@@ -7,6 +7,7 @@ import {mountCaseEditor} from './case-view.mjs';
 import {createCaseRepository} from './repository.mjs';
 import {relatedRequirements,resultBodyState} from './result-context.mjs';
 import {resultEntries,bugForm,reportLink,earlierRecords} from './result-bug.mjs';
+import {recordedVersions} from './release-scope-model.mjs';
 import {openScope,showEvidence} from './release-scope.mjs';
 const planRepository=createPlanRepository();
 const session=createPlanSession(planRepository);
@@ -760,6 +761,8 @@ function showRecord(plan,id,envId) {
  const title = esc(executionCase(plan,id).title);
  const entries=resultEntries(plan,r);
  const latest=entries[0];
+ const versions=recordedVersions(plan);
+ const versionOf=entry=>planVersion({version:versions.get(entry?.id)});
  const currentRun=entries.slice(0,entries.findIndex(h=>!h.corrector)+1);
  const changes = plan.history.filter(h=>h.corrector && h.after.caseId === id && h.after.envId === envId);
  const editable = plan.state === 'In Progress' && plan.caseSnapshots?.[id];
@@ -769,7 +772,7 @@ function showRecord(plan,id,envId) {
    ${r.comment ? `<dt>コメント</dt><dd>${esc(r.comment)}</dd>` : ''}
    <dt>実施者</dt><dd>${esc(r.performer)} · ${esc(localTime(r.date))}</dd>
   </dl>
-  <p class="entry-version">確認する版　${planVersion(plan)}</p><p>実施ビルド　${esc(latest?.after.build || "未記録")}</p>
+  <p class="entry-version">対象バージョン　${versionOf(latest)}</p><p>実施ビルド　${esc(latest?.after.build || "未記録")}</p>
   ${recordContext(plan.caseSnapshots?.[id])}
   <section class="result-followup">
    ${reportLink(latest)}
@@ -778,7 +781,7 @@ function showRecord(plan,id,envId) {
    ${editable && latest ? (r.retest?'<button class="primary" id="record-retest">再テストを記録</button>':'')+
     '<button id="require-retest">'+(r.retest?'再テスト対象から外す':'再テスト対象にする')+'</button>':''}
   </section>
-  ${earlierRecords(entries,esc,localTime)}
+  ${earlierRecords(entries,esc,localTime,versionOf)}
   ${changes.length ? `<section id="result-history"><h3>訂正履歴</h3>
    ${changes.map(h=>`<article><small>${esc(localTime(h.at))} · 訂正者 ${esc(h.corrector)}</small>
    <p>訂正前　${esc(verdict(h.before))}</p><p>訂正後　${esc(verdict(h.after))}</p></article>`).join('')}</section>` : ''}
