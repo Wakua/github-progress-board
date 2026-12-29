@@ -16,6 +16,14 @@
 
 作業名に日付を書いても期限は変わらない。
 
+## 成果を追加して作業を移動する
+
+「登録・取込」から「成果を登録」を開き、目標と成果名を指定する。
+既存作業は作業の詳細で「目標・成果」と「見積の扱い」を選び、「所属を更新」を押す。
+目標の直下にも戻せる。
+[見積枠](specification.md#手動計画の成果と見積枠)を使うときは、先に枠にする作業を「見積枠」にし、同じ成果・担当の明細を「同じ担当の見積枠に含める」にする。
+成果ごとの担当別の合計は目標の内訳で確認できる。
+
 ## 全作業ガントで確認する
 
 保存先が「ブラウザ保存」のとき、作業を登録したら「今日の進捗」で「全作業ガント」を開く。
@@ -76,7 +84,7 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
   node scripts/manual-plan.mjs apply --project $project --revision $period.revision
 ```
 
-`list` で目標（`goals`）、期間（`periods`）、作業（`tasks`）を再確認する。
+`list` で目標（`goals`）、成果（`outcomes`）、期間（`periods`）、作業（`tasks`）を再確認する。
 各作業の `deadline` は割当先の終了日で、日付が決まっていなければ `null`。
 `progress` は作業では完了条件の達成状況、目標では配下の作業と見積による集計を返す。
 
@@ -89,13 +97,15 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 | op | 指定する項目 |
 | --- | --- |
 | goal.add | `title` |
+| outcome.add | `goalId`、`title` |
 | goal.update | `id`、`title` |
 | period.add | `title`、`startDate`、`endDate`。日付は YYYY-MM-DD |
 | period.update | `id` と期間名、開始日、終了日のうち変更する項目 |
 | task.add | `title`、`goalId`。任意で `status` と下の作業の更新項目も指定できる |
-| task.update | `id` と `title`、`owner`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
+| task.update | `id` と `parentId`、`estimateRole`、`title`、`owner`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
 | progress.set | 作業の `id` と `status`、完了条件の番号 `criterion` と真偽値 `checked` の組、成果の記録 `evidence` のうち変更する項目 |
 
+`task.add` と `task.update` の `estimatePoints` は[0ptと未入力を区別する](specification.md#表示ルール)。
 担当、見積、期間の割当は `null` で解除する。
 `criteria` は完了条件の文字列配列で、全件を置き換える。
 `criterion` は0から始まる。
@@ -106,8 +116,22 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 完了条件をすべて確認してから確認待ちにし、成果を確認して完了にする。
 進捗率は計算結果であり、任意の数値は登録しない。
 
+### 所属と見積の扱い
+
+- `parentId` は移動先の目標または成果のID。
+  新規作業で成果を指定するときは、その成果の目標を `goalId` にする。
+  作業の前提は `deps` で照合できる。
+- `estimateRole` は見積枠が `budget`、枠内の明細が `detail`、独立して加算する作業が `null`。
+  移動先で省略すると独立して加算する。
+  同じ成果・担当の見積枠は1件までとし、明細だけが残る変更は保存しない。
+- `outcomes[].owners` は担当別に合計 `totalPoints` を返す。
+  見積枠があれば枠の作業ID `budgetId`、枠 `budgetPoints`、明細 `detailPoints`、未分解 `unallocatedPoints`、超過 `excessPoints` を含む。
+  算出できない値は `null`。
+
+### 判断作業
+
 `decisionId` がある作業は判断作業である。
-CLIから変更できるのは担当、見積、期間の割当だけである。
+CLIから変更できるのは担当、見積、期間の割当、所属と見積の扱いだけである。
 画面で採用する内容と理由を記録すると、判断作業が完了し、元の作業の待ちが解ける。
 
 ## 競合と切断

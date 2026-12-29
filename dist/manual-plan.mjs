@@ -1,13 +1,15 @@
+import { addOutcome, outcomeOwners, placeTask } from './manual-outcome.mjs';
 import { addGoal, addTask, findProject, setTaskCriteria, updateProject } from './workspace.mjs';
-import { criteriaProgress, findGoal, findTask, goalProgress, iterationTiming, setCriterion, setEstimate,
+import { criteriaProgress, findGoal, findTask, goalProgress, issueProgress, iterationTiming, setCriterion, setEstimate,
   setIteration, setOwner, taskTiming, transition } from './engine.mjs';
 import { savePeriod } from './manual-period.mjs';
 
 const schema = {
+  'outcome.add': ['goalId','title'],
   'goal.add': ['title'], 'goal.update': ['id','title'],
   'period.add': ['title','startDate','endDate'], 'period.update': ['id','title','startDate','endDate'],
-  'task.add': ['title','goalId','status','criteria','owner','estimatePoints','iterationId'],
-  'task.update': ['id','title','criteria','owner','estimatePoints','iterationId'],
+  'task.add': ['title','goalId','status','criteria','owner','estimatePoints','iterationId','parentId','estimateRole'],
+  'task.update': ['id','title','criteria','owner','estimatePoints','iterationId','parentId','estimateRole'],
   'progress.set': ['id','status','criterion','checked','evidence']
 };
 
@@ -24,6 +26,7 @@ function edit(data, projectId, op) {
   check(fields && typeof op.op === 'string' && Object.keys(op).every(k=>k==='op'||fields.includes(k)));
   if (fields.includes('id')) check(typeof op.id === 'string' && op.id.length);
   if (op.op.endsWith('.update')) check(fields.some(field => field !== 'id' && Object.hasOwn(op, field)));
+  if (op.op==='outcome.add') return addOutcome(data,projectId,op).id;
   if (op.op==='goal.add') return addGoal(data,projectId,{title:title(op.title)}).id;
   if (op.op==='goal.update') {
     findGoal(data,op.id).title=title(op.title);
@@ -64,6 +67,10 @@ function edit(data, projectId, op) {
       check(Array.isArray(op.criteria) && op.criteria.every(v=>typeof v==='string' && v.trim()));
       setTaskCriteria(data,task.id,op.criteria);
     }
+    if ('parentId' in op || 'estimateRole' in op) {
+      placeTask(data,task,op);
+      if (op.op === 'task.add' && task.goalId !== op.goalId) throw new Error('成果と目標が一致しません。');
+    }
     if ('owner' in op) setOwner(data,task.id,op.owner);
     if ('estimatePoints' in op) setEstimate(data,task.id,op.estimatePoints);
     if ('iterationId' in op) setIteration(data,task.id,op.iterationId);
@@ -90,12 +97,16 @@ export async function listManualPlan(workspace,projectId) {
   const {name,data}=findProject(workspace,projectId);
   return {projectId,name,revision:await manualRevision(data),
     goals:data.goals.map(({id,title})=>({id,title,progress:goalProgress(data,id)})),
+    outcomes:data.parentIssues.filter(p=>p.outcome).map(({id,title,goalId})=>({
+      id,title,goalId,owners:outcomeOwners(data,id),progress:issueProgress(data,id)
+    })),
     periods:data.iterations.map(({id,title,startDate,durationDays})=>({
       id,title,startDate,endDate:iterationTiming({startDate,durationDays}).endDate
     })),
     tasks:data.tasks.map(t=>({
       id:t.id,title:t.title,goalId:t.goalId,parentId:t.parentId,owner:t.owner,estimatePoints:t.estimatePoints,
       iterationId:t.iterationId,deadline:taskTiming(data,t).endDate,status:t.status,criteria:t.criteria,
+      deps:t.deps,estimateRole:t.estimateRole ?? null,
       decisionId:t.decisionId ?? null,
       progress:criteriaProgress(t),evidence:t.evidence
     }))};

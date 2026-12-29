@@ -1,4 +1,5 @@
-import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo } from './engine.mjs';
+import { validateOutcomes } from './manual-outcome.mjs';
+import { orderedTasks, issuePath, iterationTiming, myWork, todayInTokyo, validateManualEstimate } from './engine.mjs';
 import { validateSnapshot, attachSnapshot, repositoryKey, isApprovalLimit, APPROVAL_LIMIT, APPROVAL_LIMIT_MAX } from './github-snapshot.mjs';
 import { isNextActions, isNextActionId, isIssueNumber, MAX_NEXT_ACTIONS } from './next-action.mjs';
 
@@ -98,7 +99,7 @@ function validateProject(project) {
     if (!['unknown', 'todo', 'active', 'review', 'done'].includes(task.status)) fail('作業の状態を確認してください。');
     for (const key of ['group', 'waitReason', 'evidence']) text(task[key], key);
     if (task.owner !== null) text(task.owner, '担当者', false, 60);
-    if (task.estimatePoints !== null && (!Number.isFinite(task.estimatePoints) || task.estimatePoints <= 0)) fail('Estimateを確認してください。');
+    validateManualEstimate(task.estimatePoints);
     if (task.estimateProvenance?.source === 'prepared-estimates-2026-10-04-v1') {
       const p = task.estimateProvenance;
       if (!object(p) || p.source !== 'prepared-estimates-2026-10-04-v1' || p.kind !== 'provisional' || p.points !== task.estimatePoints || !Number.isFinite(p.points) || p.points <= 0 || typeof p.retrospective !== 'boolean' || !Array.isArray(p.range) || p.range.length !== 2 || p.range.some(n => !Number.isFinite(n) || n <= 0) || p.range[0] > p.points || p.range[1] < p.points || !Number.isFinite(Date.parse(p.scopeAt)) || !Number.isFinite(Date.parse(p.recordedAt))) fail('仮見積の注記を確認してください。');
@@ -116,6 +117,7 @@ function validateProject(project) {
     if (task.status === 'done' && (!task.criteria.length || task.criteria.some(criterion => !criterion.checked))) fail('完了の根拠となる条件を確認してください。');
     if (task.decisionId !== undefined && !data.decisions.some(decision => decision.id === task.decisionId && decision.taskId === task.id)) fail('判断待ちを確認してください。');
   }
+  validateOutcomes(data);
   const visiting = new Set(), visited = new Set();
   const visit = taskId => {
     if (visiting.has(taskId)) fail('依存関係が循環しています。');
@@ -230,13 +232,14 @@ export function addGoal(data, projectId, { title, issueNumber: number = null }, 
   data.goals.push(goal); return goal;
 }
 
-export function addTask(data, projectId, { title, goalId, issueNumber: number = null, status = 'unknown', criteria = [] }, makeId = () => crypto.randomUUID()) {
+export function addTask(data, projectId, { title, goalId, issueNumber: number = null, status = 'unknown', criteria = [], estimatePoints = null }, makeId = () => crypto.randomUUID()) {
   text(title, '作業名', true); issueNumber(number);
+  validateManualEstimate(estimatePoints);
   if (!data.goals.some(goal => goal.id === goalId)) fail('このプロジェクトの目標を選んでください。');
   if (!['unknown', 'todo'].includes(status)) fail('登録時の状態を確認してください。');
   const task = { id: makeId(), projectId, title: title.trim(), goalId, parentId: goalId, issueNumber: number, status,
     group: '', deps: [], criteria: criteria.map(value => ({ text: value.trim(), checked: false })),
-    evidence: '', waitReason: '', owner: null, estimatePoints: null, iterationId: null };
+    evidence: '', waitReason: '', owner: null, estimatePoints, iterationId: null };
   data.tasks.push(task); data.order.push(task.id); return task;
 }
 
@@ -259,7 +262,7 @@ export function addDecision(data, projectId, taskId, { title, options, evidence 
   if (choices.length < 2) fail('選択肢を2件以上入力してください。');
   unique(choices, '選択肢');
   if (decider !== null) text(decider, '判断する人', false, 60);
-  if (estimatePoints !== null && (!Number.isFinite(estimatePoints) || estimatePoints <= 0)) fail('Estimateは0より大きい数値で入力してください。');
+  validateManualEstimate(estimatePoints);
   const decisionTask = { id: makeId(), projectId, title: title.trim(), goalId: task.goalId, parentId: task.parentId, issueNumber: null, status: 'todo',
     group: task.group, deps: [], criteria: [{ text: '採用する内容と理由を記録する', checked: false }], evidence: '', waitReason: '',
     owner: decider?.trim() || null, estimatePoints, iterationId: task.iterationId };

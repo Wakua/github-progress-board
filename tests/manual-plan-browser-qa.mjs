@@ -31,6 +31,10 @@ try {
   page.setDefaultTimeout(6500);
   const button = name=>page.getByRole('button',{name,exact:true});
   const photo = name=>process.env.QA_SCREEN_DIR && page.screenshot({path:join(process.env.QA_SCREEN_DIR,name+'.png'),animations:'disabled'});
+  const manage = async () => {
+    await page.locator('.entry-tools summary').click();
+    await page.locator('[data-action=manage]').first().click();
+  };
   const input = emptyWorkspace();
   for (const id of ['other','target']) {
     const {data}=registerProject(input,{name:'架空計画 '+id},()=>id);
@@ -97,8 +101,9 @@ try {
   assert.equal(data.tasks.filter(t=>t.iterationId===period.id).length,2);
   assert.deepEqual((await read()).projects[0],input.projects[0]);
   await photo('05-iterations');
-  await page.locator('[data-action=manage]').first().click();
+  await manage();
   await button('CLI接続を許可').click();
+  await page.locator('.entry-tools summary').click();
   await button('接続キーをコピー').click();
   const key=await page.evaluate(()=>window.qaKey);
   assert.ok(/^[a-f0-9]{64}$/.test(key));
@@ -144,13 +149,15 @@ try {
   ]);
   const [goalId,iterationId]=created.ids;
   const added=await cli('target',created.revision,[
-    {op:'task.add',goalId,iterationId,title:'会場の準備',status:'todo',owner:'担当A',estimatePoints:2,criteria:['確認済み']}
+    {op:'task.add',goalId,iterationId,title:'会場の準備',status:'todo',owner:'担当A',estimatePoints:0,criteria:['確認済み']}
   ]);
   const [id]=added.ids;
+  assert.equal((await cli()).tasks.find(t=>t.id===id).estimatePoints,0);
   await cli('target',added.revision,[
     {op:'period.update',id:iterationId,endDate:'2027-01-11'},
     {op:'goal.update',id:goalId,title:'会場の設営'},
     {op:'task.update',id,owner:'担当B',title:'機材の設置'},
+    {op:'task.update',id:'t13',estimatePoints:0},
     {op:'progress.set',id,status:'active',criterion:0,checked:true},
     {op:'progress.set',id,status:'review',evidence:'架空の確認記録'}
   ]);
@@ -159,26 +166,59 @@ try {
   assert.equal(entry.status,'review');
   assert.equal(entry.deadline,'2027-01-11');
   assert.equal(entry.owner,'担当B');
+  assert.equal(result.tasks.find(t=>t.id==='t13').estimatePoints,0);
   assert.equal(entry.progress.achieved,1);
   assert.equal(result.goals.find(g=>g.id===goalId).title,'会場の設営');
   await page.evaluate(()=>window.scrollTo(0,0));
   await photo('06-cli');
+  await page.locator('.entry-tools summary').click();
   await button('切断').click();
   await cli('target',null,null,/接続待ち/);
   await page.reload();
   const row=page.locator('#iterations-board [data-action=task][data-id="'+id+'"]');
   const group=page.locator('details[data-period-id="'+iterationId+'"]').first();
   if(!await row.first().isVisible()) await group.locator('summary').first().click();
+  assert.match(await group.locator('.period-progress').first().innerText(),/完了 0\/1件/);
   await row.first().click();
   assert.match(await deadline.innerText(),/1\/11まで/);
+  assert.equal(await page.locator('#task-estimate').inputValue(),'0');
+  await page.locator('#task-estimate').fill('');
+  await button('Estimateを更新').click();
+  await page.locator('.estimate-section .estimate-caption').filter({hasText:'未入力'}).waitFor();
   await photo('07-cli-reload');
+  await page.keyboard.press('Escape');
+  await row.first().and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('#task-estimate').waitFor();
   await button('詳細を閉じる').click();
-  await page.locator('[data-action=manage]').first().click();
+
+  // CLIで作った作業を空欄に戻し、新規作業を0ptで登録して、両方をガントから確認する。
+  await manage();
+  await button('作業を登録').click();
+  await page.locator('#registration-title').fill('案内図の自動点検');
+  await page.locator('#registration-goal').selectOption(goalId);
+  await page.locator('#registration-estimate').fill('0');
+  await button('登録して保存').click();
+  await page.locator('[data-action=add-goal]').waitFor();
+  await button('詳細を閉じる').click();
+  await page.reload();
+  await page.locator('#tab-gantt').click();
+  const detail = page.locator('[data-gantt=details-body]').first();
+  for(const [title,estimate] of [['機材の設置','未入力'],['案内図の自動点検','0pt']]) {
+    await page.locator('.gantt-wide button[data-task]').filter({hasText:title}).first().click();
+    await detail.waitFor();
+    assert.equal(await detail.locator('dt').filter({hasText:'見積'}).locator('+ dd').innerText(),estimate);
+    await page.keyboard.press('Escape');
+    await page.locator('[data-gantt=details]').waitFor({state:'hidden'});
+  }
+  await page.locator('#tab-iterations').click();
+  await manage();
   await button('CLI接続を許可').click();
+  await page.locator('.entry-tools summary').click();
   await button('接続キーをコピー').click();
   assert.ok(await page.evaluate(old=>window.qaKey!==old,key));
   await page.locator('#project-switch').selectOption('other');
-  await button('切断').waitFor({state:'detached'});
+  await page.locator('.manual-connection').waitFor({state:'detached'});
   assert.deepEqual((await read()).projects[0],input.projects[0]);
   console.log('CLIの一覧・作成・更新・再読込、版の競合、入力中の拒否、一括取消、別計画の拒否、切断に合格');
   const mixed=emptyWorkspace();
@@ -188,7 +228,7 @@ try {
   await page.reload();
   await page.locator('#tab-iterations').click();
   assert.equal(await page.locator('#manual-periods').isVisible(),false);
-  await page.locator('[data-action=manage]').first().click();
+  await manage();
   await page.locator('#drawer-body [data-action=period]').click();
   await page.locator('#period-name').fill('準備');
   await page.locator('#period-start').fill('2027-02-01');

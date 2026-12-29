@@ -391,7 +391,7 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)){
   --bg:#f6f9fd;--green:#076c53;--amber:#8b4612;color:var(--ink);background:var(--bg);
 }
 body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark))
-:is(.topbar,.project-bar,.view-tabs,.workspace-toolbar,.view-tab,.brand,.field,select,.button,.count,.footnote,.sample-label,.approval-queue,.badge,.text-button,.empty-message,.gantt-source){
+:is(.topbar,.project-bar,.view-tabs,.workspace-toolbar,.view-tab,.brand,.field,select,.button,.count,.footnote,.sample-label,.approval-queue,.badge,.text-button,.empty-message,.gantt-source):not(:where(#detail-dialog *)){
   color:var(--ink);background:#fff;border-color:var(--line);
 }
 body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark))

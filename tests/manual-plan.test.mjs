@@ -45,11 +45,61 @@ test('うるう日を含む期間、同日への変更、未割当への変更�
   assert.deepEqual(store.snapshot().projects[0],initial.projects[0]);
 });
 
+test('0ptの作業中も1件に数え、保存後の見積合計と完了分を維持する', async () => {
+  const {save,list,store,storage,initial} = fixture();
+  const [iterationId] = save(range);
+  const task = {op:'task.add',goalId:'g',iterationId,status:'todo'};
+  save({op:'task.update',id:'t',estimatePoints:0.25,iterationId,criteria:['確認']},
+    {op:'progress.set',id:'t',status:'active'},
+    {op:'progress.set',id:'t',criterion:0,checked:true,status:'review'},
+    {op:'progress.set',id:'t',status:'done'},
+    ...[1,1,1,1,1,1,1.75].map((estimatePoints,i)=>({...task,title:'展示 '+i,estimatePoints})));
+  const before = (await list()).goals[0].progress;
+  assert.equal(before.total,8);
+  const [id] = save({...task,title:'配置の自動点検',owner:'Codex',estimatePoints:0,criteria:['配置を確認']});
+  store.transact(workspace=>updateProject(workspace,'two',data=>{
+    data.tasks.find(t=>t.id===id).deps=['t'];
+  }));
+  save({op:'progress.set',id,status:'active'});
+  const reload = () => createWorkspaceStore(storage).snapshot();
+  const saved = reload();
+  const entry = await listManualPlan(saved,'two');
+  assert.deepEqual(entry.goals[0].progress,{...before,total:9});
+  assert.deepEqual(entry.goals[0].progress,{total:9,complete:1,missingEstimates:0,totalPoints:8,completePoints:0.25,percent:3});
+  const zero = entry.tasks.find(t=>t.id===id);
+  assert.deepEqual([zero.estimatePoints,zero.status,zero.owner,zero.deadline],[0,'active','Codex',range.endDate]);
+  const original = saved.projects[1].data.tasks.find(t=>t.id===id);
+  assert.deepEqual(original.deps,['t']);
+  assert.deepEqual(original.criteria,[{text:'配置を確認',checked:false}]);
+  save({op:'task.update',id,estimatePoints:null});
+  assert.deepEqual(reload().projects[1].data.tasks.find(t=>t.id===id),{...original,estimatePoints:null});
+  assert.equal((await list()).goals[0].progress.missingEstimates,1);
+  save({op:'task.update',id,estimatePoints:0});
+  assert.deepEqual(reload().projects[1].data.tasks.find(t=>t.id===id),original);
+  assert.deepEqual(reload().projects[0],initial.projects[0]);
+});
+
+test('全件0ptなら完了件数を残し、未入力にも100%にもならない', async () => {
+  const {save,list} = fixture();
+  save({op:'task.update',id:'t',estimatePoints:0,criteria:['確認']});
+  const progress = async () => (await list()).goals[0].progress;
+  const expected = {total:1,complete:0,missingEstimates:0,totalPoints:0,completePoints:0,percent:null};
+  assert.deepEqual(await progress(),expected);
+  save({op:'progress.set',id:'t',status:'active'},
+    {op:'progress.set',id:'t',criterion:0,checked:true,status:'review'},
+    {op:'progress.set',id:'t',status:'done'});
+  assert.deepEqual(await progress(),{...expected,complete:1});
+  save({op:'task.update',id:'t',estimatePoints:0.5},
+    {op:'task.add',goalId:'g',title:'確認待ちの作業',estimatePoints:0});
+  assert.equal((await progress()).percent,99);
+});
+
 test('無効な日付、参照先、操作、指定外の項目は一括で取り消す', () => {
   const {initial,store,save} = fixture();
   for (const op of [
     {...range,startDate:'2027-02-29'}, {...range,endDate:'2028-02-27'}, {...range,endDate:''},
     {...range,title:' '}, {...range,op:'period.update',id:'missing'},
+    {op:'task.add',title:'設置',goalId:'g',estimatePoints:-0.1},
     {op:'task.add',title:'設置',goalId:'missing'}, {op:'task.update',id:'t',projectId:'one'},
     {op:'task.update',id:'t',estimatePoints:-1}, {op:'progress.set',id:'t',status:'done'},
     {op:'task.update',id:'t'}, {op:'period.update',id:'i'}, {op:'project.update'}, {op:'constructor'}, null
