@@ -45,7 +45,7 @@ function writeView(change) {
 }
 const attentionReasonFilters = new Map();
 const attentionMe = new Map(Object.entries(readView().attentionMe || {}).filter(([, value]) => typeof value === 'string'));
-let viewTab = ['iterations', 'attention', 'release'].includes(readView().tab) ? readView().tab : 'my-work';
+let viewTab, entryProject, chosenTab;
 // 担当者の絞り込みは { all: true } か { owner: 担当者名 | null（未担当） }。担当者名と「全員」が衝突しないように種類で分ける。
 const validOwnerFilter = value => value && typeof value === 'object' && (value.all === true || typeof value.owner === 'string' || value.owner === null);
 const githubDisclosures = new Map();
@@ -216,7 +216,7 @@ function localGithubMarkup(project, scopeRepository = false) {
   const text = status.phase === 'loading' ? 'GitHubを取得中…' : status.message || (status.phase === 'updated' ? '自動更新済み。' : '登録済みrepositoryを自動更新します。');
   // 1画面目に作業が入るよう、取得の状態と再取得を1行にまとめる。
   const scope = scopeRepository && key ? '選択中の取得先 '+key.slice(19)+' · ' : '';
-  return `<p class="footnote local-github-line" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
+  return `<p class="footnote local-github-line${status.phase==='error'?' fetch-failed':''}" role="status">${escape(scope+text)} 起動時と表示中の5分ごとに取得し、このブラウザに保存します。<button type="button" class="text-button" data-action="refresh-local-github" data-id="" ${status.phase === 'loading' || store.status().readOnly ? 'disabled' : ''}>GitHubを再取得</button></p>`;
 }
 function statusGanttGithubMarkup(project) {
   const config = getStatusGanttConfig();
@@ -364,8 +364,21 @@ const releaseGantt = createReleaseGantt($('#release-panel'));
 function renderViewTabs(project) {
   const config = getStatusGanttConfig();
   const hasRelease = Boolean(config || githubPlan(project.githubSnapshot));
+  const open = githubPlan(project.githubSnapshot)?.releases.filter(m=>m.state==='open' && m.tasks.length) ?? [];
+  const available = !cloudMode && open.length>0;
   $('#tab-release').hidden = !hasRelease;
-  if (!hasRelease && viewTab === 'release') viewTab = 'my-work';
+  $('#tab-gantt').hidden = !available;
+  if (entryProject !== project.id) {
+    const saved=readView();
+    // 古い設定は最初のプロジェクトだけで使う。取得中の代替表示を選択として保存しない。
+    const matches=saved.tabProject===project.id || (saved.tabProject===undefined && entryProject===undefined);
+    chosenTab=matches && ['gantt','my-work','iterations','attention','release'].includes(saved.tab) ? saved.tab : null;
+    if (saved.tab && saved.tabProject===undefined) writeView({tab:chosenTab,tabProject:project.id});
+    entryProject=project.id;
+  }
+  viewTab=chosenTab ?? (config?'release':available?'gantt':'my-work');
+  if (viewTab==='gantt' && !available) viewTab=hasRelease?'release':'my-work';
+  if (!hasRelease && viewTab==='release') viewTab='my-work';
   for (const tab of document.querySelectorAll('.view-tab')) {
     const selected = tab.dataset.view === viewTab;
     tab.setAttribute('aria-selected', String(selected)); tab.tabIndex = selected ? 0 : -1;
@@ -373,9 +386,11 @@ function renderViewTabs(project) {
   $('#my-work-panel').hidden = viewTab !== 'my-work';
   $('#iterations-panel').hidden = viewTab !== 'iterations';
   $('#attention-panel').hidden = viewTab !== 'attention';
-  $('#release-panel').hidden = viewTab !== 'release';
-  releaseGantt.update(project.githubSnapshot, project.id, viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
-    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)});
+  const direct = viewTab === 'gantt';
+  $('#release-panel').hidden = !direct && viewTab !== 'release';
+  $('#release-panel').setAttribute('aria-labelledby',direct ? 'tab-gantt' : 'tab-release');
+  releaseGantt.update(project.githubSnapshot, project.id, direct || viewTab === 'release', showingStatus => showingStatus ? statusGanttGithubMarkup(project) : localGithubMarkup(project), config &&
+    {config,snapshots:workspace.projects.map(entry=>entry.githubSnapshot).filter(Boolean)},direct);
   $('#approval-queue').hidden = viewTab === 'attention';
   const workPanel = $('#my-work-panel');
   workPanel.innerHTML = renderMyWork(project);
@@ -388,7 +403,7 @@ function renderViewTabs(project) {
   $('#attention-panel').innerHTML = renderAttention(project);
 }
 function selectView(view, focus = false) {
-  viewTab = view; writeView({ tab: view }); render();
+  chosenTab = view; writeView({tab:view,tabProject:entryProject}); render();
   if (focus) document.querySelector(`.view-tab[data-view="${view}"]`).focus();
 }
 function render() {
@@ -415,11 +430,15 @@ function render() {
   $('#recovery-file-label').hidden = cloudMode || !status.readOnly;
   $('#project-switch').innerHTML = '<option value="">全体一覧</option>' + workspace.projects.map(project => `<option value="${escape(project.id)}">${escape(project.name)}</option>`).join('');
   $('#project-switch').value = workspace.selectedProjectId || '';
+  if (entryProject !== project?.id || (chosenTab && chosenTab !== 'gantt')) releaseGantt.savePosition();
+  $('#entry-fetched').innerHTML=project?.githubSnapshot?snapshotAgeMarkup(project.githubSnapshot):'';
   $('#project-detail').hidden = !project;
   $('#projects-overview').hidden = !!project;
   $('#open-overview').hidden = !project;
   document.title = `今日の進捗 — ${project?.name || 'プロジェクト一覧'}`;
   if (!project) {
+    entryProject=null;
+    releaseGantt.update(null,null,false);
     $('#project-name').textContent = 'プロジェクト一覧';
     $('#projects-overview').innerHTML = workspace.projects.length ? `${workspace.projects.some(project => project.githubSnapshot) ? '<p class="snapshot-note">次の作業・要対応・確認待ちは手動の目標・作業から、承認待ちのPRはGitHub snapshotから表示します。</p>' : ''}<div class="project-grid">${workspace.projects.map(project => {
       const summary = projectSummary(project);
@@ -1337,7 +1356,7 @@ function refreshViewDate() {
   const next = todayInTokyo();
   if (next === viewDate) return;
   viewDate = next;
-  if (state && (viewTab === 'release' || viewTab === 'my-work')) render();
+  if (state && (viewTab === 'release' || viewTab === 'gantt' || viewTab === 'my-work')) render();
 }
 setInterval(refreshViewDate, 60000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refreshViewDate(); });
