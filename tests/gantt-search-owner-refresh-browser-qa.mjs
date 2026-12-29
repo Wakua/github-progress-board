@@ -23,6 +23,7 @@ try {
   const page = await browser.newPage({ viewport });
   await page.goto(new URL('qa-review', base).href);
   await page.getByRole('button', { name: '予約変更の提供の詳細', exact: true }).click();
+  if (!await page.locator('.gantt-phases').isVisible()) await page.locator('.phase-menu').click();
   for (const phase of PHASE_NAMES.filter(name => name !== '検証')) {
     await page.getByRole('checkbox', { name: phase, exact: true }).uncheck();
   }

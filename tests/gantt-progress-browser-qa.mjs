@@ -48,10 +48,13 @@ try {
     await page.getByRole('button',{name:'リリースAの詳細',exact:true}).click();
     assert.equal(await page.getByLabel('計算に使うProject').inputValue(),'sample-project');
     const card = page.getByRole('region', { name: 'リリースA', exact: true });
-    const goal = card.locator('.goal-heading').filter({hasText:'#200 機能A'});
-    assert.match(await goal.innerText(), /0\/2/);
-    assert.doesNotMatch(await goal.innerText(), /%|✓/);
-    await goal.getByRole('button').press('Enter');
+    const goal = card.locator('.goal-heading:has([data-parent$="/200"])');
+    await goal.getByRole('button',{name:'#200 機能Aの内訳'}).click();
+    const counts = card.locator('dialog[open] [data-gantt="details-body"] > p').first();
+    assert.match(await counts.innerText(), /0\/2/);
+    assert.doesNotMatch(await counts.innerText(), /%|✓/);
+    await page.keyboard.press('Escape');
+    await goal.getByRole('button',{name:'#200 機能A',exact:true}).press('Enter');
     const opener = card.getByRole('button', { name: /^#201 .*の詳細/ });
     const row = opener.locator('../..');
     assert.equal(await row.getByRole('progressbar').count(), 0);
