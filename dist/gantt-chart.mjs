@@ -157,6 +157,11 @@ function loadReleaseSummary() {
     }
   }
 }
+function rowProgress(key) {
+  const row = options.countRows?.get(key);
+  return row?.inferred ? { value:row.progress, label:row.progress+'%（'+row.status+' 換算）' }
+    : progressDisplay(source(key).planning.workProgressPercent);
+}
 function load() {
   if (plan) {
     $('#release-name').textContent = milestone.title;
@@ -182,12 +187,15 @@ function load() {
     const warning = item.iterationOverflow ? '期間外' : '';
     const phase = taskPhase(source(item.key));
     const unavailable = item.completion.value === 'done' ? '完了' : scheduleGap(item.key);
+    const row = options.countRows?.get(item.key);
     const name = options.wide ? wideTask(item,taskOwnerLabel(taskOwner(source(item.key))),phase,
-      progressDisplay(source(item.key).planning.workProgressPercent).label,title(item.key),
+      rowProgress(item.key).label,title(item.key),
       [critical && 'クリティカル',warning,prerequisite && '条件外の前提'].filter(Boolean).join('・'),critical,prerequisite,escape,
-      { waiting:waiting.has(item.key), conflict:conflicts.has(item.key), stage:testStage(source(item.key)) })
+      { priority:row?.priority, selected:options.selection?.priority, waiting:waiting.has(item.key), conflict:conflicts.has(item.key), stage:testStage(source(item.key)) })
       : `<div class="name"><button class="plain-action task-button" data-task="${escape(item.key)}" aria-label="${escape(title(item.key))}の詳細${point ? '、0日' : ''}${critical ? '、クリティカル' : ''}">${critical ? '<span class="critical-mark" aria-hidden="true"></span>' : ''}<span class="task-name">${escape(title(item.key))}</span><span class="duration">${item.durationDisplay ?? ''}</span>${warning ? `<span class="warn row-warning">${warning}</span>` : ''}</button><span class="gantt-phase-tag" data-phase="${phase}">${phase}</span>${prerequisiteLabel}${releaseNames(item.key)}</div>`;
-    return `<div class="row">${name}<div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${point ? ' point' : ''}" role="img"></span>` : `<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
+    const meter = row?.progress != null ? '<span class="count-progress" style="--fill:'+row.progress+'%">'+
+      row.progress+'%'+(row.inferred?' 換算':'')+'</span>' : '';
+    return `<div class="row">${name}<div class="track">${item.earliestStart ? `<span data-bar="${escape(item.key)}" data-phase="${phase}" class="bar${critical ? ' critical' : ''}${point ? ' point' : ''}" role="img"></span>` : `${meter}<span class="unavailable">${escape(unavailable)}</span>`}</div></div>`;
   };
   function planDetailsForRow(key) {
     const ids = plan?.byRow.get(key) ?? [];
@@ -323,6 +331,7 @@ function load() {
     updateOverview();
     drawDependencies();
   };
+  for (const tag of chart.querySelectorAll('.priority-tag')) tag.onclick = () => options.onPriority(tag.dataset.priority,tag.nextElementSibling.dataset.task);
   for (const button of chart.querySelectorAll('[data-task]')) button.onclick = event => {
     const key = button.dataset.task;
     openDetails(event.target.closest('.wide-owner') ? 'owner:'+key : key, button);
@@ -367,7 +376,7 @@ function showDetails(key) {
     const taskKey = key.slice(6);
     const issue = source(taskKey);
     const item = task(taskKey);
-    const progress = progressDisplay(issue.planning.workProgressPercent);
+    const progress = rowProgress(taskKey);
     const owner = taskOwnerLabel(taskOwner(issue));
     const busy = conflicts.get(taskKey) ?? [];
     const period = item?.earliestStart ? positionText(item.earliestStart)+' → '+positionText(item.earliestFinish) :
@@ -476,7 +485,7 @@ function showDetails(key) {
       }
     } else {
       const reverse = milestone.tasks.find(t => t.key === key);
-      const progress = progressDisplay(original.planning.workProgressPercent);
+      const progress = rowProgress(key);
       const progressText = escape(progress.label) + (progress.value === 100 && item.completion.value !== 'done' ? '・未完了' : '');
       const meter = progress.value === null ? '' : `<span class="progress-track" role="progressbar" aria-label="${escape(heading)}の作業進捗率" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${progress.value}"><span style="width:${progress.value}%"></span></span>`;
       body = `<dl class="facts">${fact('期間', item.completion.value === 'done' ? '完了済み（実績日不明）' : `${positionText(item.earliestStart)} →<br>${positionText(item.earliestFinish)}`)}${fact('残り', item.durationDisplay ?? '未算出')}${fact('作業進捗率', progressText+`（見積 ${original.planning.estimatePoints.value === null ? '未入力' : `${original.planning.estimatePoints.value}pt`}）${meter}`)}${fact('担当', owner)}${fact('余裕', item.completion.value === 'done' ? '対象外' : reverse?.slackDisplay ?? '未算出')}${fact('既存分類', escape(original.category))}</dl>`;
@@ -630,7 +639,7 @@ function renderScale() {
       badge.classList.toggle('near-end',percentage(start)>90);
       bar.after(badge);
     }
-    const progress = options.wide && !range ? progressDisplay(source(key).planning.workProgressPercent) : null;
+    const progress = options.wide && !range ? rowProgress(key) : null;
     if (range?.progress != null) bar.style.setProperty('--progress',range.progress+'%');
     if (progress?.value != null) bar.style.setProperty('--progress',progress.value+'%');
     const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';

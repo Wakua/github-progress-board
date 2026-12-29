@@ -3,6 +3,8 @@ import { mountGanttChart } from './gantt-chart.mjs';
 import { ganttTemplate } from './gantt-template.mjs';
 import { releaseDependencies } from './gantt-dependencies.mjs';
 
+import { mountCountSummary } from './gantt-count-view.mjs';
+
 function wideFilters(host, selection, update) {
   const search = host.querySelector('input[type=search]');
   const owner = host.querySelector('select');
@@ -33,6 +35,7 @@ function wideFilters(host, selection, update) {
   function reset() {
     owner.value = search.value = selection.query = '';
     selection.owner = undefined;
+    selection.priority = undefined;
     selection.phases = new Set(PHASE_NAMES);
     for (const check of checks) check.checked = true;
   }
@@ -49,7 +52,7 @@ function wideFilters(host, selection, update) {
     for (const control of modes.children) control.setAttribute('aria-pressed',String(selection.mode === control.dataset.f));
     const count = selection.phases.size;
     menu.textContent = count === PHASE_NAMES.length ? '全工程' : count === 1 ? [...selection.phases][0] : '工程 '+count+'件';
-    clear.hidden = selection.mode === 'all' && !search.value && !owner.value && count === PHASE_NAMES.length;
+    clear.hidden = !selection.priority && selection.mode === 'all' && !search.value && !owner.value && count === PHASE_NAMES.length;
   };
 }
 
@@ -109,6 +112,7 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     theme.onclick = () => { selection.dark = !selection.dark; updateTheme(); };
     updateTheme();
     options.theme = theme;
+    mountCountSummary(host,input,milestone,options,selection,update);
   }
   const search = host.querySelector('[type="search"]');
   if (wide) search.placeholder = '作業名を検索';
@@ -131,6 +135,7 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   const syncFilters = wide && wideFilters(host,selection,update);
   const conflict = new Set(result.overlaps.flatMap(entry=>entry.taskKeys));
   function include(entry,issue) {
+    if (selection.priority && options.countRows?.get(entry.key)?.priority !== selection.priority) return false;
     if (selection.mode === 'test') return taskPhase(issue) === '検証';
     if (selection.mode === 'route') return milestone.criticalTaskKeys.includes(entry.key);
     if (selection.mode === 'risk') return conflict.has(entry.key) || entry.task.iterationOverflow ||
@@ -166,7 +171,7 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
   }
   function draw(previous, filterChanged = false) {
     const query = search.value.trim();
-    const filtered = Boolean((wide && selection.mode !== 'all') || query ||
+    const filtered = Boolean(selection.priority || (wide && selection.mode !== 'all') || query ||
       selection.phases.size !== PHASE_NAMES.length || selection.owner !== undefined);
     const keepPrerequisites = filtered && (wide || query || selection.phases.size !== PHASE_NAMES.length);
     const links = wide && selection.mode === 'route' ? route : dependencies;
@@ -183,9 +188,9 @@ export function mountFilteredGantt(chart, input, result, milestone, options, { h
     chart.classList.remove('goals-only');
     chart.classList.toggle('gantt-no-results', noMatches);
     status.hidden = !filtered || groups.length === 0;
-    status.textContent = noMatches ? '該当する作業はありません' : filteredRows
+    status.textContent = (selection.priority ? selection.priority+'・' : '') + (noMatches ? '該当する作業はありません' : filteredRows
       ? '一致 ' + filteredRows.matched + '件' + (filteredRows.prerequisites ? '・条件外の前提 ' + filteredRows.prerequisites + '件' : '')
-      : '';
+      : '');
     // The details dialog remains available when the filtered chart has no rows.
     if (wide) {
       syncFilters();
