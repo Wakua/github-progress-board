@@ -305,3 +305,13 @@ test('詳細で、作業の前提と開いたPRを全件確認できる。無い
   for (const issue of value.planning.issues) { delete issue.blockedBy; delete issue.pullRequests; delete issue.spec; }
   assert.ok(!githubItemPlanning(value, 3).includes('前提とPR'));
 });
+
+test('自分の作業はStatusの大小で分類を変えず、確認待ちにはReadyのPRを使う', () => {
+  const value = snapshot(inputs());
+  const work = () => groups(githubMyWork(value, { all: true }, today));
+  const original = work();
+  for (const issue of value.planning.issues) {
+    for (const project of issue.projects) if (project.status) project.status = project.status.toUpperCase();
+  }
+  assert.deepEqual(work(), original);
+});

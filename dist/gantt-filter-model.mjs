@@ -42,7 +42,7 @@ export function filterGanttGroups(groups, issuesByKey, query, owner, phases, dep
         }
       }
       const title = names.filter(Boolean).join(' ').toLocaleLowerCase('ja');
-      if (include(entry,issue) && (owner === undefined || taskOwner(issue) === owner) &&
+      if (include(entry,issue) && (owner === undefined || taskOwner(issue) === owner || issue?.coOwners?.includes(owner)) &&
           (!phases || phases.has(taskPhase(issue))) && title.includes(term)) {
         matched.add(entry.key);
       }

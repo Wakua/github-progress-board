@@ -8,7 +8,7 @@ export const workloadChipClass = row => `workload-chip${row.load?.status === 'ov
 export const workloadChipTitle = row => row.load ? `上限${points(row.load.limit)}（${loadBasis(row.load)}）` : '';
 export function workloadChipLabel(row) {
   const load = row.load;
-  return `${row.owner || '未担当'}の未完了作業${load ? `。上限${points(load.limit)}${load.status === 'over' ? `、超過${points(load.excess)}${atLeast(load)}` : ''}` : ''}`;
+  return `${row.owner || '未担当'}の${row.unallocated?.tasks.length ? '未完了作業と未分解分' : '未完了作業'}${load ? `。上限${points(load.limit)}${load.status === 'over' ? `、超過${points(load.excess)}${atLeast(load)}` : ''}` : ''}`;
 }
 // 担当者名のあとに並べる値：未完了の合計、上限、超過量。上限を当てない行は合計だけを示す。
 export function workloadFigures(row) {
