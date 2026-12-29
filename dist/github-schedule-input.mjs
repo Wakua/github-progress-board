@@ -1,3 +1,4 @@
+import { statusKey } from './github-status.mjs';
 import { validateSnapshot } from './github-snapshot.mjs';
 import { milestoneSources } from './github-planning.mjs';
 import { githubWorkCategory } from './github-work.mjs';
@@ -15,12 +16,12 @@ const absentLinks = () => links([], null, 'not-fetched');
 export function scheduleCompletion(state, projects, projectsComplete) {
   if (state.problem === null && state.value === 'closed') return { value: 'done', reasons: [] };
   const statusKnown = projects.every(p => p.status.problem === null);
-  if (projectsComplete && statusKnown && projects.length && projects.every(p => p.status.value === 'Done')) {
+  if (projectsComplete && statusKnown && projects.length && projects.every(p => statusKey(p.status.value) === 'done')) {
     return { value: 'done', reasons: [] };
   }
   if (state.problem !== null || state.value === null) return { value: 'unknown', reasons: ['Issueの開閉が未取得'] };
   // A fetched non-Done status already rules out unanimous Done, even with missing Projects.
-  if ((!projectsComplete || !statusKnown) && !projects.some(p => p.status.problem === null && p.status.value !== 'Done')) {
+  if ((!projectsComplete || !statusKnown) && !projects.some(p => p.status.problem === null && statusKey(p.status.value) !== 'done')) {
     return { value: 'unknown', reasons: ['完了判定に必要なProject一覧・Statusが未取得'] };
   }
   const task = { item: { state: state.value }, projects: projects.map(p => ({ status: p.status.value, owner: p.owner?.value ?? null, iteration: null })) };

@@ -149,3 +149,19 @@ test('終了後もStatusがIn Reviewの作業は完了に数え、空欄の進�
   const row = groups[0].rows[0];
   assert.deepEqual([done, row.state, row.progress, row.inferred], [1, 'done', 75, true]);
 });
+
+test('Statusの英字の大小を問わず換算し、原表記と入力済みの進捗率を保つ', () => {
+  const cases = [
+    ['In progress', 'active', 50], ['IN REVIEW', 'review', 75], ['rEadY', 'todo', 25],
+    ['backlog', 'todo', 0], ['done', 'done', 100], ['ToDo', 'todo', null],
+    ['im progress', 'unknown', null], ['In  Review', 'unknown', null], [null, 'unknown', null],
+  ];
+  for (const [status, state, progress] of cases) {
+    const { rows: [row] } = fixture([{ status }]).summary().groups[0];
+    assert.deepEqual([row.status, row.state, row.progress, row.inferred], [status, state, progress, progress !== null]);
+  }
+  const data = fixture([{}, { progress: read(0) }, { progress: read(33) }, { progress: read(null, 'not-fetched') }]
+    .map(record => ({ status: 'in review', ...record })));
+  const { rows } = data.summary({ ...DEFAULT_RATES, 'In Review': 81 }).groups[0];
+  assert.deepEqual(rows.map(row => [row.progress, row.inferred]), [[81, true], [0, false], [33, false], [null, false]]);
+});

@@ -1,5 +1,14 @@
+import { assignmentWarnings } from './manual-availability.mjs';
 import { findProject } from './workspace.mjs';
 import { applyManualPlan, listManualPlan, manualRevision } from './manual-plan.mjs';
+
+// 中継先の16MiB制限にはリクエストIDと外側のJSONも含まれる。
+export function checkManualReply(result) {
+  if (new Blob([JSON.stringify(result)]).size > 16*1024*1024 - 128) {
+    throw new Error('重複の警告を含む応答が大きすぎます。画面で計画を確認してください。');
+  }
+  return result;
+}
 
 export function startManualSession({projectId,store,save,notify}) {
   const key=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
@@ -16,11 +25,11 @@ export function startManualSession({projectId,store,save,notify}) {
     live(expires);
     if(command?.projectId!==projectId) throw new Error('接続したプロジェクトと一致しません。');
     const snapshot=store.snapshot();
-    if(command.action==='list') return listManualPlan(snapshot,projectId);
+    if(command.action==='list') return checkManualReply(await listManualPlan(snapshot,projectId));
     if(command.action!=='apply') throw new Error('list または apply を指定してください。');
     const current=findProject(snapshot,projectId).data;
     if(await manualRevision(current)!==command.revision) throw new Error('計画の版が変わりました。一覧を再取得してください。');
-    let ids;
+    let ids, warnings;
     live(expires);
     await save(draft=>{
       live(expires);
@@ -28,8 +37,12 @@ export function startManualSession({projectId,store,save,notify}) {
         throw new Error('計画が変更されました。一覧を再取得してください。');
       }
       ids=applyManualPlan(draft,projectId,command.operations);
+      warnings=assignmentWarnings(findProject(draft,projectId).data);
+      checkManualReply({ids,projectId,revision:'0'.repeat(64),assignmentWarnings:warnings});
+      live(expires);
     });
-    return {ids,projectId,revision:await manualRevision(findProject(store.snapshot(),projectId).data)};
+    const saved=findProject(store.snapshot(),projectId).data;
+    return {ids,projectId,revision:await manualRevision(saved),assignmentWarnings:warnings};
   }
   async function post(path,data) {
     const response=await fetch('/api/manual-plan/'+path,{

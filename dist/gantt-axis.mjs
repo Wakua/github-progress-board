@@ -13,6 +13,9 @@ export const calendarPosition = position => parseDate(position.date).getTime() +
 export function axisFor(result, milestone, scale, { width, fontSize, publication } = {}) {
   const tasks = result.tasks.filter(task => milestone.taskKeys.includes(task.key));
   const values = [parseDate(result.calculationStartDate).getTime(), ...tasks.flatMap(task => [task.earliestStart, task.earliestFinish].filter(Boolean).map(calendarPosition))];
+  if (milestone.manual) {
+    for (const mark of milestone.checkpoints ?? []) if (mark.inRange) values.push(+parseDate(mark.date));
+  }
   if (milestone.dueDate) {
     const due = parseDate(milestone.dueDate).getTime();
     values.push(due, due + dayMs);
