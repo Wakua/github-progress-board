@@ -1,3 +1,4 @@
+import { statusKey } from './github-status.mjs';
 import { githubPlan } from './github-planning.mjs';
 import { todayInTokyo } from './engine.mjs';
 import { addDays, isoDate, parseDate } from './gantt-axis.mjs';
@@ -14,12 +15,13 @@ const dateInTokyo = value => value ? todayInTokyo(new Date(value)) : null;
 const statusKeys = ['done','active','review','blocked','todo','unknown'];
 const pickProject = (task, url) => task?.projects.find(project => key(project.url) === key(url));
 
-function stateOf(task, project, config) {
+function stateOf(task, project, statuses) {
   if (task.item.notPlanned === true) return 'cancelled';
-  if (task.item.state === 'closed' || project?.status === 'Done') return 'done';
+  const status = statusKey(project?.status);
+  if (task.item.state === 'closed' || status === 'done') return 'done';
   if (task.blockedBy?.some(blocker => blocker.state === 'open')) return 'blocked';
-  if (config.reviewStatuses?.length ? config.reviewStatuses.includes(project?.status) : task.pullRequests?.some(pr => !pr.draft)) return 'review';
-  if (config.activeStatuses.includes(project?.status)) return 'active';
+  if (statuses.review.size ? statuses.review.has(status) : task.pullRequests?.some(pr => !pr.draft)) return 'review';
+  if (statuses.active.has(status)) return 'active';
   return project?.status ? 'todo' : 'unknown';
 }
 
@@ -82,6 +84,10 @@ export function statusGanttSnapshotsByRepository(snapshots) {
 }
 
 export function buildStatusGantt(config, snapshots, today) {
+  const statuses = {
+    active: new Set(config.activeStatuses.map(statusKey)),
+    review: new Set(config.reviewStatuses?.map(statusKey)),
+  };
   const sources=statusGanttSnapshotsByRepository(snapshots);
   const plans = new Map([...sources].map(([repo,snapshot]) => [repo,githubPlan(snapshot)]));
 
@@ -97,7 +103,7 @@ export function buildStatusGantt(config, snapshots, today) {
     const end = start ? range.endDate : null;
     const value = fields?.workProgressPercent?.problem === null ? fields.workProgressPercent.value : null;
     const progress = Number.isInteger(value) && value>=0 && value<=100 ? value : null;
-    const state = stateOf(task,project,config);
+    const state = stateOf(task,project,statuses);
     const point = start && progress===100 && positivePoints(fields?.estimatePoints?.value)!==null && state!=='done' && state!=='cancelled';
     return {url,title:task.item.title,number:task.number,start,end:point ? start : end,deadline:end,progress,point,
       active:state==='active',overdue:state!=='done' && state!=='cancelled' && Boolean(end && end<today)};
@@ -109,7 +115,7 @@ export function buildStatusGantt(config, snapshots, today) {
     if(!release) return {url:setting.milestoneUrl,title:setting.milestoneUrl.slice(19),tests,unavailable:true};
     const tasks = release.tasks.flatMap(task=>{
       const project=pickProject(task,setting.projectUrl);
-      const state=stateOf(task,project,config);
+      const state=stateOf(task,project,statuses);
       if(state==='cancelled')return [];
       const priorityFetched=project?.statusGanttPriorityField===config.priorityField;
       const priority=priorityFetched && config.priorities.includes(project.statusGanttPriority) ? project.statusGanttPriority : null;

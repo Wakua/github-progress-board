@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createCloudWorkspaceStore, planWorkspaceMigration, readLocalMigration, readLocalBackup } from '../dist/cloud-workspace.mjs';
 import { registerProject, updateProject, addDecision, setApprovalLimit, STORAGE_KEY, BACKUP_KEY } from '../dist/workspace.mjs';
 import { projectApprovalLimit, APPROVAL_LIMIT } from '../dist/github-snapshot.mjs';
+import { addOutcome } from '../dist/manual-outcome.mjs';
 import { myWork, resolveDecision } from '../dist/engine.mjs';
 import worker from '../server/worker.mjs';
 import { fixtureWorkspace, sqliteD1, memoryStorage } from './cloud-fixtures.mjs';
@@ -204,6 +205,26 @@ test('migration adds whole projects without replacing existing IDs or conflating
   const before = structuredClone(current), plan = planWorkspaceMigration(current, incoming);
   assert.deepEqual(current, before); assert.deepEqual(plan.added, ['project-incoming']); assert.equal(plan.workspace.projects.length, 2);
   assert.notEqual(plan.workspace.projects[0].data.tasks[0].projectId, plan.workspace.projects[1].data.tasks[0].projectId);
+});
+test('成果を含む移行は保存前に止め、他のプロジェクトも移行元も変えない', () => {
+  const current = fixtureWorkspace('current'), incoming = fixtureWorkspace('incoming');
+  const project = incoming.projects[0];
+  const outcome = addOutcome(project.data,project.id,{goalId:project.data.goals[0].id,title:'設営'});
+  project.data.project = project.name = '会場<設営>＆案内';
+  const second = fixtureWorkspace('second').projects[0];
+  addOutcome(second.data,second.id,{goalId:second.data.goals[0].id,title:'受付'});
+  incoming.projects.unshift(fixtureWorkspace('other').projects[0]);
+  incoming.projects.push(second);
+  for (const withTask of [false,true]) {
+    if (withTask) Object.assign(project.data.tasks[0],{parentId:outcome.id,owner:'担当A',estimateRole:'budget'});
+    const before = structuredClone({current,incoming});
+    assert.throws(() => planWorkspaceMigration(current,incoming), error => {
+      assert.match(error.message,/「会場<設営>＆案内」、「隔離QA second」に成果.*見積枠.*ほかの計画も含めて1件も移行しません/);
+      assert.ok(!error.message.includes('隔離QA other'));
+      return true;
+    });
+    assert.deepEqual({current,incoming},before);
+  }
 });
 test('identical migration is skipped, conflicting same ID is rejected without partial addition', () => {
   const current = fixtureWorkspace(), incoming = structuredClone(current);

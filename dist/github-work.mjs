@@ -1,3 +1,4 @@
+import { statusKey } from './github-status.mjs';
 // GitHubで計画しているプロジェクトの「自分の作業」。手動の作業と同じ順（要対応 → 確認待ち → 作業中 → 他の作業待ち → 着手可能）で分類する。
 import { githubPlan, isUrgent } from './github-planning.mjs';
 import { todayInTokyo } from './engine.mjs';
@@ -43,11 +44,11 @@ export const blockerRef = (blocker, repositoryUrl) => {
 const blockerName = (blocker, repositoryUrl) => `${blockerRef(blocker, repositoryUrl)} ${blocker.title}`;
 
 export function githubTaskDone(task) {
-  return task.item.state === 'closed' || (task.projects.length > 0 && task.projects.every(p => p.status === 'Done'));
+  return task.item.state === 'closed' || (task.projects.length > 0 && task.projects.every(p => statusKey(p.status) === 'done'));
 }
 export function githubWorkCategory(plan, task, repositoryUrl, today = todayInTokyo()) {
   if (githubTaskDone(task)) return { group: 'done', reasons: [] };
-  const statuses = [...new Set(task.projects.map(p => p.status))];
+  const statuses = [...new Set(task.projects.map(p => statusKey(p.status)))];
   const status = statuses.length === 1 ? statuses[0] : null;
   const blockedBy = task.blockedBy || [], pullRequests = task.pullRequests || [];
   const open = blockedBy.filter(b => b.state === 'open');
@@ -56,7 +57,7 @@ export function githubWorkCategory(plan, task, repositoryUrl, today = todayInTok
   if (!task.projects.length) reasons.push('状態が未確認：Projectに未登録');
   else if (statuses.length > 1) reasons.push('状態が未確認：ProjectごとにStatusが異なる');
   else if (!status) reasons.push('状態が未確認：Status未設定');
-  else if (!['Todo', 'In Progress'].includes(status)) reasons.push(`状態が未確認：Status「${status}」`);
+  else if (!['todo', 'in progress'].includes(status)) reasons.push(`状態が未確認：Status「${task.projects[0].status}」`);
   if (task.spec) reasons.push(`仕様待ち：${task.item.title}`);
   const ended = endedIteration(task, today);
   if (ended) reasons.push(`期限超過：${ended.title}（${shortDate(lastDay(ended))}終了）`);
@@ -64,12 +65,12 @@ export function githubWorkCategory(plan, task, repositoryUrl, today = todayInTok
     const issue = byUrl.get(blocker.url.toLowerCase()), blockerEnded = issue && endedIteration(issue, today);
     if (blockerEnded) reasons.push(`前提の期限超過：#${blocker.number}（${blockerEnded.title}）`);
   }
-  if (status === 'In Progress' && !taskOwners(task).some(Boolean)) reasons.push('作業中なのに担当者がいない');
-  if (status === 'In Progress' && open.length) reasons.push(`作業中なのに前提が未完了：${open.map(b => '#' + b.number).join('、')}`);
+  if (status === 'in progress' && !taskOwners(task).some(Boolean)) reasons.push('作業中なのに担当者がいない');
+  if (status === 'in progress' && open.length) reasons.push(`作業中なのに前提が未完了：${open.map(b => '#' + b.number).join('、')}`);
   if (reasons.length) return { group: 'action', reasons };
   const ready = pullRequests.filter(pr => !pr.draft);
   if (ready.length) return { group: 'review', reasons: ready.map(pr => `承認待ちのPR #${pr.number}`) };
-  if (status === 'In Progress') return { group: 'active', reasons: pullRequests.map(pr => `Draft PR #${pr.number}`) };
+  if (status === 'in progress') return { group: 'active', reasons: pullRequests.map(pr => `Draft PR #${pr.number}`) };
   if (open.length) return { group: 'waiting', reasons: open.map(b => `${b.spec ? '仕様待ち' : '前提'}：${blockerName(b, repositoryUrl)}`) };
   return { group: 'ready', reasons: [] };
 }
@@ -85,7 +86,7 @@ export function githubProgressStates(plan, tasks, repositoryUrl, today = todayIn
     const { group } = githubWorkCategory(plan, task, repositoryUrl, today);
     const open = (task.blockedBy || []).filter(b => b.state === 'open');
     const state = group === 'done' ? 'done' : open.length ? 'blocked'
-      : group === 'review' || group === 'active' || (group === 'action' && task.projects.length && task.projects.every(p => p.status === 'In Progress')) ? 'active' : 'todo';
+      : group === 'review' || group === 'active' || (group === 'action' && task.projects.length && task.projects.every(p => statusKey(p.status) === 'in progress')) ? 'active' : 'todo';
     const points = task.projects.length === 1 && task.projects[0].estimatePoints > 0 ? task.projects[0].estimatePoints : null;
     groups[state].push({ number: task.number, waitingOn: state === 'blocked' ? open.map(b => blockerRef(b, repositoryUrl)) : [], points });
     if (points === null) (state === 'done' ? doneMissing : task.projects.length > 1 ? sourceCheck : missing).push({ number: task.number, projectUrl: task.projects[0]?.url ?? null });
@@ -136,7 +137,7 @@ export function githubPeriodWorkload(period, today = todayInTokyo()) {
     if (!entry) continue;
     const owner = entry.owner ?? null;
     if (!groups.has(owner)) groups.set(owner, []);
-    if (task.item.state !== 'closed' && entry.status !== 'Done') groups.get(owner).push(entry.estimatePoints > 0 ? entry.estimatePoints : null);
+    if (task.item.state !== 'closed' && statusKey(entry.status) !== 'done') groups.get(owner).push(entry.estimatePoints > 0 ? entry.estimatePoints : null);
   }
   return [...groups].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'ja')).map(([owner, values]) => {
     const sum = sumEstimates(values);

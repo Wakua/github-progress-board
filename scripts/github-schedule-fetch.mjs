@@ -1,3 +1,4 @@
+import { statusKey } from '../dist/github-status.mjs';
 import { milestoneSources } from '../dist/github-planning.mjs';
 import { SCHEDULE_FIELDS, PHASE_FIELD } from '../dist/github-schedule-data.mjs';
 
@@ -108,7 +109,7 @@ export async function collectSchedule({ repositoryUrl, issuePages, hierarchyPage
     // Even Closed aggregate Issues can have unfinished descendants and prerequisites.
     // Completed leaves do not need their historic prerequisites for future scheduling.
     const completedLeaf = issue.children.complete && issue.children.keys.length === 0 &&
-      (issue.state.value === 'closed' || (issue.projects.length > 0 && issue.projects.every(p => p.status.value === 'Done')));
+      (issue.state.value === 'closed' || (issue.projects.length > 0 && issue.projects.every(p => statusKey(p.status.value) === 'done')));
     if (!completedLeaf) {
       for (const blocker of issue.blockedBy.keys) pending.push({ key: blocker, expand: true });
       if (issue.parent.value) pending.push({ key: issue.parent.value, expand: false });

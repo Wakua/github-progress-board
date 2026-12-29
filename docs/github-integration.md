@@ -140,7 +140,13 @@ npm start
 | `testProjectUrl` | テスト側のStatus・Iteration・作業進捗率・Estimateを読むProjectのURL |
 | `unassignedTestIssueUrls` | どの行にも属さないテスト作業のIssue URL。省略時は空。Project内の他のIssueは自動で追加しない |
 | `priorityField`、`priorities` | 優先度を読む単一選択項目の名前と表示順。例の項目が「優先度」なら `"priorityField": "優先度"` に変える。一覧にない値は優先度未設定に含める |
-| `activeStatuses`、`reviewStatuses` | 作業中・確認待ちとするStatusの値。同じ値を両方に指定しない。`reviewStatuses` を省くか `[]` にすると、紐づく開いたPRがReadyかどうかで確認待ちを判定する |
+| `activeStatuses` | 作業中とするStatusの一覧。既定値はなく、1つ以上の指定が必要 |
+| `reviewStatuses` | 確認待ちとするStatusの一覧。省略時や `[]` のときは、紐づく開いたPRがReadyなら確認待ちとする |
+
+この2項目は開発とテストを並べる月軸だけに適用する。
+取り下げた作業を除いて、完了、止まっている、確認待ち、作業中の順に判定する。
+英字の大小だけが違う状態名を両方の一覧に指定すると、起動時にエラーになる。
+[「自分の作業」](specification.md#githubから表示する計画)では、作業中は `In Progress`、確認待ちはReadyのPRで判定する。
 
 Milestoneとテスト作業はそれぞれ同じURLを二度指定できない。
 番号が同じでもリポジトリが違えば別の作業として扱う。
