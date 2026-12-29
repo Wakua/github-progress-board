@@ -90,7 +90,7 @@ export function exportData(input, result, milestone, options) {
     options: {
       arrowId: 'export-gantt-arrow',
       groups, scale, allAcceptancePending, publication: options.publication,
-      releaseSummary: summary,
+      releaseSummary: summary, countSummary: options.countSummary,
       fold: { collapsed: fold.collapsed, parents: [...fold.parents].filter(key => rows.has(key)) },
       taskCounts: [...tasksByKey].filter(([key]) => rows.has(key)).map(([key, task]) => {
         const { state, notPlanned, acceptancePending } = task.item;
