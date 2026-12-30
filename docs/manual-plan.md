@@ -123,41 +123,74 @@
 
 1. [起動手順](../README.md#起動と検証)に従い、計画を保存したブラウザで同じURLを開く。
    ホスト名やポートが違うと、保存場所も変わる。
-2. プロジェクトを選び「登録・取込」で「CLI接続を許可」を押す。
-   接続中に表示されるプロジェクトIDを控え、「接続キーをコピー」を押す。
-3. 作業専用のPowerShell 7で次の例のIDを置き換え、一覧を取得する。
-   接続キーはこの計画を読み書きできるため、チャットや作業記録に貼らない。
-
-```powershell
-$project = '対象のプロジェクトID'
-$env:MANUAL_PLAN_TOKEN = (Get-Clipboard -Raw).Trim()
-Set-Clipboard -Value ''
-$plan = node scripts/manual-plan.mjs list --project $project | ConvertFrom-Json
-$plan | ConvertTo-Json -Depth 10
-```
+2. プロジェクトを選び、右上の「•••」から「登録・取込」を開いて「CLI接続を許可」を押す。
+   画面上部に「CLI接続中」とプロジェクトID、「接続キーをコピー」「切断」が表示される。
+3. プロジェクトIDを控え、「接続キーをコピー」を押す。
+   このキーで計画を読み書きできるため、チャットや作業記録に貼らない。
+   同じ端末の作業専用シェルで、キーを環境変数に移してクリップボードを空にする。
 
 既定の接続先は `http://127.0.0.1:4319`。
 別のポートや `localhost` を使う場合は各コマンドに `--url http://localhost:4320` のように画面と同じ接続先を指定する。
 クラウド版やリモート接続には対応しない。
 
-## 期間を追加して作業に割り当てる
+### PowerShell 7で一覧を取得する
+
+```powershell
+$env:MANUAL_PLAN_TOKEN = (Get-Clipboard -Raw).Trim()
+Set-Clipboard -Value ''
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$project = Read-Host 'プロジェクトID'
+$plan = node scripts/manual-plan.mjs list --project $project | ConvertFrom-Json
+$plan | ConvertTo-Json -Depth 10
+```
+
+### PowerShell 7で期間を作成して割り当てる
 
 次の例は一覧で確認した1件を新しい期間に割り当てる。
 更新時は対象のIDと一覧で取得した版を使う。
 成功すると操作順の `ids` と更新後の `revision` が返る。
 
 ```powershell
-$OutputEncoding = [Text.UTF8Encoding]::new($false)
-$task = '対象の作業ID'
+$task = Read-Host '作業ID'
 $period = '[{"op":"period.add","title":"準備","startDate":"2027-01-08","endDate":"2027-01-10"}]' |
   node scripts/manual-plan.mjs apply --project $project --revision $plan.revision | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してください。' }
 @(@{op='task.update';id=$task;iterationId=$period.ids[0]}) |
   ConvertTo-Json -AsArray -Compress |
   node scripts/manual-plan.mjs apply --project $project --revision $period.revision
+node scripts/manual-plan.mjs list --project $project
 ```
 
+### macOSのzshで前提作業を登録する
+
+一覧でプロジェクトと作業を確認する。
+
+```zsh
+export MANUAL_PLAN_TOKEN="$(pbpaste)"
+pbcopy < /dev/null
+printf 'プロジェクトID: '
+read -r project
+plan=$(node scripts/manual-plan.mjs list --project "$project") && printf '%s\n' "$plan"
+```
+
+次の例では、一覧で選んだ作業を前提に「搬入後の点検」を1件追加する。
+目標と前提作業のIDには、一覧の `goals` と `tasks` にある `id` を使う。
+
+```zsh
+printf '目標ID: '
+read -r goal
+printf '前提作業ID: '
+read -r dep
+revision=$(printf '%s' "$plan" | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).revision') &&
+node -e 'const [,goalId,id]=process.argv; console.log(JSON.stringify([{op:"task.add",goalId,title:"搬入後の点検",deps:[id]}]))' -- "$goal" "$dep" |
+  node scripts/manual-plan.mjs apply --project "$project" --revision "$revision"
+node scripts/manual-plan.mjs list --project "$project"
+```
+
+### 保存結果の確認
+
 `list` で目標（`goals`）、中間マイルストーン（`milestones`）、成果（`outcomes`）、期間（`periods`）、作業（`tasks`）を再確認する。
+件数と内容を依頼と照合し、新しい作業では `ids` に返ったIDの行で所属や前提を確認する。
 各作業の `deadline` は割当先の終了日で、日付が決まっていなければ `null`。
 `progress` は作業では完了条件の達成状況、目標では配下の作業と見積による集計を返す。
 
@@ -177,10 +210,21 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 | period.add | `title`、`startDate`、`endDate`。日付は YYYY-MM-DD |
 | period.update | `id` と期間名、開始日、終了日のうち変更する項目 |
 | task.add | `title`、`goalId`。任意で `status` と下の作業の更新項目も指定できる |
-| task.update | `id` と `parentId`、`estimateRole`、`title`、`owner`、`coOwners`、`estimatePoints`、`iterationId`、`criteria` のうち変更する項目 |
+| task.update | `id` と `parentId`、`estimateRole`、`title`、`owner`、`coOwners`、`estimatePoints`、`iterationId`、`criteria`、`deps` のうち変更する項目 |
 | intake.set | 担当者名 `owner` と新規依頼の可否 `state`。作業IDは指定しない |
 | activity.set | 担当者名 `owner`、稼働の状態 `state`。作業中・確認待ちでは担当する未完了作業の `taskId` も指定 |
 | progress.set | 作業の `id` と `status`、完了条件の番号 `criterion` と真偽値 `checked` の組、成果の記録 `evidence` のうち変更する項目 |
+
+### 前提作業
+
+`task.add` と `task.update` の `deps` には、同じプロジェクトに登録済みの作業IDを配列で指定する。
+新規作業同士をつなぐときは、前提となる作業を先に登録し、`list` でIDを確認してから後続の作業に指定する。
+省略すると新規作業では前提なし、更新時は元の前提を維持する。
+配列を指定すると前提をすべて置き換える。
+解除には空配列 `[]` を使う。
+
+IDの重複、作業自身の指定、依存関係の循環は保存しない。
+未解決の判断作業は前提から外せない。
 
 ### 共同担当と現在の稼働
 
@@ -250,7 +294,6 @@ if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してくださ�
 
 - `parentId` は移動先の目標または成果のID。
   新規作業で成果を指定するときは、その成果の目標を `goalId` にする。
-  作業の前提は `deps` で照合できる。
 - `estimateRole` は見積枠が `budget`、枠内の明細が `detail`、独立して加算する作業が `null`。
   移動先で省略すると独立して加算する。
   1件ずつ保存するときは[画面と同じ順序](#成果を追加して作業を移動する)で枠と明細を変更する。
@@ -271,8 +314,11 @@ CLIから変更できるのは担当、見積、期間の割当、所属と見�
   一覧の取得後に計画が変わった場合は、最新の一覧と変更内容を照合してからやり直す。
   別タブが保存したときは、入力中の内容を控えて画面を再読込する。
 - 操作のどれかが無効なら、その配列の変更はすべて取り消す。
+  エラーの「2件目」は配列の先頭から2番目を指す。
+  「未対応の項目」なら示された項目名を、「未対応の操作」なら `op` を確認する。
+  操作数が上限を超えたら配列を分け、保存のたびに最新の版を取得する。
   通信が途切れたときは保存済みの可能性があるため、再送前に一覧で確認する。
 - 接続先のブラウザが従来の保存先に書き込む。
   サーバーは要求と結果を中継し、計画をファイルに保存しない。
   画面を閉じる、再読込する、別のプロジェクトを表示する、または30分が経過すると接続は終了する。
-  作業後は画面で「切断」を押し、PowerShellで `Remove-Item Env:MANUAL_PLAN_TOKEN` を実行する。
+  作業後は画面で「切断」を押し、PowerShellでは `Remove-Item Env:MANUAL_PLAN_TOKEN`、zshでは `unset MANUAL_PLAN_TOKEN` を実行する。

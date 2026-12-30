@@ -103,7 +103,14 @@ try {
   await photo('05-iterations');
   await manage();
   await button('CLI接続を許可').click();
-  await page.locator('.entry-tools summary').click();
+  assert.equal(await page.locator('.entry-tools').evaluate(el=>el.open),false);
+  assert.equal(await button('接続キーをコピー').evaluate(el=>el===document.activeElement),true);
+  for (const control of [button('接続キーをコピー'),button('切断')]) {
+    assert.ok(await control.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight;
+    }));
+  }
   await button('接続キーをコピー').click();
   const key=await page.evaluate(()=>window.qaKey);
   assert.ok(/^[a-f0-9]{64}$/.test(key));
@@ -132,7 +139,7 @@ try {
   await cli('other',null,null,/一致しません/);
   await cli('other',first.revision,[{op:'task.update',id:'t1',title:'保護'}],/一致しません/);
   const initial=await read();
-  await cli('target',first.revision,[{op:'goal.add',title:'追加しない'},{op:'task.update',id:'t1',iterationId:'missing'}],/イテレーション/);
+  await cli('target',first.revision,[{op:'goal.add',title:'追加しない'},{op:'task.update',id:'t1',iterationId:'missing'}],/2件目.*iterationId.*イテレーション/);
   assert.deepEqual(await read(),initial);
   await task(1).click();
   await cli('target',first.revision,[{op:'goal.add',title:'追加しない'}],/編集中/);
@@ -157,7 +164,7 @@ try {
     {op:'period.update',id:iterationId,endDate:'2027-01-11'},
     {op:'goal.update',id:goalId,title:'会場の設営'},
     {op:'task.update',id,owner:'担当B',title:'機材の設置'},
-    {op:'task.update',id:'t13',estimatePoints:0},
+    {op:'task.update',id:'t13',estimatePoints:0,deps:[id]},
     {op:'progress.set',id,status:'active',criterion:0,checked:true},
     {op:'progress.set',id,status:'review',evidence:'架空の確認記録'}
   ]);
@@ -167,12 +174,13 @@ try {
   assert.equal(entry.deadline,'2027-01-11');
   assert.equal(entry.owner,'担当B');
   assert.equal(result.tasks.find(t=>t.id==='t13').estimatePoints,0);
+  assert.deepEqual(result.tasks.find(t=>t.id==='t13').deps,[id]);
   assert.equal(entry.progress.achieved,1);
   assert.equal(result.goals.find(g=>g.id===goalId).title,'会場の設営');
   await page.evaluate(()=>window.scrollTo(0,0));
   await photo('06-cli');
-  await page.locator('.entry-tools summary').click();
-  await button('切断').click();
+  await button('切断').press('Enter');
+  await page.locator('.entry-tools summary:focus').waitFor();
   await cli('target',null,null,/接続待ち/);
   await page.reload();
   const row=page.locator('#iterations-board [data-action=task][data-id="'+id+'"]');
@@ -214,7 +222,6 @@ try {
   await page.locator('#tab-iterations').click();
   await manage();
   await button('CLI接続を許可').click();
-  await page.locator('.entry-tools summary').click();
   await button('接続キーをコピー').click();
   assert.ok(await page.evaluate(old=>window.qaKey!==old,key));
   await page.locator('#project-switch').selectOption('other');

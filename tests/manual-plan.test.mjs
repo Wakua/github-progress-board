@@ -94,17 +94,67 @@ test('全件0ptなら完了件数を残し、未入力にも100%にもならな�
   assert.equal((await progress()).percent,99);
 });
 
-test('無効な日付、参照先、操作、指定外の項目は一括で取り消す', () => {
+test('前提作業は同じプロジェクトの作業IDで指定し、更新時の省略で維持、空配列で解除する', async () => {
+  const {save,list,storage,store,initial}=fixture();
+  const [goalId,iterationId]=save({op:'goal.add',title:'開場'},range);
+  const [a,b]=save({op:'task.add',goalId,title:'受付',deps:['t'],iterationId},
+    {op:'task.add',goalId,title:'案内',estimatePoints:0});
+  const task=async id=>(await list()).tasks.find(t=>t.id===id);
+  assert.deepEqual((await task(a)).deps,['t']);
+  assert.deepEqual((await task(b)).deps,[]);
+  save({op:'task.update',id:a,deps:['t',b]},{op:'task.update',id:a,owner:'担当A'});
+  const copy=createWorkspaceStore(storage).snapshot();
+  const saved=(await listManualPlan(copy,'two')).tasks.find(t=>t.id===a);
+  assert.deepEqual(saved.deps,['t',b]);
+  assert.equal(saved.deadline,range.endDate);
+  assert.deepEqual(copy.projects[0],initial.projects[0]);
+  save({op:'task.update',id:a,deps:[b]});
+  assert.deepEqual((await task(a)).deps,[b]);
+  save({op:'task.update',id:a,deps:[]});
+  assert.deepEqual(await task(a),{...saved,deps:[]});
+  assert.equal(store.snapshot().projects[1].data.history[0].text,'受付：前提作業を更新');
+});
+
+test('前提作業が未登録、重複、自分自身、循環なら操作番号とdepsを示して全件取り消す', async()=>{
+  const {save,list,store,storage}=fixture();
+  const [a]=save({op:'task.add',goalId:'g',title:'組み立て',deps:['t']});
+  const [b]=save({op:'task.add',goalId:'g',title:'点検',deps:[a]});
+  store.transact(w=>updateProject(w,'one',data=>addTask(data,'one',{goalId:'g',title:'別件'},()=>'other')));
+  const before=await list();
+  const raw=store.raw();
+  for (const deps of [['other'],['g'],['t'],[null],[a,a],[b],'t',null]) {
+    assert.throws(()=>save(range,{op:'task.update',id:'t',deps}),/2件目.*deps/);
+    assert.deepEqual(store.raw(),raw);
+    assert.deepEqual(await listManualPlan(createWorkspaceStore(storage).snapshot(),'two'),before);
+  }
+  assert.throws(()=>save({op:'task.add',goalId:'g',title:'撤収',deps:['other']}),/1件目.*deps/);
+});
+
+test('操作上限の100件は保存し、101件目があれば1件目から保存しない',()=>{
+  const {save,store}=fixture();
+  const ops=Array.from({length:100},(_,i)=>({op:'task.update',id:'t',title:'設営'+i}));
+  assert.equal(save(...ops).length,100);
+  const raw=store.raw();
+  assert.throws(()=>save(...ops,range),/101件目.*100操作/);
+  assert.deepEqual(store.raw(),raw);
+});
+
+test('未対応の操作と項目を区別し、無効な入力は操作番号と項目を示して一括で取り消す', () => {
   const {initial,store,save} = fixture();
-  for (const op of [
-    {...range,startDate:'2027-02-29'}, {...range,endDate:'2028-02-27'}, {...range,endDate:''},
-    {...range,title:' '}, {...range,op:'period.update',id:'missing'},
-    {op:'task.add',title:'設置',goalId:'g',estimatePoints:-0.1},
-    {op:'task.add',title:'設置',goalId:'missing'}, {op:'task.update',id:'t',projectId:'one'},
-    {op:'task.update',id:'t',estimatePoints:-1}, {op:'progress.set',id:'t',status:'done'},
-    {op:'task.update',id:'t'}, {op:'period.update',id:'i'}, {op:'project.update'}, {op:'constructor'}, null
+  for (const [op,expected] of [
+    [{...range,startDate:'2027-02-29'},/startDate/], [{...range,endDate:'2028-02-27'},/endDate/],
+    [{...range,endDate:''},/endDate/], [{...range,title:' '},/title/],
+    [{...range,op:'period.update',id:'missing'},/id/],
+    [{op:'task.add',title:'設置',goalId:'g',estimatePoints:-0.1},/estimatePoints/],
+    [{op:'task.add',title:'設置',goalId:'missing'},/goalId/],
+    [{op:'task.update',id:'t',projectId:'one'},/projectId.*未対応の項目/],
+    [{op:'task.update',id:'t',estimatePoints:-1},/estimatePoints/],
+    [{op:'progress.set',id:'t',status:'done'},/status/],
+    [{op:'task.update',id:'t'},/変更する項目/], [{op:'period.update',id:'i'},/変更する項目/],
+    [{op:'project.update'},/op.*未対応の操作/], [{op:'constructor'},/op.*未対応の操作/],
+    [null,/op.*未対応の操作/]
   ]) {
-    assert.throws(() => save({op:'goal.add',title:'追加されない'},op));
+    assert.throws(() => save({op:'goal.add',title:'追加されない'},op),new RegExp('2件目.*'+expected.source));
     assert.deepEqual(store.snapshot(),initial);
   }
 });
@@ -137,6 +187,7 @@ test('判断作業の条件と進捗をCLIで上書きせず、画面での判�
   const original = store.snapshot();
   for (const attempt of [
     {op:'task.update',id,criteria:[]}, {op:'task.update',id,title:'別の判断'},
+    {op:'task.update',id,deps:[]}, {op:'task.update',id:'t',deps:[]},
     {op:'progress.set',id,criterion:0,checked:true}, {op:'progress.set',id,status:'active'},
     {op:'progress.set',id,evidence:'仮'}
   ]) {

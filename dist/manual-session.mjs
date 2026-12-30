@@ -66,9 +66,11 @@ export function startManualSession({projectId,store,save,notify}) {
   const strip=document.createElement('div');
   strip.className='actions manual-connection';
   strip.innerHTML='<span>CLI接続中</span><button class="button secondary" type="button">接続キーをコピー</button><button type="button" class="button secondary">切断</button>';
-  document.querySelector('.workspace-toolbar').after(strip);
+  document.querySelector('.entry-top').before(strip);
   strip.querySelector('span').textContent='CLI接続中 · '+projectId;
-  strip.querySelector('button').onclick=async()=>{
+  const copy=strip.querySelector('button');
+  copy.focus();
+  copy.onclick=async()=>{
     try { await navigator.clipboard.writeText(key); notify('接続キーをコピーしました。'); }
     catch { notify('ブラウザーのクリップボードの許可を確認してください。'); }
   };
@@ -76,6 +78,7 @@ export function startManualSession({projectId,store,save,notify}) {
   window.addEventListener('pagehide',stop,{once:true});
   signal.addEventListener('abort',()=>{
     window.removeEventListener('pagehide',stop);
+    if (strip.contains(document.activeElement)) document.querySelector('.entry-tools summary')?.focus();
     strip.remove();
     clearTimeout(timeout);
   },{once:true});
