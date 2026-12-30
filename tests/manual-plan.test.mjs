@@ -28,6 +28,72 @@ function fixture() {
 
 const range = {op:'period.add', title:'準備', startDate:'2028-02-28', endDate:'2028-03-01'};
 
+test('枠のない明細の操作番号と項目だけを示し、他の作業・稼働・新規依頼の可否も保存しない', () => {
+  const {save,store}=fixture();
+  const [parentId]=save({op:'outcome.add',goalId:'g',title:'開場'});
+  const task={op:'task.add',title:'準備',goalId:'g',owner:'甲'};
+  const raw=store.raw();
+  assert.throws(()=>save(task,{...task,owner:'乙'},
+    {op:'activity.set',owner:'甲',state:'free'},
+    {...task,parentId,estimateRole:'detail',coOwners:['乙']},
+    {op:'intake.set',owner:'甲',state:'yes'},{...task,owner:'丙'}),
+    {message:/^[^0-9]*4件目：estimateRole：同じ成果・担当者の見積枠が必要/});
+  assert.deepEqual(store.raw(),raw);
+  save({...task,parentId,estimateRole:'detail'},{...task,parentId,estimateRole:'budget'});
+});
+
+test('見積枠の移動・重複・担当解除を引き起こした操作を示し、同じ作業の別の更新は含めない', () => {
+  const {save,store}=fixture();
+  const [parentId]=save({op:'outcome.add',goalId:'g',title:'開場'});
+  const task={op:'task.add',goalId:'g',parentId,owner:'甲',title:'準備',estimateRole:'budget'};
+  const [id,other]=save(task,{...task,owner:'乙'},{...task,estimateRole:'detail'});
+  const raw=store.raw();
+  for (const [change,expected] of [
+    [{parentId:'g'},/^[^0-9]*2件目：parentId：同じ成果・担当者の見積枠が必要/],
+    [{owner:'乙'},/^[^0-9]*2件目：owner：同じ成果に同じ担当者の見積枠/],
+    [{owner:null},/^[^0-9]*2件目：owner：見積枠と明細には担当者/],
+    [{owner:'丙'},/^[^0-9]*2件目：owner：同じ成果・担当者の見積枠が必要/]
+  ]) {
+    assert.throws(()=>save({op:'task.update',id:'t',owner:'甲'},
+      {op:'task.update',id,...change},{op:'task.update',id,title:'変更'},
+      {op:'task.update',id:other,owner:'乙'}),{message:expected});
+    assert.deepEqual(store.raw(),raw);
+  }
+});
+
+test('主担当と共同担当が重なる変更を特定し、失敗前の稼働と新規依頼の可否を保つ', () => {
+  const {save,store}=fixture();
+  save({op:'task.update',id:'t',owner:'甲',coOwners:['乙']},
+    {op:'activity.set',owner:'甲',state:'free'},{op:'intake.set',owner:'甲',state:'yes'});
+  const raw=store.raw();
+  const change={op:'task.update',id:'t',owner:'乙'};
+  assert.throws(()=>save({op:'task.add',goalId:'g',title:'準備',owner:'丙'},change,
+    {op:'intake.set',owner:'丙',state:'no'},{...change,title:'変更'}),
+    {message:/^[^0-9]*2件目：owner：同じ担当者が複数回/});
+  assert.deepEqual(store.raw(),raw);
+  save(change,{op:'task.update',id:'t',coOwners:['甲']});
+});
+
+test('期間の開始日だけを変更して終了日を過ぎた場合、変更した日付を示す', () => {
+  const {save,store}=fixture();
+  const [id]=save(range);
+  const raw=store.raw();
+  assert.throws(()=>save({op:'period.update',id,startDate:'2028-03-02'}),
+    {message:/^[^0-9]*1件目：startDate：終了日は開始日以降/});
+  assert.deepEqual(store.raw(),raw);
+});
+
+test('目標名を更新し、目標IDまたは名前に誤りがあれば一括で取り消す', async () => {
+  const {save,store,list}=fixture();
+  const op={op:'goal.update',id:'g',title:' 設営 '};
+  assert.deepEqual(save(op),['g']);
+  assert.equal((await list()).goals[0].title,'設営');
+  const raw=store.raw();
+  assert.throws(()=>save(range,{...op,id:'missing'}),/2件目：id/);
+  assert.throws(()=>save(range,{...op,title:' '}),/2件目：title/);
+  assert.deepEqual(store.raw(),raw);
+});
+
 test('うるう日を含む期間、同日への変更、未割当への変更を作業期限に反映する', async () => {
   const {initial,store,save,list} = fixture();
   const [id] = save(range);
@@ -212,7 +278,8 @@ test('完了条件と確認待ちを経て完了し、再開時に確認を戻�
   assert.throws(() => save(status('review')),/完了条件/);
   save({...status('review'),criterion:1,checked:true},status('done'));
   assert.equal((await list()).tasks[0].status,'done');
-  assert.throws(() => save(status('active')));
+  assert.throws(() => save(status('active')), /1件目：status：完了済み/);
+  assert.throws(() => save({op:'progress.set',id:'t',evidence:'確認済み'}), /1件目：evidence：完了済み/);
   save(status('todo'));
   assert.equal((await list()).tasks[0].progress.achieved,0);
 });

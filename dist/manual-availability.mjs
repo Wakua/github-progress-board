@@ -95,7 +95,10 @@ function intakeFor(data,owner,today) {
 }
 
 export function validateAvailability(data, reading = false) {
-  for (const task of data.tasks) validateTeam(task);
+  for (const task of data.tasks) {
+    try { validateTeam(task); }
+    catch (error) { throw new Error(error.message,{cause:{taskIds:[task.id],fields:['owner','coOwners']}}); }
+  }
   if (data.intake !== undefined) {
     if (!Array.isArray(data.intake)) throw new Error('新規依頼の記録を確認してください。');
     const owners = new Set();

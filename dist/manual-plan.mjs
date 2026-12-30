@@ -1,5 +1,5 @@
 import { activityNames, participants, validateAvailability, availability, assignmentWarnings, recordActivity, recordIntake, setCoOwners } from './manual-availability.mjs';
-import { addOutcome, outcomeOwners, placeTask, validateOutcomes } from './manual-outcome.mjs';
+import { addOutcome, budgetKey, outcomeOwners, placeTask, validateOutcomes } from './manual-outcome.mjs';
 import { addGoal, addTask, findProject, saveMilestone, setTaskCriteria, updateProject, validateDependencies } from './workspace.mjs';
 import { criteriaProgress, findGoal, findTask, goalProgress, issueProgress, iterationTiming, setCriterion, setEstimate,
   setIteration, setOwner, taskTiming, transition } from './engine.mjs';
@@ -31,7 +31,7 @@ function title(value) {
   return value.trim();
 }
 
-function edit(data, projectId, op) {
+function edit(data, projectId, op, changes, position) {
   check(typeof op?.op === 'string' && Object.hasOwn(schema,op.op), 'op', '未対応の操作です。');
   const fields = schema[op.op];
   for (const key of Object.keys(op)) {
@@ -73,7 +73,8 @@ function edit(data, projectId, op) {
     check(typeof period.title==='string' && period.title.trim() && period.title.length<=100,
       'title','期間名を100文字以内で入力してください。');
     check(iterationTiming({startDate:period.startDate,durationDays:1}).endDate,'startDate','開始日を確認してください。');
-    return at('endDate',()=>savePeriod(data,projectId,period));
+    const dateField='startDate' in op && !('endDate' in op) && period.endDate ? 'startDate' : 'endDate';
+    return at(dateField,()=>savePeriod(data,projectId,period));
   }
   let task;
   if (op.op==='task.add') {
@@ -93,17 +94,20 @@ function edit(data, projectId, op) {
       at('criterion',()=>setCriterion(data,task.id,op.criterion,op.checked));
     }
     if ('evidence' in op) {
-      check(typeof op.evidence==='string' && op.evidence.trim().length<=10000 && task.status!=='done','evidence');
+      check(task.status!=='done','evidence','完了済みです。未着手に戻してから記録を変更してください。');
+      check(typeof op.evidence==='string' && op.evidence.trim().length<=10000,'evidence');
       task.evidence=op.evidence.trim();
     }
     if ('status' in op) {
+      check(task.status!=='done' || op.status==='todo','status','完了済みです。まず未着手に戻してください。');
       if (['review','done'].includes(op.status) && (!task.criteria.length || !task.criteria.every(c=>c.checked))) {
         throw new Error('status：すべての完了条件を確認してください。');
       }
-      if (task.status==='unknown' || task.status==='done') check(op.status==='todo','status');
+      if (task.status==='unknown') check(op.status==='todo','status');
       at('status',()=>transition(data,task.id,op.status));
     }
   } else {
+    const before={...task};
     if ('title' in op && op.op==='task.update') task.title=title(op.title);
     if ('criteria' in op) {
       check(Array.isArray(op.criteria) && op.criteria.every(v=>typeof v==='string' && v.trim()),'criteria');
@@ -118,6 +122,10 @@ function edit(data, projectId, op) {
     if ('estimatePoints' in op) at('estimatePoints',()=>setEstimate(data,task.id,op.estimatePoints));
     if ('iterationId' in op) at('iterationId',()=>setIteration(data,task.id,op.iterationId));
     if ('deps' in op) at('deps',()=>setDependencies(data,task,op.deps));
+    // 共同担当の入力は setCoOwners で即時検証する。後から主担当だけが変わる場合も追えるようにする。
+    const changed=['estimateRole','parentId','owner'].filter(key=>key in op && before[key]!==task[key]);
+    if (changed.length) changes.push({position,id:task.id,changed,
+      previousBudget:before.estimateRole==='budget' ? budgetKey(before) : null});
   }
   return task.id;
 }
@@ -136,22 +144,27 @@ function setDependencies(data,task,deps) {
 export function applyManualPlan(workspace, projectId, operations) {
   check(Array.isArray(operations) && operations.length>0,'operations','操作を1件以上の配列で指定してください。');
   check(operations.length<=100,'operations','101件目以降は登録できません。1回の上限は100操作です。');
-  const ids=[];
+  const ids=[], changes=[];
   // 同じ一括更新でも、記録後に割当を変えた時点で稼働を失効させる。
   for (const [index,op] of operations.entries()) {
-    at((index+1)+'件目',()=>updateProject(workspace,projectId,data=>ids.push(edit(data,projectId,op))));
+    const position=(index+1)+'件目';
+    at(position,()=>updateProject(workspace,projectId,data=>ids.push(edit(data,projectId,op,changes,position))));
   }
   // 見積枠などの整合性は一括更新後に調べ、関係する操作番号と項目を伝える。
   const data=findProject(workspace,projectId).data;
-  function verify(keys, validate) {
-    const changes=operations.flatMap((op,index)=>{
-      const fields=keys.filter(key=>key in op);
-      return fields.length ? [(index+1)+'件目 '+fields.join('/')] : [];
-    });
-    if (changes.length) at(changes.join('、'),()=>validate(data));
+  try {
+    validateAvailability(data);
+    validateOutcomes(data);
+  } catch (error) {
+    const {taskIds=[],fields,missingBudget}=error.cause ?? {};
+    // 明細を変更せずに見積枠だけを移動した場合は、元の枠を外した操作を示す。
+    for (const {position,id,changed,previousBudget} of changes.reverse()) {
+      if (!taskIds.includes(id) && previousBudget!==missingBudget) continue;
+      const field=changed.find(key=>!fields || fields.includes(key));
+      if (field) throw new Error(position+'：'+field+'：'+error.message);
+    }
+    throw error;
   }
-  verify(['owner','coOwners'],validateAvailability);
-  verify(['owner','parentId','estimateRole'],validateOutcomes);
   return ids;
 }
 
