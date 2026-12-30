@@ -51,7 +51,17 @@ try {
   },[STORAGE_KEY,input]);
   await page.reload();
   const button=name=>page.getByRole('button',{name,exact:true});
+  async function checkSummary(view,expected){
+    const summary=view.locator('[data-panel=overlaps]:visible');
+    await summary.waitFor();
+    assert.equal((await summary.innerText()).replace(/\s+/g,' '),expected);
+    assert.ok(await summary.evaluate(el=>{
+      const bounds=el.getBoundingClientRect();
+      return bounds.left>=0 && bounds.right<=innerWidth && el.scrollWidth<=el.clientWidth;
+    }));
+  }
   async function inspect(view){
+    await checkSummary(view,'担当の重複 複数日 1組 1日重複 1組 同日受渡 1組');
     const labels=view.locator('.task-button .manual-status');
     await labels.first().waitFor();
     assert.deepEqual(await labels.allTextContents(),['完了','作業中','未着手','確認待ち','未確認','未着手']);
@@ -82,6 +92,14 @@ try {
   await offline.context().setOffline(true);
   await offline.goto(pathToFileURL(file).href);
   await inspect(offline);
+  // 主担当だけで終了日と次の開始日が同じ場合、複数日の警告と取り違えない。
+  for (const task of data.tasks) {
+    delete task.coOwners;
+    if (task.id==='d') task.owner='田中';
+  }
+  await page.evaluate(([key,workspace])=>localStorage.setItem(key,JSON.stringify(workspace)),[STORAGE_KEY,input]);
+  await page.reload();
+  await checkSummary(page,'担当の重複 同日受渡 1組');
   assert.deepEqual(errors,[]);
 } finally {
   await browser.close();server.closeAllConnections();server.close();await rm(dir,{force:true,recursive:true});

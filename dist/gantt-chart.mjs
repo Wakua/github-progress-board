@@ -37,6 +37,9 @@ const fact = (name, value) => `<div><dt>${name}</dt><dd>${value}</dd></div>`;
 let updateLines, calendarWidth, syncNameWidth;
 let selectedScale = options.scale, scale, fittedWidth, fittedFontSize, opener, history = [];
 const overlaps = result.overlaps.filter(item => item.taskKeys.some(key => milestone.taskKeys.includes(key)));
+const manualOverlapGroups = milestone.manual ? ['複数日','1日重複','同日受渡']
+  .map(kind => ({kind, pairs:overlaps.filter(pair => pair.kind === kind)}))
+  .filter(group => group.pairs.length) : [];
 const unchecked = result.overlapUnchecked.filter(item => milestone.taskKeys.includes(item.key));
 const dialog = $('#details'), chart = $('#chart');
 const dates = $('#dates'), timeline = $('.timeline-scroll');
@@ -193,8 +196,11 @@ function load() {
   }
   const diagnostics = milestone.diagnosticIds;
   const hasCycle = result.cycles.some(cycle => diagnostics.includes(cycle.diagnosticId));
+  const overlapLabel = milestone.manual
+    ? '担当の重複 ' + manualOverlapGroups.map(({kind,pairs}) => `<span>${kind} ${pairs.length}組</span>`).join(' ')
+    : '担当調整 '+overlaps.length+'件';
   $('#alerts').innerHTML = [
-    overlaps.length ? `<button class="plain-action warn" data-panel="overlaps">${milestone.manual ? '担当の重複 '+overlaps.length+'組' : '担当調整 '+overlaps.length+'件'}</button>` : '',
+    overlaps.length ? `<button class="plain-action warn" data-panel="overlaps">${overlapLabel}</button>` : '',
     diagnostics.length ? `<button class="plain-action warn" data-panel="diagnostics">${hasCycle ? '循環・情報不足' : '情報不足'} ${diagnostics.length}件</button>` : '',
     unchecked.length ? `<button class="plain-action warn" data-panel="unchecked">重複未確認 ${unchecked.length}件</button>` : '',
   ].join('');
@@ -547,9 +553,7 @@ function showDetails(key) {
     body = '<section class="relation-evidence"><p>先に必要な作業 → 後続の作業</p>'+dependencyDetail(pair)+'</section>';
   } else if (key === 'overlaps' && milestone.manual) {
     heading = '担当の重複';
-    body = ['複数日','1日重複','同日受渡'].map(kind=>{
-      const pairs = overlaps.filter(pair=>pair.kind === kind);
-      if (!pairs.length) return '';
+    body = manualOverlapGroups.map(({kind,pairs})=>{
       return '<section><h3>'+kind+'　'+pairs.length+'組</h3>'+pairs.map(pair=>{
         const period = pair.start.date === pair.finish.date ? pair.start.date : pair.start.date+' ～ '+pair.finish.date;
         return '<p>'+escape(pair.owners.join('、'))+'　'+escape(period)+'<br>'+pair.taskKeys.map(taskLink).join(' ・ ')+'</p>';

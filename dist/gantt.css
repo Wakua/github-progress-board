@@ -552,6 +552,8 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
 .gantt-wide .schedule-evidence{display:flex;align-items:center;justify-content:space-between;gap:6px 16px;padding:3px 10px;flex-wrap:wrap;border-top:1px solid var(--line)}
 .gantt-wide .schedule-evidence :is(.summary,.gantt-relations){margin:0;white-space:normal;flex-wrap:wrap}
 .gantt-wide .schedule-evidence [data-panel]{font-size:12px}
+.gantt-wide .schedule-evidence [data-panel="overlaps"]{flex-wrap:wrap;gap:2px 8px}
+.gantt-wide .schedule-evidence [data-panel="overlaps"] span{white-space:nowrap}
 .gantt-wide dialog{height:fit-content;max-height:85dvh;padding:16px;box-shadow:0 15px 70px #18325040;font-size:13px}
 .gantt-wide dialog .head{top:-16px}
 .gantt-wide dialog.owner-summary{max-width:430px;padding:12px}
