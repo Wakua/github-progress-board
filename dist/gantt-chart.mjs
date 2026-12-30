@@ -1,4 +1,5 @@
 import { mountNameWidth } from './gantt-name-width.mjs';
+import { deadlineBadge, deadlineLabel, dateConflictNotice } from './gantt-manual-dates.mjs';
 import { publicationLabel, drawCalendar } from './gantt-calendar.mjs';
 import { arrangeWideGantt, wideTask } from './gantt-wide.mjs';
 import { axisFor, calendarPosition, positionText, diagnosticText, diagnosticReason, parseDate, monthDay, addDays } from './gantt-axis.mjs';
@@ -167,7 +168,12 @@ function loadReleaseSummary() {
   }
 }
 function rowProgress(key) {
-  if (milestone.manual) return {value:task(key)?.completion.value==='done' ? 100 : null, label:task(key)?.manualStatus};
+  if (milestone.manual) {
+    const item = task(key);
+    if (item.completion.value === 'done') return {value:100, label:item.manualStatus};
+    const {value} = progressDisplay(source(key).planning.workProgressPercent);
+    return {value, label:item.manualStatus+' · 作業進捗率 '+(value === null ? '未入力' : value+'%')};
+  }
   const row = options.countRows?.get(key);
   return row?.inferred ? { value:row.progress, label:row.progress+'%（'+row.status+' 換算）' }
     : progressDisplay(source(key).planning.workProgressPercent);
@@ -188,7 +194,7 @@ function load() {
   const diagnostics = milestone.diagnosticIds;
   const hasCycle = result.cycles.some(cycle => diagnostics.includes(cycle.diagnosticId));
   $('#alerts').innerHTML = [
-    overlaps.length ? `<button class="plain-action warn" data-panel="overlaps">担当調整 ${overlaps.length}件</button>` : '',
+    overlaps.length ? `<button class="plain-action warn" data-panel="overlaps">${milestone.manual ? '担当の重複 '+overlaps.length+'組' : '担当調整 '+overlaps.length+'件'}</button>` : '',
     diagnostics.length ? `<button class="plain-action warn" data-panel="diagnostics">${hasCycle ? '循環・情報不足' : '情報不足'} ${diagnostics.length}件</button>` : '',
     unchecked.length ? `<button class="plain-action warn" data-panel="unchecked">重複未確認 ${unchecked.length}件</button>` : '',
   ].join('');
@@ -210,7 +216,7 @@ function load() {
     const personText = options.byOwner
       ? (active ? '現在' : assigned===null ? '未定' : assigned===main ? '主担当' : '共同')
       : taskOwnerLabel(main) + (team.length ? ' ＋'+team.length : '');
-    const conflict = options.byOwner ? conflicts.get(item.key)?.some(w=>w.owner===person) : conflicts.has(item.key);
+    const conflict = options.byOwner ? conflicts.get(item.key)?.some(w=>w.owners?.includes(person) ?? w.owner===person) : conflicts.has(item.key);
     const role = active && (assigned===main ? '主担当' : '共同');
     const name = options.wide ? wideTask(item,personText,phase,
       rowProgress(item.key).label,title(item.key),
@@ -257,9 +263,10 @@ function load() {
       return '<div class="track"><span class="unavailable">'+escape(label)+'</span></div>';
     }
     const point = calendarPosition(earliestStart) === calendarPosition(earliestFinish);
-    const partial = scheduled < remaining;
+    const expected = milestone.manual ? range.total : remaining;
+    const partial = scheduled < expected;
     const first = monthDay(parseDate(earliestStart.date)), last = monthDay(parseDate(earliestFinish.date));
-    const label = (partial ? '一部 '+scheduled+'/'+remaining+'件 · ' : '') + (first === last && earliestStart.date === earliestFinish.date ? first : first+'–'+last);
+    const label = (partial ? '一部 '+scheduled+'/'+expected+'件 · ' : '') + (first === last && earliestStart.date === earliestFinish.date ? first : first+'–'+last);
     return `<div class="track"><span data-goal-bar="${escape(key)}" class="bar goal-bar${point ? ' point' : ''}${partial ? ' partial' : ''}" role="img"></span><span class="goal-period">${label}</span></div>`;
   }
   function checkpointRows(key) {
@@ -286,7 +293,7 @@ function load() {
       const expanded = !fold.parents.has(entry.key);
       const goal = depth === 0 && entry.key !== 'other-work';
       const fullEntry = options.fullGroups?.get(entry.key) ?? entry;
-      const range = goal || insideGoal ? goalSchedule(fullEntry) : null;
+      const range = goal || insideGoal ? goalSchedule(fullEntry,{includeCompleted:milestone.manual}) : null;
       if (range && options.wide) {
         const progress = groupProgress(fullEntry);
         if (progress !== null) range.progress = progress;
@@ -538,6 +545,16 @@ function showDetails(key) {
     const pair = projected.find(p=>p.key===key);
     heading = pairName(pair);
     body = '<section class="relation-evidence"><p>先に必要な作業 → 後続の作業</p>'+dependencyDetail(pair)+'</section>';
+  } else if (key === 'overlaps' && milestone.manual) {
+    heading = '担当の重複';
+    body = ['複数日','1日重複','同日受渡'].map(kind=>{
+      const pairs = overlaps.filter(pair=>pair.kind === kind);
+      if (!pairs.length) return '';
+      return '<section><h3>'+kind+'　'+pairs.length+'組</h3>'+pairs.map(pair=>{
+        const period = pair.start.date === pair.finish.date ? pair.start.date : pair.start.date+' ～ '+pair.finish.date;
+        return '<p>'+escape(pair.owners.join('、'))+'　'+escape(period)+'<br>'+pair.taskKeys.map(taskLink).join(' ・ ')+'</p>';
+      }).join('')+'</section>';
+    }).join('');
   } else if (key === 'overlaps') {
     heading = '担当の重複';
     body = overlaps.map(item => `<section><h3>${escape(item.owner)}</h3><p>${positionText(item.start)} → ${positionText(item.finish)}</p><ul>${item.taskKeys.map(k => `<li>${taskLink(k)}</li>`).join('')}</ul></section>`).join('');
@@ -555,11 +572,13 @@ function showDetails(key) {
     if (milestone.manual && item) {
       const estimate = original.planning.estimatePoints.value;
       body = '<dl class="facts">'+fact('状態',escape(item.manualStatus))+fact('担当',owner)+
+        (item.completion.value==='done' ? '' : fact('作業進捗率',rowProgress(key).value == null ? '未入力' : rowProgress(key).value+'%'))+
         (original.coOwners?.length ? fact('共同担当',escape(original.coOwners.join('、'))) : '')+
-        fact('イテレーション',escape(item.iterationTitle))+fact('開始日 ～ 期限',escape(item.period))+
+        fact('イテレーション',escape(item.iterationTitle))+fact('開始日 ～ 期限',escape(item.period)+deadlineBadge(item))+
         fact('見積',estimate == null ? '未入力' : estimate+'pt')+'</dl>'+taskDependencyDetails(key,original);
       for (const warning of conflicts.get(key) ?? []) {
-        body += '<p class="warn">'+escape(warning.owner)+'の重複 '+escape(warning.start.date)+' ～ '+escape(warning.finish.date)+'　'+
+        const period = warning.start.date === warning.finish.date ? warning.start.date : warning.start.date+' ～ '+warning.finish.date;
+        body += '<p class="warn">'+warning.kind+'　'+escape(warning.owners.join('、'))+'　'+escape(period)+'　'+
           warning.taskKeys.filter(other=>other!==key).map(taskLink).join(' ')+'</p>';
       }
       if (options.editMilestones) body += '<button type="button" class="manual-team">担当を編集</button>';
@@ -571,7 +590,10 @@ function showDetails(key) {
       body = '<p>作業未登録</p>';
     } else if (milestone.manual && original?.children.keys.length) {
       const group = options.fullGroups.get(key);
-      body = '<p>'+completionCount(goalSchedule(group))+'</p><ul>'+
+      const range = goalSchedule(group,{includeCompleted:true});
+      const period = range.scheduled ? '<p>割当期間　'+range.earliestStart.date+' ～ '+range.earliestFinish.date+
+        (range.scheduled < range.total ? '（'+range.scheduled+'/'+range.total+'件）' : '')+'</p>' : '';
+      body = '<p>'+completionCount(range)+'</p>'+period+'<ul>'+
         group.children.map(child=>'<li>'+taskLink(child.key)+'</li>').join('')+'</ul>';
     } else if (options.wide && goalSchedules.has(key)) {
       const group = options.fullGroups.get(key);
@@ -664,7 +686,8 @@ function prerequisiteStatus(key) {
   return state === 'done' ? ' 完了' : state === 'not-done' ? ' 未完了' : ' 完了状態未確認';
 }
 function relationsHtml(edges, direction, incomplete = false) {
-  return (edges.length ? `<ul>${edges.map(edge => `<li>${edge.criticalByMilestone[milestone.key] ? '<span class="critical-mark" role="img" aria-label="クリティカルな接続"></span> ' : ''}${taskLink(edge[direction])}<span class="hint">${options.wide && direction === 'from' ? prerequisiteStatus(edge.from) : ''} ${task(edge[direction])?.durationDisplay ?? '未算出'}</span></li>`).join('')}</ul>` : (incomplete ? '' : '<p>取得した範囲に登録なし</p>')) + (incomplete ? '<p>前提の取得が不完全</p>' : '');
+  const notice = edge => milestone.manual ? dateConflictNotice(task(edge.from),task(edge.to),escape) : '';
+  return (edges.length ? `<ul>${edges.map(edge => `<li>${edge.criticalByMilestone[milestone.key] ? '<span class="critical-mark" role="img" aria-label="クリティカルな接続"></span> ' : ''}${taskLink(edge[direction])}<span class="hint">${options.wide && direction === 'from' ? prerequisiteStatus(edge.from) : ''} ${task(edge[direction])?.durationDisplay ?? '未算出'}</span>${notice(edge)}</li>`).join('')}</ul>` : (incomplete ? '' : '<p>取得した範囲に登録なし</p>')) + (incomplete ? '<p>前提の取得が不完全</p>' : '');
 }
 $('#back').onclick = () => { history.pop(); const previous = history.pop(); showDetails(previous); $('#details-title').focus(); };
 $('#release-details').onclick = event => openDetails('release', event.currentTarget);
@@ -747,7 +770,8 @@ function renderScale() {
     const start = calendarPosition(item.earliestStart), end = calendarPosition(item.earliestFinish);
     bar.style.setProperty('--start', `${percentage(start)}%`);
     bar.style.setProperty('--span', `${(end-start)/span*100}%`);
-    const detail = range ? (range.scheduled < range.remaining ? `、一部算出 ${range.scheduled}/${range.remaining}件` : '') : `、${item.durationDisplay}`;
+    const expected = range && (milestone.manual ? range.total : range.remaining);
+    const detail = range ? (range.scheduled < expected ? `、一部算出 ${range.scheduled}/${expected}件` : '') : `、${item.durationDisplay}`;
     if (options.wide && !range && item.durationDays === 0) {
       const badge = bar.nextElementSibling ?? document.createElement('span');
       badge.className = 'point-label';
@@ -757,11 +781,18 @@ function renderScale() {
       bar.after(badge);
     }
     const progress = options.wide && !range ? rowProgress(key) : null;
+    if (milestone.manual && !range) {
+      bar.dataset.manualState = item.manualState;
+      bar.classList.toggle('manual-progress', progress?.value != null && item.completion.value !== 'done');
+    }
     if (range?.progress != null) bar.style.setProperty('--progress',range.progress+'%');
     if (progress?.value != null) bar.style.setProperty('--progress',progress.value+'%');
     const criticalLabel = bar.classList.contains('critical') ? '、クリティカル' : '';
     const description = `${title(key)}、${positionText(item.earliestStart)}から${positionText(item.earliestFinish)}${detail}${criticalLabel}${progress ? (milestone.manual ? "、" : "、進捗")+progress.label : ""}`;
-    bar.setAttribute('aria-label', description); bar.title = description;
+    const deadline = deadlineLabel(item);
+    if (deadline) bar.classList.add('manual-overdue-bar');
+    bar.title = deadline ? description+'、'+deadline : description;
+    bar.setAttribute('aria-label', bar.title);
   }
   for (const button of scaleButtons) button.setAttribute('aria-pressed', String(button.dataset.scale === scale));
   const lastDay = addDays(axis.end, -1);

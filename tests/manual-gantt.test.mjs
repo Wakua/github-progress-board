@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { emptyWorkspace, registerProject, addGoal, addTask } from '../dist/workspace.mjs';
 import { savePeriod } from '../dist/manual-period.mjs';
 import { manualGanttModel } from '../dist/manual-gantt.mjs';
-import { releaseGoalGroups } from '../dist/gantt-groups.mjs';
+import { goalSchedule, releaseGoalGroups } from '../dist/gantt-groups.mjs';
 import { releaseDependencies } from '../dist/gantt-dependencies.mjs';
 import { exportData } from '../dist/gantt-export-data.mjs';
 import { calendarPosition } from '../dist/gantt-axis.mjs';
@@ -59,4 +59,52 @@ test('手動ガントのHTML用データに作業の証拠や履歴を含めな�
   assert.equal(output.input.issues.length,3);
   assert.equal(output.milestone.manual,true);
   assert.doesNotMatch(JSON.stringify(output),/証拠の原文|過去の入力/);
+});
+
+test('重なった期間と共同担当を作業の組ごとにまとめ、完了した作業を除く',()=>{
+  for (const [startA,endA,startB,endB,kind] of [
+    [1,3,3,5,'同日受渡'], [3,5,1,3,'同日受渡'], [1,3,3,3,'1日重複'],
+    [3,3,3,3,'1日重複'], [1,5,3,3,'1日重複'], [1,4,3,5,'複数日'], [1,2,3,4,null],
+  ]) {
+    const {id,data,a,b} = setup();
+    for (const [task,start,end] of [[a,startA,endA],[b,startB,endB]]) {
+      task.owner = task===a ? '山田' : '小林';
+      task.coOwners = task===a ? ['小林','林'] : ['山田'];
+      task.estimatePoints = 0;
+      task.iterationId = savePeriod(data,id,{title:task.title,startDate:'2027-01-0'+start,endDate:'2027-01-0'+end});
+    }
+    const overlaps = ()=>manualGanttModel(data,'2027-01-01').result.overlaps;
+    assert.deepEqual(overlaps().map(w=>[w.kind,w.owners]),kind ? [[kind,['小林','山田']]] : []);
+    a.status='done';
+    assert.deepEqual(overlaps(),[]);
+  }
+});
+
+test('完了済みの期間も目標に含め、残作業数と期間が分かる件数を分ける',()=>{
+  const {id,data,a,b} = setup();
+  a.status='done';
+  a.iterationId=savePeriod(data,id,{title:'完了分',startDate:'2026-12-01',endDate:'2026-12-05'});
+  const range=()=>{
+    const {input,result,milestone}=manualGanttModel(data,'2026-12-20');
+    const [goal]=releaseGoalGroups(milestone,result.tasks,input.issues);
+    return goalSchedule(goal,{includeCompleted:true});
+  };
+  assert.equal(range().firstUnscheduled,'local:'+b.id);
+  b.iterationId=savePeriod(data,id,{title:'残り',startDate:'2026-12-14',endDate:'2026-12-19'});
+  assert.deepEqual([range().earliestStart.date,range().earliestFinish.date,range().scheduled,range().remaining],
+    ['2026-12-01','2026-12-19',2,1]);
+  b.status='done';
+  assert.deepEqual([range().scheduled,range().remaining],[2,0]);
+});
+
+test('作業進捗率は有効な入力だけを使い、作業中や完了条件から推測しない',()=>{
+  const {data,a}=setup();
+  a.status='active';
+  a.criteria=[{text:'確認',checked:true}];
+  for(const value of [undefined,null,-1,'40',1.5,101,0,40,100]){
+    a.workProgressPercent=value;
+    const {input}=manualGanttModel(data,'2027-01-01');
+    const progress=input.issues.find(item=>item.key==='local:'+a.id).planning.workProgressPercent;
+    assert.equal(progress.value,[0,40,100].includes(value)?value:null);
+  }
 });

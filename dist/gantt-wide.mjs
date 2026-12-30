@@ -1,10 +1,13 @@
 import { releaseComparison } from './gantt-calendar.mjs';
+import { deadlineBadge, deadlineLabel } from './gantt-manual-dates.mjs';
 
 export function wideTask(item, owner, phase, progress, title, flags, critical, prerequisite, escape, { waiting, conflict, stage, priority, selected }) {
   const name = item.manualStatus ? title : title.replace(/^#\d+\s+/, '');
   const period = !item.earliestStart ? '' :
     [item.earliestStart,item.earliestFinish].map(x=>x.date.replaceAll('-','/')).join('–');
-  const info = [title,item.manualStatus ? item.iterationTitle : stage ?? phase,owner,progress,item.durationDisplay,period,flags,waiting && '前提待ち',conflict && '担当の重複'].filter(Boolean).join(' · ');
+  const info = [title,deadlineLabel(item),item.dateConflict && '日程の矛盾',
+    item.manualStatus ? item.iterationTitle : stage ?? phase,owner,progress,item.durationDisplay,
+    period,flags,waiting && '前提待ち',conflict && '担当の重複'].filter(Boolean).join(' · ');
   const filterLabel = priority === selected ? 'の絞り込みを解除' : 'で絞り込み';
   const badge = ['P0','P1','P2'].includes(priority)
     ? '<button type="button" class="priority-tag" data-priority="'+priority+'" title="'+priority+filterLabel+
@@ -12,10 +15,10 @@ export function wideTask(item, owner, phase, progress, title, flags, critical, p
   return '<div class="name">'+badge+'<button class="task-button" type="button" data-task="'+escape(item.key)+
     '" aria-description="'+escape(info)+'" aria-label="'+escape(title)+'の詳細'+(item.durationDays===0?'、0日':'')+(critical?'、クリティカル':'')+'" title="'+escape(info)+'">'+
     (critical ? '<span class="critical-mark" aria-hidden="true">CP</span>' : '')+
-    '<span class="gantt-phase-tag'+(stage ? ' test-stage' : '')+(stage==='システムテスト' ? ' system' : '')+'" data-phase="'+phase+'">'+(item.manualStatus ? escape(item.manualStatus) : stage ? stage.replace('テスト','<wbr>テスト') : phase.replace('公開準備','公開<wbr>準備'))+'</span>'+
+    '<span class="gantt-phase-tag'+(item.manualStatus ? ' manual-status' : '')+(stage ? ' test-stage' : '')+(stage==='システムテスト' ? ' system' : '')+'" data-phase="'+phase+'">'+(item.manualStatus ? escape(item.manualStatus) : stage ? stage.replace('テスト','<wbr>テスト') : phase.replace('公開準備','公開<wbr>準備'))+'</span>'+
     (prerequisite ? '<span class="gantt-prerequisite">前提</span>' : '')+
     (item.iterationOverflow ? '<span class="warn">期間外</span>' : '')+
-    '<span class="task-name">'+escape(name)+'</span>'+
+    '<span class="task-name">'+escape(name)+'</span>'+deadlineBadge(item)+
     (waiting ? '<span class="path-note">前提待ち</span>' : '')+
     '<span class="wide-owner"><span class="owner-name">'+escape(owner)+'</span>'+
     (conflict ? '<span class="owner-conflict">重複</span>' : '')+
@@ -96,6 +99,7 @@ export function arrangeWideGantt(root, selection, baseDate, theme, publication, 
     footer.querySelector('.critical-mark').parentElement.remove();
     footer.querySelector('.point-key').parentElement.remove();
     footer.querySelector('.remainder').textContent = '割当期間';
+    footer.querySelector('.remainder').insertAdjacentHTML('beforebegin','<span class="key manual-active">作業中</span>');
     fill.textContent = '完了';
   }
   footer.append($('[data-gantt="visible-range"]'));

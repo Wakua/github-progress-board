@@ -180,16 +180,19 @@ export function taskTiming(state, task, today = todayInTokyo()) {
   if (!iteration) return { iteration: null, startDate: null, endDate: null, daysLeft: null, phase: task.iterationId ? 'unknown' : 'unassigned' };
   return { iteration, ...iterationTiming(iteration, today) };
 }
+export function isTaskOverdue(task, timing) {
+  return task.status !== 'done' && timing.phase === 'past';
+}
 export function periodGoalDeadline(state, tasks, today = todayInTokyo()) {
   if (!tasks.length) return null;
   const timings = tasks.map(task => ({ task, timing: taskTiming(state, task, today) }));
   const endDate = timings.every(({ timing }) => timing.endDate)
     ? timings.map(({ timing }) => timing.endDate).sort().at(-1) : null;
-  const overdue = timings.some(({ task, timing }) => task.status !== 'done' && timing.phase === 'past');
+  const overdue = timings.some(({ task, timing }) => isTaskOverdue(task, timing));
   return endDate && !overdue ? null : { endDate, overdue };
 }
 export function overdueTasks(state, goalId, today = todayInTokyo()) {
-  return orderedTasks(state, goalId).filter(task => task.status !== 'done' && taskTiming(state, task, today).phase === 'past');
+  return orderedTasks(state, goalId).filter(task => isTaskOverdue(task, taskTiming(state, task, today)));
 }
 function workSummary(state, tasks) {
   const remainingTasks = tasks.filter(t => t.status !== 'done');
@@ -406,7 +409,7 @@ export function workCategory(state, task, today = todayInTokyo()) {
   const decision = state.decisions.find(d => d.id === task.decisionId && !d.resolved);
   if (decision) reasons.push(`判断待ち：${decision.title}`);
   const timing = taskTiming(state, task, today);
-  if (timing.phase === 'past') reasons.push(`期限超過（${-timing.daysLeft}日）`);
+  if (isTaskOverdue(task, timing)) reasons.push(`期限超過（${-timing.daysLeft}日）`);
   for (const dep of openDeps) if (!dep || taskTiming(state, dep, today).phase === 'past') reasons.push(`前提が期限超過：${depName(dep)}`);
   if (task.status === 'active' && !taskOwner(task)) reasons.push('作業中なのに担当者がいない');
   if (task.status === 'active') for (const dep of openDeps) reasons.push(`作業中なのに前提が未完了：${depName(dep)}`);

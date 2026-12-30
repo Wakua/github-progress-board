@@ -205,6 +205,10 @@ body:has(.gantt-wide){container-type:inline-size}
 .gantt-wide .timeline-frame{--name-width:clamp(330px,30cqw,480px);--column-gap:9px}
 .gantt-wide .timeline-ruler{background:var(--soft);z-index:5}
 .gantt-wide .row{min-height:var(--row);border-bottom:1px solid var(--rule)}
+/* Keep the divider inside the sticky cells, above scrolling dependency lines. */
+.gantt-wide .row:not(.header) > :is(.name,.parent-heading){
+  margin-bottom:-1px;border-bottom:1px solid var(--rule)
+}
 .gantt-wide .row.header{min-height:27px;border-bottom:1px solid var(--line);color:var(--muted)}
 .gantt-wide .name-header{display:grid;grid-template-columns:1fr var(--owner);align-items:center;text-align:center;background:var(--soft);box-shadow:9px 0 var(--soft)}
 .gantt-wide .name-header span:first-child{text-align:left;padding-left:8px}
@@ -655,10 +659,25 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
   .gantt-wide .row .task-button .gantt-phase-tag.test-stage{font-size:0}
   .gantt-wide .row .task-button .gantt-phase-tag.test-stage::before{content:'統合';font-size:9px}
   .gantt-wide .row .task-button .gantt-phase-tag.system::before{content:'シス';font-size:9px}
-  .gantt-wide .task-button .gantt-phase-tag:not(.test-stage){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .gantt-wide .task-button .gantt-phase-tag:not(.test-stage,.manual-status){position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .gantt-wide .task-button .manual-status{width:44px;white-space:nowrap;font-size:10px;line-height:14px}
   .gantt-wide .task-button .gantt-phase-tag.test-stage{width:21px;overflow:hidden;white-space:nowrap;font-size:10px;margin-right:2px}
   .gantt-wide .legend .remainder,.gantt-wide .legend .wide-fill{display:none}
 }
+
+.gantt-wide .bar[data-manual-state="active"]:not(.point),.gantt-wide .manual-active::before{
+  background:repeating-linear-gradient(135deg,var(--arrow) 0 2px,var(--soft) 2px 5px)
+}
+.gantt-wide .bar[data-bar].manual-progress:not(.point){
+  background-image:linear-gradient(to right,var(--critical) var(--progress),var(--rest) var(--progress))
+}
+.gantt-wide .bar[data-manual-state="active"].manual-progress:not(.point){
+  background-image:repeating-linear-gradient(135deg,transparent 0 3px,color-mix(in srgb,var(--paper) 65%,transparent) 3px 5px),
+    linear-gradient(to right,var(--critical) var(--progress),var(--bar-edge) var(--progress))
+}
+.gantt-wide .manual-active::before{content:"";width:15px;height:8px;border-radius:2px}
+.gantt-wide .task-button:has(.manual-status){padding-left:0}
+.gantt-wide .task-button:has(.manual-status) .wide-owner{max-width:34%}
 
 /* 全作業の件数と、日程のない作業の進捗 */
 .gantt-wide .count-panel{font-size:12px;line-height:1.25;font-variant-numeric:tabular-nums;color:var(--ink);background:var(--paper)}
@@ -788,3 +807,29 @@ body:has(#release-panel:not([hidden]) .gantt-wide:not(.wide-dark)) .approval-que
 #drawer-body .assignment-warning:not([hidden]){white-space:pre-line;border-left:3px solid #d78a24;padding:5px 9px;margin-block:8px;font-size:13px}
 #drawer-body #task-co-owners{min-height:52px}
 .gantt-wide .staff-toggle[aria-pressed=true]{background:#0c625f;color:#fff}
+
+.gantt-wide .manual-overdue{
+  flex:none;margin-inline:3px;color:var(--warning);white-space:nowrap;font:bold 11px/16px sans-serif
+}
+.gantt-wide .bar[data-bar].manual-overdue-bar:not(.point){
+  border-color:var(--warning);outline:1px solid var(--warning)
+}
+.gantt-wide .manual-overdue::before,.gantt-wide .manual-overdue-bar::before{
+  content:"!";display:inline-block;width:12px;line-height:12px;text-align:center;border-radius:50%;
+  background:var(--warning);color:var(--paper);font-size:11px;font-weight:bold
+}
+.gantt-wide .manual-overdue::before{margin-right:2px}
+.gantt-wide .manual-overdue-bar::before{
+  position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)
+}
+@container(max-width:860px){
+  .gantt-wide .task-button .manual-overdue{font-size:10px;margin-inline:2px}
+  .gantt-wide .task-button .manual-overdue::before{display:none}
+}
+@container (max-width:610px){
+  .gantt-wide .name:has(.manual-status){container:manual-name / inline-size}
+}
+@container manual-name (width < 173px){
+  .gantt-wide .task-button .manual-overdue{display:flex;align-items:center;font-size:0;line-height:0;margin-inline:1px}
+  .gantt-wide .task-button .manual-overdue::before{display:block;margin:0}
+}
