@@ -92,8 +92,8 @@
 もう一度押すと、目標別の表示に戻り、中間マイルストーンも確認できる。
 担当者で絞り込むと、主担当の作業と共同で担当する作業の両方が残る。
 
-「担当の重複」で、同じ人が担当する未完了の作業を[期間の重なり方](specification.md#手動計画の担当者別の稼働)ごとに確認できる。
-共同担当が複数人いても、同じ作業の組は1組と数え、重なる担当者を全員表示する。
+「担当の重複」に、[期間の重なり方](specification.md#手動計画の担当者別の稼働)ごとの組数が出る。
+押すと、作業の組と重なる日付、担当者を確認できる。
 
 1. 作業名から「担当を編集」を開く。
    主担当に加えて、共同担当を1行に1人ずつ入力する。
@@ -127,9 +127,10 @@
    画面上部に「CLI接続中」とプロジェクトID、「接続キーをコピー」「切断」が表示される。
 3. プロジェクトIDを控え、「接続キーをコピー」を押す。
    このキーで計画を読み書きできるため、チャットや作業記録に貼らない。
-   同じ端末の作業専用シェルで、キーを環境変数に移してクリップボードを空にする。
+   同じ端末で作業専用のシェルを開き、以下の一覧取得から切断まで同じシェルを使う。
+   例の先頭でキーを環境変数に移し、クリップボードを空にするため、ほかの内容をコピーした場合はキーをコピーし直す。
 
-既定の接続先は `http://127.0.0.1:4319`。
+以下はPowerShell 7（`pwsh`）またはmacOSのzshで、既定の接続先 `http://127.0.0.1:4319` を使う例。
 別のポートや `localhost` を使う場合は各コマンドに `--url http://localhost:4320` のように画面と同じ接続先を指定する。
 クラウド版やリモート接続には対応しない。
 
@@ -141,6 +142,7 @@ Set-Clipboard -Value ''
 $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $project = Read-Host 'プロジェクトID'
 $plan = node scripts/manual-plan.mjs list --project $project | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '接続先とプロジェクトIDを確認してください。' }
 $plan | ConvertTo-Json -Depth 10
 ```
 
@@ -155,10 +157,14 @@ $task = Read-Host '作業ID'
 $period = '[{"op":"period.add","title":"準備","startDate":"2027-01-08","endDate":"2027-01-10"}]' |
   node scripts/manual-plan.mjs apply --project $project --revision $plan.revision | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw '期間の登録結果を確認してください。' }
-@(@{op='task.update';id=$task;iterationId=$period.ids[0]}) |
+$result = @(@{op='task.update';id=$task;iterationId=$period.ids[0]}) |
   ConvertTo-Json -AsArray -Compress |
-  node scripts/manual-plan.mjs apply --project $project --revision $period.revision
-node scripts/manual-plan.mjs list --project $project
+  node scripts/manual-plan.mjs apply --project $project --revision $period.revision | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '割当の保存結果を確認してください。' }
+$result.ids
+$plan = node scripts/manual-plan.mjs list --project $project | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '保存後の一覧を取得できませんでした。' }
+$plan.tasks | Where-Object id -EQ $task | ConvertTo-Json -Depth 10
 ```
 
 ### macOSのzshで前提作業を登録する
@@ -182,15 +188,22 @@ read -r goal
 printf '前提作業ID: '
 read -r dep
 revision=$(printf '%s' "$plan" | node -p 'JSON.parse(require("node:fs").readFileSync(0,"utf8")).revision') &&
-node -e 'const [,goalId,id]=process.argv; console.log(JSON.stringify([{op:"task.add",goalId,title:"搬入後の点検",deps:[id]}]))' -- "$goal" "$dep" |
-  node scripts/manual-plan.mjs apply --project "$project" --revision "$revision"
-node scripts/manual-plan.mjs list --project "$project"
+result=$(node -e 'const [,goalId,id]=process.argv; console.log(JSON.stringify([{op:"task.add",goalId,title:"搬入後の点検",deps:[id]}]))' -- "$goal" "$dep" |
+  node scripts/manual-plan.mjs apply --project "$project" --revision "$revision") &&
+  printf '%s\n' "$result" &&
+  plan=$(node scripts/manual-plan.mjs list --project "$project") &&
+  printf '%s' "$plan" | node -e 'const plan = JSON.parse(require("node:fs").readFileSync(0,"utf8")); console.log(plan.tasks.find(t => t.id === JSON.parse(process.argv[1]).ids[0]))' -- "$result"
 ```
 
 ### 保存結果の確認
 
+上の例でエラーが出たら、[競合と切断](#競合と切断)を確認する。
+保存結果を確認したら、画面で「切断」を押し、[環境変数を削除する](#競合と切断)。
+
 `list` で目標（`goals`）、中間マイルストーン（`milestones`）、成果（`outcomes`）、期間（`periods`）、作業（`tasks`）を再確認する。
-件数と内容を依頼と照合し、新しい作業では `ids` に返ったIDの行で所属や前提を確認する。
+`apply` の `ids` は操作順に並ぶ。
+新しい作業は返ったIDで `tasks` を引き、所属と前提（`deps`）を依頼と照合する。
+`activity.set` と `intake.set` は担当者名を返すので、`availability` で同じ名前の行を確認する。
 各作業の `deadline` は割当先の終了日で、日付が決まっていなければ `null`。
 `progress` は作業では完了条件の達成状況、目標では配下の作業と見積による集計を返す。
 
@@ -221,9 +234,10 @@ node scripts/manual-plan.mjs list --project "$project"
 新規作業同士をつなぐときは、前提となる作業を先に登録し、`list` でIDを確認してから後続の作業に指定する。
 省略すると新規作業では前提なし、更新時は元の前提を維持する。
 配列を指定すると前提をすべて置き換える。
+たとえば `list` で作業 `c` の `deps` が `["a"]` のとき、前提に `b` を追加する操作は `{"op":"task.update","id":"c","deps":["a","b"]}`。
 解除には空配列 `[]` を使う。
 
-IDの重複、作業自身の指定、依存関係の循環は保存しない。
+IDの重複、作業自身の指定、依存関係の循環があれば、配列内の変更をすべて取り消す。
 未解決の判断作業は前提から外せない。
 
 ### 共同担当と現在の稼働
@@ -321,4 +335,6 @@ CLIから変更できるのは担当、見積、期間の割当、所属と見�
 - 接続先のブラウザが従来の保存先に書き込む。
   サーバーは要求と結果を中継し、計画をファイルに保存しない。
   画面を閉じる、再読込する、別のプロジェクトを表示する、または30分が経過すると接続は終了する。
-  作業後は画面で「切断」を押し、PowerShellでは `Remove-Item Env:MANUAL_PLAN_TOKEN`、zshでは `unset MANUAL_PLAN_TOKEN` を実行する。
+  終了時と中断時は、接続が残っていれば画面で「切断」を押す。
+  PowerShellでは `Remove-Item Env:MANUAL_PLAN_TOKEN`、zshでは `unset MANUAL_PLAN_TOKEN` を実行する。
+  作業を再開するときは、[接続許可とキーの設定](#ローカルのcliを接続する)をやり直し、`list` で保存内容を確かめてから不足分だけを送る。
