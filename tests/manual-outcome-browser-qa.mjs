@@ -116,7 +116,6 @@ try {
   await close();
   await manage();
   await button('CLI接続を許可').click();
-  await page.locator('summary[aria-label="プロジェクトの操作"]').click();
   await button('接続キーをコピー').click();
   const key=await page.evaluate(()=>window.qaKey);
   async function cli(project,revision,ops,expectedError) {
@@ -146,7 +145,6 @@ try {
   assert.equal((await read()).tasks[2].parentId,parent);
   await cli(id,added.revision,move);
   assert.equal((await cli(id)).tasks[2].parentId,added.ids[0]);
-  await page.locator('summary[aria-label="プロジェクトの操作"]').click();
   await button('切断').click();
   await page.reload();
   await page.locator('#tab-gantt').click();

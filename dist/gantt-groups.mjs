@@ -64,12 +64,12 @@ function leafTasks(entry) {
   return entry.task ? [entry.task] : entry.children.flatMap(leafTasks);
 }
 
-export function goalSchedule(group) {
+export function goalSchedule(group, { includeCompleted = false } = {}) {
   let earliestStart = null, earliestFinish = null, scheduled = 0;
   const leaves = leafTasks(group);
   const remaining = leaves.filter(task => task.completion.value !== 'done');
   let firstUnscheduled = null;
-  for (const task of remaining) {
+  for (const task of includeCompleted ? leaves : remaining) {
     if (!task.earliestStart || !task.earliestFinish) {
       if (!firstUnscheduled || (firstUnscheduled.closedRelease && !task.closedRelease)) firstUnscheduled = task;
       continue;

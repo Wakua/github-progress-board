@@ -28,6 +28,72 @@ function fixture() {
 
 const range = {op:'period.add', title:'準備', startDate:'2028-02-28', endDate:'2028-03-01'};
 
+test('枠のない明細の操作番号と項目だけを示し、他の作業・稼働・新規依頼の可否も保存しない', () => {
+  const {save,store}=fixture();
+  const [parentId]=save({op:'outcome.add',goalId:'g',title:'開場'});
+  const task={op:'task.add',title:'準備',goalId:'g',owner:'甲'};
+  const raw=store.raw();
+  assert.throws(()=>save(task,{...task,owner:'乙'},
+    {op:'activity.set',owner:'甲',state:'free'},
+    {...task,parentId,estimateRole:'detail',coOwners:['乙']},
+    {op:'intake.set',owner:'甲',state:'yes'},{...task,owner:'丙'}),
+    {message:/^[^0-9]*4件目：estimateRole：同じ成果・担当者の見積枠が必要/});
+  assert.deepEqual(store.raw(),raw);
+  save({...task,parentId,estimateRole:'detail'},{...task,parentId,estimateRole:'budget'});
+});
+
+test('見積枠の移動・重複・担当解除を引き起こした操作を示し、同じ作業の別の更新は含めない', () => {
+  const {save,store}=fixture();
+  const [parentId]=save({op:'outcome.add',goalId:'g',title:'開場'});
+  const task={op:'task.add',goalId:'g',parentId,owner:'甲',title:'準備',estimateRole:'budget'};
+  const [id,other]=save(task,{...task,owner:'乙'},{...task,estimateRole:'detail'});
+  const raw=store.raw();
+  for (const [change,expected] of [
+    [{parentId:'g'},/^[^0-9]*2件目：parentId：同じ成果・担当者の見積枠が必要/],
+    [{owner:'乙'},/^[^0-9]*2件目：owner：同じ成果に同じ担当者の見積枠/],
+    [{owner:null},/^[^0-9]*2件目：owner：見積枠と明細には担当者/],
+    [{owner:'丙'},/^[^0-9]*2件目：owner：同じ成果・担当者の見積枠が必要/]
+  ]) {
+    assert.throws(()=>save({op:'task.update',id:'t',owner:'甲'},
+      {op:'task.update',id,...change},{op:'task.update',id,title:'変更'},
+      {op:'task.update',id:other,owner:'乙'}),{message:expected});
+    assert.deepEqual(store.raw(),raw);
+  }
+});
+
+test('主担当と共同担当が重なる変更を特定し、失敗前の稼働と新規依頼の可否を保つ', () => {
+  const {save,store}=fixture();
+  save({op:'task.update',id:'t',owner:'甲',coOwners:['乙']},
+    {op:'activity.set',owner:'甲',state:'free'},{op:'intake.set',owner:'甲',state:'yes'});
+  const raw=store.raw();
+  const change={op:'task.update',id:'t',owner:'乙'};
+  assert.throws(()=>save({op:'task.add',goalId:'g',title:'準備',owner:'丙'},change,
+    {op:'intake.set',owner:'丙',state:'no'},{...change,title:'変更'}),
+    {message:/^[^0-9]*2件目：owner：同じ担当者が複数回/});
+  assert.deepEqual(store.raw(),raw);
+  save(change,{op:'task.update',id:'t',coOwners:['甲']});
+});
+
+test('期間の開始日だけを変更して終了日を過ぎた場合、変更した日付を示す', () => {
+  const {save,store}=fixture();
+  const [id]=save(range);
+  const raw=store.raw();
+  assert.throws(()=>save({op:'period.update',id,startDate:'2028-03-02'}),
+    {message:/^[^0-9]*1件目：startDate：終了日は開始日以降/});
+  assert.deepEqual(store.raw(),raw);
+});
+
+test('目標名を更新し、目標IDまたは名前に誤りがあれば一括で取り消す', async () => {
+  const {save,store,list}=fixture();
+  const op={op:'goal.update',id:'g',title:' 設営 '};
+  assert.deepEqual(save(op),['g']);
+  assert.equal((await list()).goals[0].title,'設営');
+  const raw=store.raw();
+  assert.throws(()=>save(range,{...op,id:'missing'}),/2件目：id/);
+  assert.throws(()=>save(range,{...op,title:' '}),/2件目：title/);
+  assert.deepEqual(store.raw(),raw);
+});
+
 test('うるう日を含む期間、同日への変更、未割当への変更を作業期限に反映する', async () => {
   const {initial,store,save,list} = fixture();
   const [id] = save(range);
@@ -94,17 +160,67 @@ test('全件0ptなら完了件数を残し、未入力にも100%にもならな�
   assert.equal((await progress()).percent,99);
 });
 
-test('無効な日付、参照先、操作、指定外の項目は一括で取り消す', () => {
+test('前提作業は同じプロジェクトの作業IDで指定し、更新時の省略で維持、空配列で解除する', async () => {
+  const {save,list,storage,store,initial}=fixture();
+  const [goalId,iterationId]=save({op:'goal.add',title:'開場'},range);
+  const [a,b]=save({op:'task.add',goalId,title:'受付',deps:['t'],iterationId},
+    {op:'task.add',goalId,title:'案内',estimatePoints:0});
+  const task=async id=>(await list()).tasks.find(t=>t.id===id);
+  assert.deepEqual((await task(a)).deps,['t']);
+  assert.deepEqual((await task(b)).deps,[]);
+  save({op:'task.update',id:a,deps:['t',b]},{op:'task.update',id:a,owner:'担当A'});
+  const copy=createWorkspaceStore(storage).snapshot();
+  const saved=(await listManualPlan(copy,'two')).tasks.find(t=>t.id===a);
+  assert.deepEqual(saved.deps,['t',b]);
+  assert.equal(saved.deadline,range.endDate);
+  assert.deepEqual(copy.projects[0],initial.projects[0]);
+  save({op:'task.update',id:a,deps:[b]});
+  assert.deepEqual((await task(a)).deps,[b]);
+  save({op:'task.update',id:a,deps:[]});
+  assert.deepEqual(await task(a),{...saved,deps:[]});
+  assert.equal(store.snapshot().projects[1].data.history[0].text,'受付：前提作業を更新');
+});
+
+test('前提作業が未登録、重複、自分自身、循環なら操作番号とdepsを示して全件取り消す', async()=>{
+  const {save,list,store,storage}=fixture();
+  const [a]=save({op:'task.add',goalId:'g',title:'組み立て',deps:['t']});
+  const [b]=save({op:'task.add',goalId:'g',title:'点検',deps:[a]});
+  store.transact(w=>updateProject(w,'one',data=>addTask(data,'one',{goalId:'g',title:'別件'},()=>'other')));
+  const before=await list();
+  const raw=store.raw();
+  for (const deps of [['other'],['g'],['t'],[null],[a,a],[b],'t',null]) {
+    assert.throws(()=>save(range,{op:'task.update',id:'t',deps}),/2件目.*deps/);
+    assert.deepEqual(store.raw(),raw);
+    assert.deepEqual(await listManualPlan(createWorkspaceStore(storage).snapshot(),'two'),before);
+  }
+  assert.throws(()=>save({op:'task.add',goalId:'g',title:'撤収',deps:['other']}),/1件目.*deps/);
+});
+
+test('操作上限の100件は保存し、101件目があれば1件目から保存しない',()=>{
+  const {save,store}=fixture();
+  const ops=Array.from({length:100},(_,i)=>({op:'task.update',id:'t',title:'設営'+i}));
+  assert.equal(save(...ops).length,100);
+  const raw=store.raw();
+  assert.throws(()=>save(...ops,range),/101件目.*100操作/);
+  assert.deepEqual(store.raw(),raw);
+});
+
+test('未対応の操作と項目を区別し、無効な入力は操作番号と項目を示して一括で取り消す', () => {
   const {initial,store,save} = fixture();
-  for (const op of [
-    {...range,startDate:'2027-02-29'}, {...range,endDate:'2028-02-27'}, {...range,endDate:''},
-    {...range,title:' '}, {...range,op:'period.update',id:'missing'},
-    {op:'task.add',title:'設置',goalId:'g',estimatePoints:-0.1},
-    {op:'task.add',title:'設置',goalId:'missing'}, {op:'task.update',id:'t',projectId:'one'},
-    {op:'task.update',id:'t',estimatePoints:-1}, {op:'progress.set',id:'t',status:'done'},
-    {op:'task.update',id:'t'}, {op:'period.update',id:'i'}, {op:'project.update'}, {op:'constructor'}, null
+  for (const [op,expected] of [
+    [{...range,startDate:'2027-02-29'},/startDate/], [{...range,endDate:'2028-02-27'},/endDate/],
+    [{...range,endDate:''},/endDate/], [{...range,title:' '},/title/],
+    [{...range,op:'period.update',id:'missing'},/id/],
+    [{op:'task.add',title:'設置',goalId:'g',estimatePoints:-0.1},/estimatePoints/],
+    [{op:'task.add',title:'設置',goalId:'missing'},/goalId/],
+    [{op:'task.update',id:'t',projectId:'one'},/projectId.*未対応の項目/],
+    [{op:'task.update',id:'t',estimatePoints:-1},/estimatePoints/],
+    [{op:'progress.set',id:'t',status:'done'},/status/],
+    [{op:'task.update',id:'t'},/変更する項目/], [{op:'period.update',id:'i'},/変更する項目/],
+    [{op:'project.update'},/op.*未対応の操作/], [{op:'constructor'},/op.*未対応の操作/],
+    [null,/op.*未対応の操作/]
   ]) {
-    assert.throws(() => save({op:'goal.add',title:'追加されない'},op));
+    assert.throws(() => save({op:'goal.add',title:'追加されない'},op),new RegExp('2件目.*'+expected.source));
     assert.deepEqual(store.snapshot(),initial);
   }
 });
@@ -137,6 +253,7 @@ test('判断作業の条件と進捗をCLIで上書きせず、画面での判�
   const original = store.snapshot();
   for (const attempt of [
     {op:'task.update',id,criteria:[]}, {op:'task.update',id,title:'別の判断'},
+    {op:'task.update',id,deps:[]}, {op:'task.update',id:'t',deps:[]},
     {op:'progress.set',id,criterion:0,checked:true}, {op:'progress.set',id,status:'active'},
     {op:'progress.set',id,evidence:'仮'}
   ]) {
@@ -161,7 +278,8 @@ test('完了条件と確認待ちを経て完了し、再開時に確認を戻�
   assert.throws(() => save(status('review')),/完了条件/);
   save({...status('review'),criterion:1,checked:true},status('done'));
   assert.equal((await list()).tasks[0].status,'done');
-  assert.throws(() => save(status('active')));
+  assert.throws(() => save(status('active')), /1件目：status：完了済み/);
+  assert.throws(() => save({op:'progress.set',id:'t',evidence:'確認済み'}), /1件目：evidence：完了済み/);
   save(status('todo'));
   assert.equal((await list()).tasks[0].progress.achieved,0);
 });

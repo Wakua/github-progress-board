@@ -95,7 +95,6 @@ try {
   assert.equal(await page.locator('button[data-task]').count(),3);
   await manage();
   await button('CLI接続を許可').click();
-  await page.locator('summary[aria-label="プロジェクトの操作"]').click();
   await button('接続キーをコピー').click();
   const key=await page.evaluate(()=>window.qaKey);
   async function cli(project,revision,ops,expectedError) {

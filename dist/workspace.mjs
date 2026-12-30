@@ -63,6 +63,25 @@ export function issueIdentity(project, issue) {
   return { projectId: project.id, repositoryUrl: project.repositoryUrl, entityId: issue.id, issueNumber: issue.issueNumber };
 }
 
+// 保存時に加えて、CLIで前提を変更した操作を特定するときにも使う。
+export function validateDependencies(tasks) {
+  const edges = new Map(tasks.map(task => [task.id, task.deps]));
+  for (const [taskId, deps] of edges) {
+    array(deps, '依存関係'); unique(deps, '前提作業');
+    if (deps.includes(taskId)) fail('自分自身を前提作業にはできません。');
+    if (deps.some(dep => !edges.has(dep))) fail('別プロジェクトまたは未登録の前提作業です。');
+  }
+  const visiting = new Set(), visited = new Set();
+  const visit = taskId => {
+    if (visiting.has(taskId)) fail('依存関係が循環しています。');
+    if (visited.has(taskId)) return;
+    visiting.add(taskId);
+    for (const dep of edges.get(taskId)) visit(dep);
+    visiting.delete(taskId); visited.add(taskId);
+  };
+  for (const taskId of edges.keys()) visit(taskId);
+}
+
 function validateProject(project, reading) {
   if (!object(project)) fail('プロジェクトを確認してください。');
   id(project.id); text(project.name, 'プロジェクト名', true, 100);
@@ -117,8 +136,6 @@ function validateProject(project, reading) {
     }
     nullableId(task.iterationId);
     if (task.iterationId !== null && !data.iterations.some(period => period.id === task.iterationId)) fail('別プロジェクトまたは未登録のイテレーションです。');
-    array(task.deps, '依存関係'); unique(task.deps, '前提作業');
-    if (task.deps.some(dep => !taskIds.has(dep) || dep === task.id)) fail('別プロジェクトまたは未登録の前提作業です。');
     array(task.criteria, '完了条件');
     for (const criterion of task.criteria) {
       if (!object(criterion) || typeof criterion.checked !== 'boolean') fail('完了条件を確認してください。');
@@ -129,15 +146,7 @@ function validateProject(project, reading) {
   }
   validateAvailability(data, reading);
   validateOutcomes(data);
-  const visiting = new Set(), visited = new Set();
-  const visit = taskId => {
-    if (visiting.has(taskId)) fail('依存関係が循環しています。');
-    if (visited.has(taskId)) return;
-    visiting.add(taskId);
-    for (const dep of data.tasks.find(task => task.id === taskId).deps) visit(dep);
-    visiting.delete(taskId); visited.add(taskId);
-  };
-  for (const taskId of taskIds) visit(taskId);
+  validateDependencies(data.tasks);
   data.order.forEach(id); unique(data.order, '優先順');
   if (data.order.length !== taskIds.size || data.order.some(taskId => !taskIds.has(taskId))) fail('優先順と作業が一致しません。');
   for (const decision of data.decisions) {

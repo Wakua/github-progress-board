@@ -1,6 +1,7 @@
 import { sumEstimates } from './capacity.mjs';
 
 const ownerOf = task => task.owner?.trim() || null;
+export const budgetKey = task => JSON.stringify([task.parentId,ownerOf(task)]);
 const round = n => Number(n.toPrecision(12));
 
 export function addOutcome(data, projectId, { goalId, title }, makeId = () => crypto.randomUUID()) {
@@ -38,20 +39,24 @@ export function validateOutcomes(data) {
     outcomes.add(parent.id);
   }
   if (data.parentIssues.some(p => outcomes.has(p.parentId))) throw new Error('成果の下には作業だけを登録できます。');
-  const budgets = new Set();
-  const details = new Set();
+  const budgets = new Map();
+  const details = new Map();
   for (const task of data.tasks) {
     if (task.estimateRole === undefined) continue;
     if (!outcomes.has(task.parentId) || !['budget','detail'].includes(task.estimateRole)) throw new Error('成果と見積の扱いを確認してください。');
-    if (!ownerOf(task)) throw new Error('見積枠と明細には担当者を設定してください。');
-    const key = JSON.stringify([task.parentId,ownerOf(task)]);
-    if (task.estimateRole === 'detail') details.add(key);
+    if (!ownerOf(task)) throw new Error('見積枠と明細には担当者を設定してください。',
+      {cause:{taskIds:[task.id],fields:['owner','estimateRole']}});
+    const key = budgetKey(task);
+    if (task.estimateRole === 'detail') details.set(key,task.id);
     else {
-      if (budgets.has(key)) throw new Error('同じ成果に同じ担当者の見積枠は1件だけ登録できます。');
-      budgets.add(key);
+      if (budgets.has(key)) throw new Error('同じ成果に同じ担当者の見積枠は1件だけ登録できます。',
+        {cause:{taskIds:[budgets.get(key),task.id]}});
+      budgets.set(key,task.id);
     }
   }
-  for (const key of details) if (!budgets.has(key)) throw new Error('同じ成果・担当者の見積枠が必要です。先に明細を枠から外すか、見積枠を設定してください。');
+  for (const [key,id] of details) if (!budgets.has(key)) throw new Error(
+    '同じ成果・担当者の見積枠が必要です。先に明細を枠から外すか、見積枠を設定してください。',
+    {cause:{taskIds:[id],missingBudget:key}});
 }
 
 // 見積枠の作業が負担するのは、明細に割り当てていない分だけ。

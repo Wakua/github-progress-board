@@ -1,7 +1,14 @@
 [hidden] { display: none !important; }
 .workspace-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 20px; padding-top: 22px; flex-wrap: wrap; }
 .workspace-toolbar .field { margin: 0; min-width: 220px; max-width: 100%; }
-.manual-connection { flex-wrap: wrap; overflow-wrap: anywhere; }
+.manual-connection {
+  align-items: center; margin: 0; padding: 6px 12px;
+  color: var(--ink); background: var(--bg); border-bottom: 1px solid var(--line);
+  font-size: 14px; overflow-wrap: anywhere;
+}
+.manual-connection span { flex: 1 1 360px; }
+.manual-connection .button { min-height: 36px; padding: 6px 12px; }
+.entry-expanded .manual-connection ~ main { position: relative; }
 .workspace-toolbar .actions { margin: 0; }
 .workspace-toolbar select { max-width: 360px; }
 .project-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; }
